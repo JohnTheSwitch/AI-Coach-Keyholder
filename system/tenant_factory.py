@@ -85,6 +85,9 @@ class SharedServices:
     # Discord DM. With it each tenant gets its own notification queue (its own database) and its notices go through it: penalty notices, check-in
     # warnings and release notices, with retries and the wearer's own quiet hours.
     notification_delivery_factory: Callable[[str, str], Callable] | None = None
+    # Owner, 2026-11-28: a wearer on Chaster has the gateway's commands too (halt, resume, leave, timezone, holidays, lock, experience).
+    # Filled by the wiring once the gateway exists: {"fn": (tenant_id, text) -> reply | None}.
+    chaster_pre: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -235,8 +238,8 @@ class TenantFactory:
             raise TenantError("only an active tenant can be built")
         if tenant.is_tenant_zero:
             raise TenantError("tenant zero runs through the existing composition, not the factory")
-        if not tenant.discord_id:
-            raise TenantError("a tenant needs a Discord id")
+        if not tenant.discord_id and not tenant.chaster_account_id:
+            raise TenantError("a tenant needs a Discord id or a Chaster account")
         if tenant.archived_at is not None:
             raise TenantError("an archived tenant is never built again")
         s = self._shared
@@ -256,7 +259,9 @@ class TenantFactory:
         db.ensure_daily_backup(now=now)
 
         # 2. The wearer's local account inside THIS database (idempotent).
-        wearer = UserService(path, core=core).get_or_create_user("discord", tenant.discord_id, now=now)
+        # Owner, 2026-11-28: a wearer who joined over Chaster has a Chaster identity only (they never need Discord).
+        wearer = (UserService(path, core=core).get_or_create_user("discord", tenant.discord_id, now=now) if tenant.discord_id else
+                  UserService(path, core=core).get_or_create_user("chaster", tenant.chaster_account_id, now=now))
 
         # 2b. Owner, 2026-11-13: the Trust domains this tenant's configuration names, created once with consent: the accepted invitation names
         # the wearer's trust records. Without them the daily evaluation, the check-in level and supervision never ran for an additional wearer.
@@ -290,9 +295,23 @@ class TenantFactory:
             keyholder_connections=s.keyholder_connections, lock_client=s.lock_client, clock=s.clock,
             wearer_tokens=tokens, wearer_connections=connections)
         sender = s.check_in_sender_factory(path, core) if s.check_in_sender_factory is not None else None
+        # The Chaster channel for additional wearers (owner, 2026-11-28: Chaster is their default): the chat stack is built first, so notices
+        # and check-in prompts can go there, buttons as numbered answers.
+        chat = self._chat_stack(tenant.id, path, core, wearer.id, connections, chaster_account=tenant.chaster_account_id)
+        chaster_parts = self._chaster_default(tenant, chat, wearer.id, core, now)
+        if sender is not None and chaster_parts is not None:
+            routes, typed, adapter = chaster_parts
+
+            def _checkin_on_chaster(user_id: str, text: str, _r=routes, _a=adapter, _w=wearer.id):
+                route = _r.get_route(user_id)
+                if user_id != _w or route.channel.value != "chaster" or not route.chaster_conversation_id:
+                    return None
+                return _a.send_now(route.chaster_conversation_id, text)
+
+            sender.chaster_send = _checkin_on_chaster
         queue = dispatcher = None
         if s.notification_delivery_factory is not None:
-            queue, dispatcher = self._notifications(path, core, cfg, wearer.id, tenant.discord_id)
+            queue, dispatcher = self._notifications(path, core, cfg, wearer.id, tenant.discord_id, chaster_parts=chaster_parts)
         wiring = build_rules_and_execution(
             cfg, core, connections=connections, oauth_client=s.oauth_client, lock_client=s.lock_client, token_manager=tokens,
             clock=s.clock, check_in_sender=sender, check_in_complete=s.check_in_complete,
@@ -321,7 +340,6 @@ class TenantFactory:
                                     queue=SubjectConversationQueue(), providers=providers, tool_executor=tool_executor,
                                     structured_output=s.config.conversation_structured_output, structured_sink=memory_sink,
                                     runtime_sink=wiring.telemetry_buffer.record)
-        chat = self._chat_stack(tenant.id, path, core, wearer.id, connections)
         exemptions, exemption_reply = self._exemptions(tenant.id, path, core, cfg, db, wearer.id)
         service = ApplicationService(
             path, core=core, conversation_engine=engine, lock_state=lock_state, task_runtime=task_runtime, task_catalog=task_catalog,
@@ -381,6 +399,7 @@ class TenantFactory:
             runtime.notifications, runtime.penalty_notices = dispatcher, penalty_notice_handlers(wearer.id)
         if chat:
             chat[3]["service"] = service
+            chat[3]["runtime"] = runtime
             runtime.chat_adapter, runtime.chat_poller = chat[1], chat[2]
         logger.info("Tenant %s is ready (%d note(s)).", tenant.id, len(runtime.notes))
         return runtime
@@ -825,7 +844,24 @@ class TenantFactory:
 
     # ------------------------------------------------------------------ parity 3: the tenant's own notification queue
 
-    def _notifications(self, path: Path, core: CoreDatabase, cfg, wearer_id: str, discord_id: str):
+    def _chaster_default(self, tenant, chat, wearer_id: str, core: CoreDatabase, now):
+        """Owner, 2026-11-28 ("Make the chaster default"): a wearer who joined over Chaster reads everything there; their route is set once
+        (their conversation with the keyholder account). Returns (routes, typed answers, adapter) when the chat stack exists, else None."""
+        if not chat:
+            return None
+        from messaging.models import ChannelType
+        from messaging.typed_actions import TypedActions
+        channel, adapter, poller, holder = chat
+        routes = holder["routes"]
+        if not tenant.discord_id and routes.get_route(wearer_id).channel is not ChannelType.CHASTER:
+            try:
+                result = channel.opt_in_chaster(wearer_id, now)
+                logger.info("Tenant %s: Chaster channel %s.", tenant.id, result.status.value)
+            except Exception:
+                logger.exception("Tenant %s: the Chaster channel could not be set.", tenant.id)
+        return routes, TypedActions(core), adapter
+
+    def _notifications(self, path: Path, core: CoreDatabase, cfg, wearer_id: str, discord_id: str | None, *, chaster_parts=None):
         """(queue, dispatcher) over THIS tenant's database. Delivery reaches only this tenant's wearer (any other user id is undeliverable), and
         routine notices wait for the end of the wearer's own quiet hours (an unreadable layout holds them, like the owner's)."""
         from notifications.dispatcher import NotificationDispatcher
@@ -844,11 +880,18 @@ class TenantFactory:
             return classify(windows, now) is WindowKind.QUIET
 
         queue = NotificationQueue(path, core=core)
-        return queue, NotificationDispatcher(queue, deliver=self._shared.notification_delivery_factory(wearer_id, discord_id), is_quiet=is_quiet)
+        extra = {}
+        if chaster_parts is not None:
+            from messaging.router import MessageRouter
+            routes, typed, adapter = chaster_parts
+            extra = {"chaster_router": MessageRouter(routes=routes, adapters=[adapter]), "typed": typed, "now": self._shared.clock.now}
+        return queue, NotificationDispatcher(queue, deliver=self._shared.notification_delivery_factory(wearer_id, discord_id, **extra),
+                                             is_quiet=is_quiet)
 
     # ------------------------------------------------------------------ Phase E5: per-tenant Chaster chat
 
-    def _chat_stack(self, tenant_id: str, path: Path, core: CoreDatabase, wearer_id: str, wearer_connections):
+    def _chat_stack(self, tenant_id: str, path: Path, core: CoreDatabase, wearer_id: str, wearer_connections, *,
+                    chaster_account: str | None = None):
         """(channel service, adapter, poller, holder) over THIS tenant's database, or None when chat is off or the bot is not ready.
         The wearer's Chaster account is the CONFIRMED pairing's account, or else the wearer's own connected account; the chat routes, polling
         state and seen ids live in the tenant's own tables (migrations 032 / 033)."""
@@ -869,17 +912,49 @@ class TenantFactory:
             if user_id != wearer_id:
                 return None                                       # only this tenant's wearer has a Chaster identity here
             tenant = registry.get(tenant_id)
-            if tenant is not None and tenant.lock_ready:
-                return tenant.chaster_account_id
+            if tenant is not None and (tenant.lock_ready or (chaster_account and not tenant.discord_id)):
+                return tenant.chaster_account_id          # owner, 2026-11-28: a wearer who joined over Chaster is that account
             own = wearer_connections.get(user_id) if wearer_connections is not None else None
             return None if own is None else own.chaster_account_id
 
         holder: dict = {}
 
+        from messaging.typed_actions import ActionDispatcher, TypedActions
+        typed = TypedActions(core)
+
+        def turn(user_id: str, text: str, message_id: str | None) -> str | None:
+            reply = _turn(user_id, text, message_id)
+            from database.database import Database as _Db
+            from messaging.chaster_log import log_chaster_exchange
+            log_chaster_exchange(_Db(path, core=core), now=s.clock.now(), text=text, reply=reply, conversation_id=None, message_id=message_id)
+            return reply
+
+        def _turn(user_id: str, text: str, message_id: str | None) -> str | None:
+            # The Chaster channel in full (owner, 2026-11-28): as for the owner, a typed answer presses the option in THIS tenant's runtime,
+            # anything else is handled like a Discord DM, and buttons in the reply become numbered options.
+            now = s.clock.now()
+            runtime = holder.get("runtime")
+            pre = s.chaster_pre.get("fn")
+            if pre is not None:
+                try:
+                    said = pre(tenant_id, text)
+                except Exception:
+                    logger.exception("Tenant %s: a gateway command over Chaster failed.", tenant_id)
+                    said = None
+                if said:
+                    return said
+            picked = typed.match(user_id, text, now)
+            if picked is not None and runtime is not None:
+                out = ActionDispatcher(lambda: runtime.dm_actions).press(user_id, picked)
+            else:
+                out = holder["service"].handle_message_as(user_id, text, now, external_message_id=message_id)
+            if out is None or not out.text:
+                return None
+            return typed.offer(user_id, out.text, out.actions, now)
+
         async def handler(unified):
             import asyncio
-            out = await asyncio.to_thread(holder["service"].handle_conversation_only, unified.user_id, unified.content, s.clock.now())
-            return None if out is None else out.text
+            return await asyncio.to_thread(turn, unified.user_id, unified.content, (unified.raw_payload or {}).get("chaster_message_id"))
 
         routes = MessageRouteRepository(path, core=core)
         client = s.conversation_client or ChasterConversationClient()
@@ -889,4 +964,5 @@ class TenantFactory:
                                           clock=s.clock, handler=handler)
         poller = ChasterConversationPoller(path, core=core, routes=routes, connections=s.keyholder_connections, token_manager=tokens,
                                            client=client, adapter=adapter, bot_user_id=bot_id, clock=s.clock, chaster_account_of=account_of)
+        holder["routes"] = routes
         return channel, adapter, poller, holder

@@ -229,6 +229,22 @@ class AdvancedModeAdministration:
 
         return bool(apply_transition(self._core, write=write))
 
+    def start_experienced_wearer_at_standard(self, *, now: datetime) -> bool:
+        """Owner, 2026-11-28 (the experience level at onboarding, decided by Claude): an additional wearer who says they are experienced moves
+        from the beginner start to Standard, once, and only while no mode transition was ever requested. Never Advanced (that keeps its own
+        request, wait and confirmation). True when it moved now."""
+        def write(tx: Transaction, _s: object) -> bool:
+            if tx.fetch_one("SELECT 1 FROM mode_transition_requests LIMIT 1") is not None:
+                return False
+            done = tx.execute("UPDATE operating_mode_state SET current_mode = ?, mode_activated_at = ? WHERE id = 1 AND current_mode = ?",
+                              (OperatingMode.STANDARD.value, _iso(now), OperatingMode.BEGINNER.value)).rowcount
+            if done:
+                write_event(tx, DomainEvent(event_type="advanced_mode.started_at_standard", source_module="advanced_mode", occurred_at=now,
+                                            payload={"mode": OperatingMode.STANDARD.value, "why": "experienced"}))
+            return bool(done)
+
+        return bool(apply_transition(self._core, write=write))
+
     # -------------------------------------------------------------------
     # The explicit reconciliation command
     # -------------------------------------------------------------------

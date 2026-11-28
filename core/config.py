@@ -69,6 +69,10 @@ class Config:
     ollama_keep_alive: str | None = None          # e.g. "30m": keep the model loaded between messages
     ollama_num_ctx: int | None = None             # context window; empty = Ollama's default, which is the model's maximum and very memory hungry
     research_ollama_model: str | None = None      # Phase G3: model for `python -m cli research analyze` (default: OLLAMA_MODEL)
+    # Owner, 2026-11-28: cloud model providers for OTHER installs (conversation_engine/cloud_adapter.py); the owner's own bot stays on Ollama.
+    model_provider: str = "ollama"                # ollama | anthropic | openai | gemini
+    model_api_key: str | None = field(default=None, repr=False)   # secret, never logged
+    model_name: str | None = None                 # the provider's model id (Anthropic has a default)
     # Phase G4: opt-in research export (also needs each wearer's `research on`). The token and key are secrets (never logged).
     enable_research_telemetry: bool = False
     telemetry_endpoint: str | None = None         # https:// base URL of the receiver (G5); records go to /v1/records, erasures to /v1/erase
@@ -234,6 +238,9 @@ class Config:
             ollama_keep_alive=get("OLLAMA_KEEP_ALIVE") or None,
             ollama_num_ctx=int(get("OLLAMA_NUM_CTX") or "0") or None,
             research_ollama_model=get("RESEARCH_OLLAMA_MODEL") or None,
+            model_provider=(get("MODEL_PROVIDER", "ollama") or "ollama").strip().lower(),
+            model_api_key=get("MODEL_API_KEY") or None,
+            model_name=get("MODEL_NAME") or None,
             enable_research_telemetry=(get("ENABLE_RESEARCH_TELEMETRY", "false") or "false").strip().lower() in ("1", "true", "yes", "on"),
             telemetry_endpoint=get("TELEMETRY_ENDPOINT") or None,
             telemetry_token=get("TELEMETRY_TOKEN") or None,

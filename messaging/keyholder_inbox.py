@@ -42,8 +42,15 @@ def _username(users: object, user_id: str | None) -> str:
 
 
 class KeyholderInboxWatch:
+    # Multi-wearer over Chaster (owner, 2026-11-28), set in the wiring when multi-wearer is on: `tenant_status(account)` -> 'invited' |
+    # 'active' | 'suspended' | None; `on_invited(account, conversation_id, text)` answers an invited wearer (accept / decline / the invitation);
+    # `join` (messaging.join_requests.JoinRequests) turns a stranger's message into a request with Approve / Ignore.
+    tenant_status: Callable[[str], str | None] | None = None
+    on_invited: Callable[[str, str, str], None] | None = None
+    join = None
+
     def __init__(self, core: CoreDatabase, *, tokens, client, keyholder_user_id: str, own_account_id: Callable[[], str | None],
-                 owner_account_id: str | None, notify: Callable[[str, str], None]) -> None:
+                 owner_account_id: str | None, notify: Callable[..., None]) -> None:
         """`own_account_id()` is the keyholder account's own Chaster id (read when needed: it changes when the account is re-linked);
         `notify(key, text)` queues a notice for the owner."""
         self._core = core
@@ -75,6 +82,33 @@ class KeyholderInboxWatch:
                 continue
             sender = last.get("user")
             worth = not baseline and sender not in (own, self._owner) and sender is not None
+            status = None
+            if worth and self.tenant_status is not None:
+                try:
+                    status = self.tenant_status(sender)
+                except Exception:
+                    logger.exception("The tenant lookup failed; the message is forwarded as a stranger's.")
+            if worth and status in ("active", "suspended"):
+                worth = False                     # a wearer's own chat: their runtime answers it, never forwarded to the owner
+            elif worth and status == "invited":
+                worth = False
+                if self.on_invited is not None:
+                    try:
+                        self.on_invited(sender, conversation_id, last.get("message") if isinstance(last.get("message"), str) else "")
+                    except Exception:
+                        logger.exception("Answering an invited wearer over Chaster failed.")
+            if worth and self.join is not None:
+                text = last.get("message") if isinstance(last.get("message"), str) else ""
+                excerpt = text[:EXCERPT] + ("..." if len(text) > EXCERPT else "")
+                name = _username(conversation.get("users"), sender)
+                made = self.join.record(account=sender, username=name, conversation_id=conversation_id, now=now)
+                self._notify(f"keyholder_inbox:{last['_id']}",
+                             f"New Chaster message to your keyholder account from {name}: \"{excerpt}\" "
+                             + ("Should they join as a wearer? Nothing is sent to them unless you approve." if made else
+                                "Their join request is already waiting for you."),
+                             *((made[1],) if made else ()))
+                forwarded += 1
+                worth = False
             if worth:
                 text = last.get("message") if isinstance(last.get("message"), str) else ""
                 excerpt = text[:EXCERPT] + ("..." if len(text) > EXCERPT else "")

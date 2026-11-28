@@ -691,9 +691,9 @@ def main() -> None:
     # fields are introduced for timeouts in this slice (the adapter's
     # own DEFAULT_CONNECT_TIMEOUT_SECONDS/DEFAULT_READ_TIMEOUT_SECONDS
     # bootstrap defaults are used as-is).
-    ollama_model = OllamaConversationModel(host=config.ollama_host, model_name=config.ollama_model,
-                                           read_timeout_seconds=config.ollama_read_timeout_seconds, keep_alive=config.ollama_keep_alive,
-                                           num_ctx=config.ollama_num_ctx)
+    # Owner, 2026-11-28: MODEL_PROVIDER picks a cloud model for other installs; unset, this is Ollama as before.
+    from conversation_engine.cloud_adapter import build_conversation_model
+    ollama_model = build_conversation_model(config)
     working_memory = InMemoryWorkingMemory(max_exchanges_per_subject=10, max_characters_per_subject=8000, clock=clock.now,
                                            max_age=WORKING_MEMORY_MAX_AGE)
     # A restart no longer wipes the conversation: the last day's stored exchanges are put back (owner, 2026-11-10).
@@ -900,9 +900,11 @@ def main() -> None:
 
         inbox = KeyholderInboxWatch(core, tokens=chat_tokens, client=chat_client, keyholder_user_id=kh_user, own_account_id=own_account,
                                     owner_account_id=getattr(config, "owner_chaster_account_id", None),
-                                    notify=lambda key, text: notification_queue.enqueue(user_id=config.owner_user_id, kind="keyholder_inbox",
-                                                                                        dedupe_key=key, text=text, now=clock.now()))
-        keyholder_inbox_coro = keyholder_inbox_loop(inbox, clock, interval_seconds=INBOX_POLL_SECONDS)
+                                    notify=lambda key, text, actions=(): notification_queue.enqueue(
+                                        user_id=config.owner_user_id, kind="keyholder_inbox", dedupe_key=key, text=text, now=clock.now(),
+                                        actions=tuple(actions), immediate=bool(actions)))
+        # Owner, 2026-11-28: with other wearers joining over Chaster, the inbox is read every minute (a request and an `accept` wait less).
+        keyholder_inbox_coro = keyholder_inbox_loop(inbox, clock, interval_seconds=60 if config.enable_multi_wearer else INBOX_POLL_SECONDS)
         logger.info("Keyholder inbox watch enabled: new Chaster messages to the keyholder account are forwarded to the owner.")
 
     # Phase J1 slice 2: the owner's community review consent overview + buttons (the only bot-side door to the extension service).
@@ -1020,7 +1022,7 @@ def main() -> None:
         return True
 
     bot.model_watch = ModelWatch(
-        probe=_probe, restart=start_ollama_task,
+        probe=_probe, restart=start_ollama_task if (config.model_provider or "ollama") == "ollama" else (lambda: False),
         notify=lambda key, text: notification_queue.enqueue(user_id=config.owner_user_id, kind="model_health", dedupe_key=key, text=text,
                                                             now=clock.now())).loop(clock)
     bot.dm_actions["lock_report"] = application_service
@@ -1045,8 +1047,8 @@ def main() -> None:
             platform_halt=platform.halt, keyholder_background_tokens=background_tokens,
             chat_enabled=config.enable_chaster_messaging, conversation_client=chat_client,
             check_in_sender_factory=tenant_check_in_sender, check_in_complete=check_in_complete,
-            notification_delivery_factory=lambda wearer_id, discord_id: _styled_delivery(
-                discord=discord_adapter, discord_id_for=lambda user_id, w=wearer_id, d=discord_id: d if user_id == w else None))
+            notification_delivery_factory=lambda wearer_id, discord_id, **chaster: _styled_delivery(
+                discord=discord_adapter, discord_id_for=lambda user_id, w=wearer_id, d=discord_id: d if user_id == w else None, **chaster))
         bot.tenant_supervisor = TenantLoopSupervisor(
             registry=platform.registry, factory=TenantFactory(registry=platform.registry, shared=shared, tenant_dir=platform.tenant_dir),
             interval_seconds=config.chaster_execution_interval_seconds,
@@ -1070,9 +1072,10 @@ def main() -> None:
             picked = typed_actions.match(user_id, text, now)
             out = (action_dispatcher.press(user_id, picked) if picked is not None
                    else application_service.handle_message_as(user_id, text, now, external_message_id=message_id))
-            if out is None or not out.text:
-                return None
-            return typed_actions.offer(user_id, out.text, out.actions, now)
+            reply = None if out is None or not out.text else typed_actions.offer(user_id, out.text, out.actions, now)
+            from messaging.chaster_log import log_chaster_exchange
+            log_chaster_exchange(db, now=now, text=text, reply=reply, conversation_id=None, message_id=message_id)
+            return reply
 
         async def chaster_handler(unified):
             return await asyncio.to_thread(_chaster_turn, unified.user_id, unified.content,
@@ -1112,6 +1115,33 @@ def main() -> None:
                 keyholder_connections=chaster_connections, keyholder_user_id=config.chaster_execution_keyholder_user_id, clock=clock,
                 wearer_account_of=wearer_account_lookup(platform.tenant_dir)))
         bot.invitations = InvitationNotifier(registry=platform.registry, send=discord_adapter.send_message, clock=clock)
+        # Owner, 2026-11-28 ("You approve first"): a stranger's message to the keyholder account comes to him with Approve / Ignore; an
+        # invited wearer answers `accept` in Chaster; a wearer's own chat is never forwarded to him.
+        if keyholder_inbox_coro is not None and chat_ready:
+            from messaging.join_requests import JoinRequests
+            from system.dm_actions import discord_user_resolver as _join_resolver
+            from system.tenant_gateway import invitation_text as _invitation
+
+            def _tenant_status(account: str, _reg=platform.registry):
+                tenant = _reg.find_by_chaster_account(account)
+                return None if tenant is None or tenant.status.value == "removed" else tenant.status.value
+
+            def _on_invited(account: str, conversation_id: str, text: str, _gw=bot.gateway, _a=chaster_adapter):
+                future = asyncio.run_coroutine_threadsafe(_gw.chaster_invited(account, text), bot.loop)
+                reply = future.result(timeout=120)
+                if reply:
+                    _a.send_now(conversation_id, reply)
+
+            inbox.tenant_status = _tenant_status
+            shared.chaster_pre["fn"] = lambda tenant_id, text, _gw=bot.gateway: asyncio.run_coroutine_threadsafe(
+                _gw.chaster_command(tenant_id, text), bot.loop).result(timeout=120)
+            inbox.on_invited = _on_invited
+            inbox.join = JoinRequests(
+                core, owner_user_id=config.owner_user_id, resolve_user=_join_resolver(core),
+                invite=lambda account, name, now, _reg=platform.registry: _reg.invite_chaster(
+                    display_name=name, chaster_account_id=account, invited_by=f"owner:{config.owner_user_id}", now=now),
+                send=chaster_adapter.send_now, invitation=_invitation, now=clock.now)
+            bot.dm_actions["joinreq"] = inbox.join
     def research_exporters():
         found = [wiring.research_exporter] if wiring.research_exporter is not None else []
         if bot.tenant_supervisor is not None:

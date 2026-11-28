@@ -324,3 +324,20 @@ class TestBotWiring:
         m = message("9999999", "first message")
         run(bot.on_message(m))
         assert "Welcome" in m.channel.send.await_args.args[0] and self._logged(g.w.main)[0] == "first message"
+
+
+
+def test_the_experience_level_and_the_gateway_commands_over_chaster(tmp_path) -> None:
+    """Owner, 2026-11-28: a new wearer is asked about their experience (Beginner start, `experience experienced` -> Standard within the first
+    week); a wearer on Chaster has `halt`, `timezone` and the rest like on Discord."""
+    import asyncio
+    from system.tenant_gateway import TEXTS
+    g = G(tmp_path)
+    w = g.w
+    t = w.platform.registry.invite_chaster(display_name="Dash", chaster_account_id="a1b2c3d4e5f6a7b8c9d0", invited_by="owner", now=NOW)
+    reply = run(g.gateway.chaster_invited("a1b2c3d4e5f6a7b8c9d0", "accept"))
+    assert TEXTS["experience_ask"] in reply
+    assert run(g.gateway.chaster_command(t.id, "experience experienced")) == TEXTS["experience_set"]
+    assert run(g.gateway.chaster_command(t.id, "experience experienced")) == TEXTS["experience_late"]
+    assert run(g.gateway.chaster_command(t.id, "hello")) is None
+    assert "stopped" in run(g.gateway.chaster_command(t.id, "halt"))

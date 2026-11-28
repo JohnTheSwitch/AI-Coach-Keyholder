@@ -80,6 +80,12 @@ class ChasterMessagingAdapter(BaseMessagingAdapter):
         if text:
             await payload.reply(text)
 
+    def send_now(self, conversation_id: str, content: str) -> bool:
+        """Blocking send for worker threads (check-in prompts of additional wearers, owner 2026-11-28)."""
+        if not isinstance(conversation_id, str) or not conversation_id.strip() or not isinstance(content, str) or not content.strip():
+            return False
+        return self._send_sync(conversation_id, content)
+
     # ------------------------------------------------------------------ internals
 
     def _send_sync(self, conversation_id: str, content: str) -> bool:

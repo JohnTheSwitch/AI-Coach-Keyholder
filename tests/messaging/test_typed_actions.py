@@ -96,3 +96,16 @@ def test_a_notice_for_a_chaster_reader_goes_there_with_options(tmp_path) -> None
     n = Notification(id="n", user_id="u", kind="temptation", text="Temptation: ...", embed=None, actions=actions(), immediate=True, attempts=0)
     assert asyncio.run(delivery(n)) is DeliveryResult.DELIVERED
     assert sent[0][1].endswith("2 = Someone's around") and t.match("u", "1", NOW) == f"temptation:accept:{ID}"
+
+
+
+def test_a_chaster_exchange_is_logged_like_a_dm(tmp_path) -> None:
+    """Owner, 2026-11-28: "they are logged, so I can use them to make the system better"."""
+    from database.database import Database
+    from messaging.chaster_log import log_chaster_exchange
+    c = core(tmp_path)
+    db = Database(c.db_path, core=c)
+    log_chaster_exchange(db, now=NOW, text="hello", reply="Hi.", conversation_id="c1", message_id="m1")
+    with c.transaction() as tx:
+        rows = tx.fetch_all("SELECT role, content, discord_channel_id FROM conversation_messages ORDER BY rowid")
+    assert [(r["role"], r["content"], r["discord_channel_id"]) for r in rows] == [("user", "hello", "chaster:c1"), ("assistant", "Hi.", "chaster:c1")]

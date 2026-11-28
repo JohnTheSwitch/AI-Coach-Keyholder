@@ -52,11 +52,19 @@ __all__ = ["TenantGateway", "GatewayReply", "InvitationNotifier", "WEARER_HALT_R
 
 CONSENT_TARGET = "multi_wearer_keyholder"
 
+# Owner, 2026-11-28: the experience level at onboarding (the beginner profile decided by Claude).
+EXPERIENCE_ASK = ("You start at the Beginner level: gentler numbers while you learn the system. If you already have real lock experience, "
+                  "send `experience experienced` within your first week to start at Standard instead.")
+
 TEXTS = {
     "stranger": "This bot only talks with people its keyholder has invited.",
+    "experience_ask": EXPERIENCE_ASK,
+    "experience_set": "Noted: you start at Standard. Advanced stays a separate request later (`mode request advanced`).",
+    "experience_beginner": "Noted: you stay at the Beginner level. It moves on by itself as you go.",
+    "experience_late": "Your starting level is already settled; levels change through `mode request ...` now.",
     "accepted": ("Welcome. You have joined. First set your time zone, for example `timezone Europe/Berlin`, and your public holidays, "
                  "for example `holidays DE` or `holidays none`. Then send any message to start setting up. At any time: `halt` stops every lock action at once, "
-                 "`leave` ends your membership."),
+                 "`leave` ends your membership.\n" + EXPERIENCE_ASK),
     "accept_failed": "That did not work, nothing was changed. Please try again.",
     "declined": "You declined the invitation. Nothing about you is kept as an active membership.",
     "suspended": "Your keyholder has paused your membership for now. `halt` and `leave` still work at any time.",
@@ -171,6 +179,9 @@ class TenantGateway:
         locale = await self._locale_command(tenant, incoming.text or "")
         if locale is not None:
             return GatewayReply(locale, log_db=log_db)
+        experience = await self._experience_command(tenant, command)
+        if experience is not None:
+            return GatewayReply(experience, log_db=log_db)
         if not tenant.is_tenant_zero and command in ("lock", "confirm lock", "reject lock"):
             return GatewayReply(await asyncio.to_thread(self._lock_command, tenant, command), log_db=log_db)
 
@@ -206,6 +217,66 @@ class TenantGateway:
             self._registry.leave(discord_id=incoming.external_user_id, now=now)
             return GatewayReply(TEXTS["declined"])
         return GatewayReply(invitation_text(tenant.display_name))
+
+    async def chaster_command(self, tenant_id: str, text: str) -> str | None:
+        """Owner, 2026-11-28: a wearer on Chaster has the same gateway commands as on Discord: `halt`, `resume`, `leave`, `timezone`,
+        `holidays`, `lock` / `confirm lock` / `reject lock` and `experience`. None when the message is none of them (their runtime answers it)."""
+        tenant = self._registry.get(tenant_id)
+        if tenant is None or tenant.is_tenant_zero:
+            return None
+        command = (text or "").strip().lower()
+        safety = await self._safety_command(tenant, command)
+        if safety is not None:
+            return safety
+        if tenant.status.value == "suspended":
+            return TEXTS["suspended"]
+        locale = await self._locale_command(tenant, text or "")
+        if locale is not None:
+            return locale
+        if command in ("lock", "confirm lock", "reject lock"):
+            return await asyncio.to_thread(self._lock_command, tenant, command)
+        return await self._experience_command(tenant, command)
+
+    async def _experience_command(self, tenant: Tenant, command: str) -> str | None:
+        """The experience level at onboarding (owner 2026-11-28: the beginner profile decided by Claude). Within the first week only."""
+        parts = command.split()
+        if not parts or parts[0] != "experience" or tenant.is_tenant_zero:
+            return None
+        if len(parts) == 1:
+            return TEXTS["experience_ask"]
+        if tenant.accepted_at is None or (self._clock.now() - tenant.accepted_at).days >= 7:
+            return TEXTS["experience_late"]
+        if parts[1] in ("beginner", "new"):
+            return TEXTS["experience_beginner"]
+        if parts[1] not in ("experienced", "standard"):
+            return TEXTS["experience_ask"]
+        runtime = await self._supervisor.get_or_build(tenant.id)
+        if runtime is None or runtime.tenant_id != tenant.id:
+            return TEXTS["unavailable"]
+        from advanced_mode.repository import AdvancedModeAdministration
+        moved = AdvancedModeAdministration(runtime.db_path, core=runtime.core).start_experienced_wearer_at_standard(now=self._clock.now())
+        return TEXTS["experience_set"] if moved else TEXTS["experience_late"]
+
+    async def chaster_invited(self, account: str, text: str) -> str:
+        """Owner, 2026-11-28: an invited wearer answers over Chaster. `accept` starts their own space (Chaster is their channel), `decline`
+        ends the invitation; anything else gets the invitation again."""
+        tenant = self._registry.find_by_chaster_account(account)
+        if tenant is None or tenant.status.value != "invited":
+            return ""
+        command = (text or "").strip().lower().strip("`.! ")
+        now = self._clock.now()
+        if command == "accept":
+            accepted = self._registry.accept_chaster(chaster_account_id=account, now=now)
+            if accepted is None:
+                return TEXTS["accept_failed"]
+            runtime = await self._supervisor.get_or_build(accepted.id)
+            if runtime is not None:
+                self._record_consent(Database(runtime.db_path, core=runtime.core), now, tenant.display_name)
+            return TEXTS["accepted"]
+        if command == "decline":
+            self._registry.leave_chaster(chaster_account_id=account, now=now)
+            return TEXTS["declined"]
+        return invitation_text(tenant.display_name)
 
     def _record_consent(self, db: Database, now: datetime, name: str) -> None:
         try:
@@ -272,7 +343,8 @@ class TenantGateway:
 
     async def _leave(self, tenant: Tenant) -> str:
         self._halt(tenant)                                               # belt and braces: nothing may act while leaving
-        left = self._registry.leave(discord_id=tenant.discord_id, now=self._clock.now())
+        left = (self._registry.leave(discord_id=tenant.discord_id, now=self._clock.now()) if tenant.discord_id else
+                self._registry.leave_chaster(chaster_account_id=tenant.chaster_account_id, now=self._clock.now()))
         await self._supervisor.stop_tenant(tenant.id)
         return TEXTS["left"] if left is not None else TEXTS["accept_failed"]
 
@@ -365,6 +437,8 @@ class InvitationNotifier:
     async def run_once(self) -> int:
         delivered = 0
         for tenant in self._registry.pending_invitations():
+            if not tenant.discord_id:
+                continue                     # invited over Chaster: the invitation went into their Chaster conversation (owner, 2026-11-28)
             try:
                 ok = await self._send(tenant.discord_id, invitation_text(tenant.display_name))
             except Exception:

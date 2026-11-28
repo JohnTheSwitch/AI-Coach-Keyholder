@@ -27,6 +27,7 @@ from tenancy.models import DEFAULT_TENANT_CAP, TENANT_ZERO_ID, RemovedBy, Tenant
 __all__ = ["TenantRegistry", "TenantError", "TenantCapReached", "InvalidTenantInput", "resolve_db_path"]
 
 _DISCORD_ID = re.compile(r"^[0-9]{5,25}$")
+_CHASTER_ID = re.compile(r"^[A-Za-z0-9]{8,40}$")
 _CHASTER_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
@@ -107,6 +108,59 @@ class TenantRegistry:
 
         apply_transition(self._core, write=write)
         return self.get(tenant_id)
+
+    # ------------------------------------------------------------------ over Chaster (owner, 2026-11-28: approved by him first, then onboarding
+    # over Chaster; a wearer who joins this way never needs Discord)
+
+    def invite_chaster(self, *, display_name: str, chaster_account_id: str, invited_by: str, now: datetime) -> Tenant:
+        name = (display_name or "").strip()[:64] or "wearer"
+        account = self._chaster(chaster_account_id)
+        tenant_id = f"tenant_{uuid.uuid4().hex[:12]}"
+
+        def write(tx: Transaction, _s: object) -> None:
+            active = tx.fetch_one("SELECT COUNT(*) AS n FROM tenants WHERE status != 'removed'")["n"]
+            if active >= self._cap:
+                raise TenantCapReached(f"the tenant cap of {self._cap} is reached")
+            if tx.fetch_one("SELECT 1 FROM tenants WHERE chaster_account_id = ? AND status != 'removed'", (account,)):
+                raise TenantError("that Chaster account already belongs to a tenant")
+            tx.execute(
+                "INSERT INTO tenants (id, display_name, chaster_account_id, db_file, status, invited_at, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, 'invited', ?, ?, ?)",
+                (tenant_id, name, account, f"{tenant_id}.sqlite", _iso(now), _iso(now), _iso(now)))
+            self._audit(tx, tenant_id, "invited", invited_by, "over Chaster", now)
+
+        apply_transition(self._core, write=write)
+        return self.get(tenant_id)
+
+    def accept_chaster(self, *, chaster_account_id: str, now: datetime) -> Tenant | None:
+        account = self._chaster(chaster_account_id)
+
+        def write(tx: Transaction, _s: object) -> str | None:
+            row = tx.fetch_one("SELECT id FROM tenants WHERE chaster_account_id = ? AND status = 'invited' AND discord_id IS NULL", (account,))
+            if row is None:
+                return None
+            tx.execute("UPDATE tenants SET status = 'active', accepted_at = ?, updated_at = ? WHERE id = ? AND status = 'invited'",
+                       (_iso(now), _iso(now), row["id"]))
+            self._audit(tx, row["id"], "accepted", f"wearer:chaster:{account}", "", now)
+            return row["id"]
+
+        tenant_id = apply_transition(self._core, write=write)
+        return None if tenant_id is None else self.get(tenant_id)
+
+    def leave_chaster(self, *, chaster_account_id: str, now: datetime) -> Tenant | None:
+        account = self._chaster(chaster_account_id)
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT id FROM tenants WHERE chaster_account_id = ? AND status != 'removed' AND is_tenant_zero = 0", (account,))
+        if row is None or not self._remove(row["id"], RemovedBy.WEARER, f"wearer:chaster:{account}", now):
+            return None
+        return self.get(row["id"])
+
+    @staticmethod
+    def _chaster(value: str) -> str:
+        text = str(value).strip() if value is not None else ""
+        if not _CHASTER_ID.match(text):
+            raise InvalidTenantInput("a Chaster account id is 8-40 letters and digits")
+        return text
 
     def accept(self, *, discord_id: str, now: datetime) -> Tenant | None:
         """The wearer accepts, in their own Discord conversation. Only an INVITED tenant of that Discord id; None otherwise."""

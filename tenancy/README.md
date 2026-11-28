@@ -97,3 +97,14 @@ hardening and an end-to-end isolation audit test. Operator runbook: `docs/operat
     waits for the day's verified training session or the release lines; with the wearer's own Chaster connection, the 2-hour release
     window (behind their `release relock` switch, ticked by the tenant cycle) and the relock picture after a planned hygiene opening
     while their hygiene Trust is below 0.70. Without the connection neither runs (unknown never counts against them).
+
+
+## Joining over Chaster (owner, 2026-11-28)
+
+A stranger who messages the keyholder account becomes a join request the owner approves or ignores (`messaging/join_requests.py`); nothing
+is sent to them before. Approve = `TenantRegistry.invite_chaster` (a tenant with a Chaster account and no Discord id) and the invitation in
+their Chaster conversation; they answer `accept` / `decline` there (`TenantGateway.chaster_invited`, called from the keyholder inbox watch,
+which never forwards a wearer's own chat). `accept_chaster` / `leave_chaster` mirror the Discord ones. `TenantFactory.build` gives such a
+wearer a `chaster` identity, sets their route to their Chaster conversation once, and sends their notices (`NotificationDelivery`
+`chaster_router`) and check-in prompts (`chaster_send`) there, buttons as numbered answers; their messages are handled in full
+(`handle_message_as`, `ActionDispatcher` over the runtime's own `dm_actions`).

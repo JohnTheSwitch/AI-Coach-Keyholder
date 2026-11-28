@@ -100,9 +100,19 @@ class TestFactory:
         runtime = w.factory.build(t.id)
         assert runtime.db_path == w.platform.tenant_dir / f"{t.id}.sqlite" and runtime.db_path.exists()
         with runtime.core.transaction() as tx:
-            assert tx.fetch_one("SELECT MAX(version) AS v FROM schema_version")["v"] == 99
+            assert tx.fetch_one("SELECT MAX(version) AS v FROM schema_version")["v"] == 100
             identity = tx.fetch_one("SELECT user_account_id FROM user_channel_identities WHERE channel = 'discord' AND external_id = '2000002'")
         assert identity["user_account_id"] == runtime.wearer_user_id
+
+    def test_a_wearer_who_joined_over_chaster_has_a_chaster_identity_only(self, w) -> None:
+        """Owner, 2026-11-28: a wearer approved and accepted over Chaster never needs Discord."""
+        t = w.platform.registry.invite_chaster(display_name="Dash", chaster_account_id="a1b2c3d4e5f6a7b8c9d0", invited_by="owner", now=NOW)
+        w.platform.registry.accept_chaster(chaster_account_id="a1b2c3d4e5f6a7b8c9d0", now=NOW)
+        runtime = w.factory.build(t.id)
+        with runtime.core.transaction() as tx:
+            rows = tx.fetch_all("SELECT channel, external_id, user_account_id FROM user_channel_identities")
+        assert [(r["channel"], r["external_id"]) for r in rows] == [("chaster", "a1b2c3d4e5f6a7b8c9d0")]
+        assert rows[0]["user_account_id"] == runtime.wearer_user_id
 
     def test_an_additional_wearer_gets_the_named_trust_domains_with_consent(self, w) -> None:
         """Owner, 2026-11-13: without them the daily evaluation, the check-in level and supervision never ran for an additional wearer."""
@@ -456,7 +466,7 @@ class TestImportBoundaries:
         assert offenders == []
 
     def test_the_main_database_schema_is_unchanged_by_phase_e2(self) -> None:
-        assert max(int(p.name.split("_")[0]) for p in (ROOT / "database" / "migrations").glob("*.sql")) == 99   # 099: Chaster typed answers (owner, 2026-11-28)
+        assert max(int(p.name.split("_")[0]) for p in (ROOT / "database" / "migrations").glob("*.sql")) == 100   # 100: Chaster join requests (owner, 2026-11-28)
 
 
 class TestParity5Exemptions:

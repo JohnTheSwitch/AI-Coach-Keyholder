@@ -721,3 +721,13 @@ v0.39 Phase G6: `IronContractContextProvider` (namespace `contract`) puts `[STAT
 Live, a confession about edging got "That's not something I can discuss" and an unrelated sleep goal (the model's own filter). The voice guide now says
 arousal, edging, denial and orgasm control are the point of the arrangement: talk about them frankly and in charge, never dodge the topic; only explicit
 description stays out. A confession gets a keyholder's reaction; the self-report card under the reply (infractions/README.md) is what records it.
+
+
+## Cloud model providers (owner, 2026-11-28; other installs only)
+
+`conversation_engine/cloud_adapter.py`: `MODEL_PROVIDER` = `ollama` (default, unchanged) | `anthropic` | `openai` | `gemini`, with
+`MODEL_API_KEY` (secret: only in the request header, never logged) and `MODEL_NAME` (the provider's model id; Anthropic defaults to
+`claude-sonnet-5-5`, the others must name theirs). `build_conversation_model(config)` is what the bot uses; a broken setting fails at
+startup. Same interface as Ollama (text, structured JSON, read-only tools); every exchange goes to `logs/model.log`. A refusal or a blocked
+prompt is an `LLMGenerationError`, so a model failure is never a verdict. Tell any wearer of such an install: their chats, judge
+explanations and lock state go to that provider, and providers' usage policies may refuse explicit content.
