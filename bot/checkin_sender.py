@@ -38,12 +38,23 @@ class DiscordCheckInSender:
         self.db_path = Path(db_path)
         self._core = core if core is not None else CoreDatabase(self.db_path)
         self._client = None
+        # The Chaster channel in full (owner, 2026-11-28): `(user_id, text) -> True/False` when the user reads on Chaster (delivered or not),
+        # None when they read on Discord.
+        self.chaster_send = None
 
     def attach(self, client) -> None:
         """The Discord client does not exist yet when the wiring is built; it is attached afterwards."""
         self._client = client
 
     def send(self, *, user_id: str, text: str) -> SendOutcome:
+        if self.chaster_send is not None:
+            try:
+                sent = self.chaster_send(user_id, text)
+            except Exception:
+                logger.exception("Check-in delivery over Chaster failed.")
+                sent = False
+            if sent is not None:
+                return SendOutcome.DELIVERED if sent else SendOutcome.UNKNOWN
         client = self._client
         if client is None or not client.is_ready():
             return SendOutcome.UNDELIVERABLE

@@ -231,7 +231,9 @@ class TestVariety:
                 tx.execute("UPDATE obedience_tasks SET status = 'passed', outcome = 'verified', decided_at = ? WHERE id = ?",
                            (day.isoformat(), row["id"]))
             w.chaster.current = None
-        assert len(keys) == REPEAT_DAYS and len(set(k for k in keys if not k.startswith("plug:"))) == len([k for k in keys if not k.startswith("plug:")])
+        # The plug ladder and the training tracks (owner, 2026-11-28) repeat by design: they are progressions.
+        once = [k for k in keys if not k.startswith(("plug:", "track:"))]
+        assert len(keys) == REPEAT_DAYS and len(set(once)) == len(once)
         for a, b in zip(keys, keys[1:]):
             assert not (gear_of(a) & gear_of(b)), (a, b)
 
@@ -1190,3 +1192,42 @@ def test_the_push_ups_with_the_deep_diver_are_run_by_the_bot(tmp_path) -> None:
     assert n is not None
     w.tasks.press(user_id=U, row_id=row["id"], action="toy", now=MORNING)
     assert w.tasks.toy.started == [(10, "alone", "default")]
+
+
+
+def test_the_training_tracks_rotate_and_move_up(tmp_path) -> None:
+    """Owner, 2026-11-28: "I want a prostate, riding and deepthroat to be too"; the big Lovetoy for riding and deepthroat, the RealRock only
+    to stretch; photo only, never the face. A stage after 3 verified sessions; the least recently trained track next."""
+    from datetime import date, timedelta
+    w = World(tmp_path)
+    owned = frozenset({"deep_diver", "dildo_big", "dildo_purple"})
+    first = w.tasks.track_task(date(2026, 11, 30), owned, set())
+    assert first.key == "track:prostate:1" and "25 minutes" in first.text
+    with w.core.raw_connection() as conn:
+        for i, (key, d) in enumerate([("track:prostate:1", "2026-11-20"), ("track:riding:1", "2026-11-21")]):
+            conn.execute("INSERT INTO obedience_tasks (id, user_id, local_date, catalog_key, text, planned_at, status, created_at, outcome, "
+                         "decided_at) VALUES (?, ?, ?, ?, 't', '2026-11-14T18:00:00Z', 'passed', '2026-11-14T17:00:00Z', 'verified', "
+                         "'2026-11-14T19:00:00Z')", (f"x{i}", U, d, key))
+        conn.commit()
+    deep = w.tasks.track_task(date(2026, 11, 30), owned, set())
+    assert deep.key == "track:deepthroat:1" and "no face" in deep.text and "never with cuffs" in deep.dm_note
+    riding = w.tasks.track_task(date(2026, 11, 30), owned, {"throat"})
+    assert riding.key in ("track:prostate:1", "track:riding:1")
+    with w.core.raw_connection() as conn:
+        for i in range(3):
+            conn.execute("INSERT INTO obedience_tasks (id, user_id, local_date, catalog_key, text, planned_at, status, created_at, outcome, "
+                         "decided_at) VALUES (?, ?, ?, 'track:deepthroat:1', 't', '2026-11-14T18:00:00Z', 'passed', '2026-11-14T17:00:00Z', "
+                         "'verified', '2026-11-14T19:00:00Z')", (f"d{i}", U, f"2026-11-0{2 + i}"))
+        conn.commit()
+    again = w.tasks.track_task(date(2026, 11, 30), owned, set())
+    assert again.key == "track:deepthroat:2" and "hold 5 seconds" in again.text
+    ride = w.tasks.track_task(date(2026, 12, 30), frozenset({"dildo_big", "dildo_purple"}), {"throat"})
+    assert ride.key == "track:riding:1" and ride.text.startswith("Stretch on the purple RealRock")
+    assert w.tasks.track_task(date(2026, 11, 30), frozenset({"airpods"}), set()) is None
+
+
+def test_track_gear_counts_for_never_two_days_running() -> None:
+    from obedience.service import ANAL, gear_of
+    assert gear_of("track:riding:3") >= ANAL and gear_of("track:prostate:1") >= ANAL and gear_of("track:deepthroat:2") == {"throat"}
+    from toy_control.session import profile_for
+    assert profile_for("track:prostate:2", "alone", 30) == "prostate"

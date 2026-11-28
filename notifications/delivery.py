@@ -28,7 +28,7 @@ _RESULT = {DmOutcome.DELIVERED: DeliveryResult.DELIVERED, DmOutcome.UNDELIVERABL
 class NotificationDelivery:
     def __init__(self, *, discord, discord_id_for: Callable[[str], str | None], router=None, embed_for: Callable | None = None,
                  view_for: Callable | None = None, style_for: Callable | None = None, rich_for: Callable | None = None,
-                 heading_for: Callable[[str], str | None] | None = None) -> None:
+                 heading_for: Callable[[str], str | None] | None = None, typed=None, now: Callable | None = None) -> None:
         self._discord = discord
         self._discord_id_for = discord_id_for
         self._router = router
@@ -37,6 +37,10 @@ class NotificationDelivery:
         self._style_for = style_for
         self._rich_for = rich_for
         self._heading_for = heading_for
+        # The Chaster channel in full (owner, 2026-11-28): messaging.typed_actions.TypedActions; a notice with buttons for a user who reads
+        # them on Chaster goes there with numbered options instead of to Discord.
+        self._typed = typed
+        self._now = now
 
     def _on_discord(self, notification: Notification) -> bool:
         if notification.embed is not None or notification.actions or self._router is None:
@@ -46,7 +50,20 @@ class NotificationDelivery:
         except Exception:
             return False                         # unknown: the plain notice keeps its usual path
 
+    def _on_chaster(self, notification: Notification) -> bool:
+        if self._router is None or self._typed is None or self._now is None:
+            return False
+        try:
+            return self._router.channel_for(notification.user_id) is ChannelType.CHASTER
+        except Exception:
+            return False
+
     async def __call__(self, notification: Notification) -> DeliveryResult:
+        if self._on_chaster(notification):
+            import asyncio
+            text = await asyncio.to_thread(self._typed.offer, notification.user_id, notification.text, notification.actions, self._now())
+            sent = await self._router.send_to_user(notification.user_id, text)
+            return DeliveryResult.DELIVERED if sent else DeliveryResult.UNKNOWN
         spec = notification.embed
         if spec is None and self._style_for is not None and self._on_discord(notification):
             spec = self._style_for(notification.kind, notification.text, offer=bool(notification.actions))

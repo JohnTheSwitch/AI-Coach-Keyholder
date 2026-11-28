@@ -28,6 +28,13 @@ _NOT_YOURS = OutgoingMessage(text="This isn't yours to answer.")
 
 def discord_user_resolver(core: CoreDatabase) -> Callable[[str], str | None]:
     def resolve(discord_user_id: str) -> str | None:
+        # The Chaster channel (owner, 2026-11-28): a typed answer is pressed as the internal user it came from (messaging/typed_actions.py).
+        # A Discord id is digits only, so a click can never carry this prefix.
+        if isinstance(discord_user_id, str) and discord_user_id.startswith("internal:"):
+            internal = discord_user_id.removeprefix("internal:")
+            with core.transaction() as tx:
+                row = tx.fetch_one("SELECT id FROM user_accounts WHERE id = ?", (internal,))
+            return None if row is None else row["id"]
         with core.transaction() as tx:
             row = tx.fetch_one("SELECT user_account_id FROM user_channel_identities WHERE channel = 'discord' AND external_id = ?", (discord_user_id,))
         return None if row is None else row["user_account_id"]

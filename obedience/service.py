@@ -402,7 +402,10 @@ ANAL = frozenset({"plug", "vibe"})
 
 def gear_of(key: str) -> set[str]:
     """The main gear a task used (for "never two days in a row"); a plug of any kind counts as all of ANAL."""
-    if key.startswith("pose:"):
+    if key.startswith("track:"):                  # owner, 2026-11-28: training tracks (obedience/tracks.py)
+        from obedience.tracks import track_uses
+        gear = set(track_uses(key)) or {key}
+    elif key.startswith("pose:"):
         gear = set(key.split("+")[1:])
     elif key.startswith("plug:"):
         gear = {"plug"}
@@ -862,6 +865,11 @@ class ObedienceTasks:
         if not erotic_only and self._rng.random() < workout_share and "workout" not in yesterday_gear and self._ports.feature_on("workouts"):
             workouts = [t for t in workouts if not (gear_of(t.key) - {"workout"}) & yesterday_gear] or workouts
             return self._rng.choice([t for t in workouts if t.key not in banned] or workouts)
+        # Owner, 2026-11-28: about half of erotic days are a training session (prostate, riding, deepthroat), the least recent track first.
+        if mode == ALONE and self._rng.random() < self._track_share():
+            session = self.track_task(day, owned, yesterday_gear)
+            if session is not None:
+                return session
         roll = self._rng.random()
         if roll < min(0.5, LADDER_SHARE * (AVOID_WEIGHT if "plug" in avoided else 1.0)) and "plug" not in yesterday_gear:
             plug = self.ladder_task(owned)
@@ -873,7 +881,8 @@ class ObedienceTasks:
             return not task.after or sum(1 for k in verified if k.startswith(task.after[0])) >= task.after[1]
 
         back_blind_ok = sum(1 for k in verified if "cuffs_back" in k) >= BACK_BLIND_AFTER
-        extras = [t for t in EXTRAS if suits(t, owned, mode) and unlocked(t)]
+        from obedience.tracks import TRACK_REPLACES
+        extras = [t for t in EXTRAS if suits(t, owned, mode) and unlocked(t) and t.key not in TRACK_REPLACES]
         fresh = [t for t in extras if t.key not in banned and not gear_of(t.key) & yesterday_gear]
         # Composed tasks most days; the fixed extras get a fair share, more of it when new gear unlocked many of them.
         if roll < 0.8 - 0.02 * len(fresh):
@@ -912,6 +921,35 @@ class ObedienceTasks:
                                 (self.user_id, since, day.isoformat()))
         keys = {r["catalog_key"] for r in rows if r["catalog_key"] and r["catalog_key"] != ASK_KEY}
         return keys, frozenset(set().union(*(task_parts(k) for k in keys)) if keys else set())
+
+    def _track_share(self) -> float:
+        from obedience.tracks import TRACK_SHARE
+        return TRACK_SHARE if self.custom is None else 0.0          # another wearer's own catalogue has no tracks
+
+    def track_task(self, day: date, owned: frozenset | None = None, yesterday_gear: set | None = None) -> Task | None:
+        """Owner, 2026-11-28: the next training session: of the tracks his gear allows (and not yesterday's main gear), the one trained least
+        recently; its stage from his verified sessions (STAGE_AFTER each). None when none fits."""
+        from obedience.tracks import STAGE_AFTER, TRACKS
+        owned = effective(self.owned_gear() if owned is None else owned)
+        with self._core.transaction() as tx:
+            rows = [dict(r) for r in tx.fetch_all("SELECT catalog_key, local_date, status, outcome FROM obedience_tasks WHERE user_id = ? "
+                                                  "AND (catalog_key LIKE 'track:%' OR catalog_key = 'prostate_training') AND local_date < ?",
+                                                  (self.user_id, day.isoformat()))]
+
+        def name_of(key: str) -> str:
+            return "prostate" if key == "prostate_training" else key.split(":")[1]
+
+        fits = [t for t in TRACKS if t.needs <= owned and not (set(t.uses) | (ANAL if set(t.uses) & ANAL else set())) & (yesterday_gear or set())]
+        if not fits:
+            return None
+        last = {t.name: max((r["local_date"] for r in rows if name_of(r["catalog_key"]) == t.name), default="") for t in fits}
+        track = min(fits, key=lambda t: (last[t.name], [x.name for x in TRACKS].index(t.name)))
+        done = sum(1 for r in rows if name_of(r["catalog_key"]) == track.name and r["status"] == "passed" and r["outcome"] == "verified")
+        stage = min(len(track.stages), done // STAGE_AFTER + 1)
+        text = track.stages[stage - 1]
+        if track.warm_up_gear and track.warm_up_gear in owned:
+            text = f"{track.warm_up} {text}"
+        return Task(f"track:{track.name}:{stage}", text, "erotic", track.needs, ALONE_ONLY, track.uses, dm_note=track.dm_note)
 
     def _verified_keys(self) -> list[str]:
         with self._core.transaction() as tx:

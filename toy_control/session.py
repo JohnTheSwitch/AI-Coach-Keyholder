@@ -50,7 +50,7 @@ def profile_for(catalog_key: str, mode: str, minutes: float) -> str:
     does something else: mostly off, surprise bursts; anything else: warm-up, build, teasing, finish."""
     if mode != "alone":
         return "discreet"
-    if catalog_key == "prostate_training":
+    if catalog_key == "prostate_training" or catalog_key.startswith("track:prostate"):   # training tracks (owner, 2026-11-28)
         return "prostate"
     if catalog_key.startswith("wear_") or minutes >= 60:
         return "wear"

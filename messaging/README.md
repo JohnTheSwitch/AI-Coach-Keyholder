@@ -44,3 +44,13 @@ Nobody reads the keyholder account. `keyholder_inbox.py` lists its Chaster conve
 anyone but the owner (`OWNER_CHASTER_ACCOUNT_ID`) and the account itself to the owner's DM through the notification queue, once. Forward only
 (the owner's choice): nothing is ever sent from the account. The first successful pass is the baseline. State: `keyholder_inbox_seen`
 (migration 059), conversation id and last message id only. Active when Chaster chat is ready and OWNER_USER_ID is set.
+
+
+## The Chaster channel in full (owner, 2026-11-28)
+
+Approved "1,2,3 - yes": a message from the wearer's own Chaster account may do everything a Discord DM can. For a user whose route is
+`chaster`, the poll hands each message to `bot/discord_bot._chaster_turn`: a typed answer (`TypedActions.match`: the number or the option's
+words, newest message's options only, 24 hours) is pressed through `ActionDispatcher` exactly like the Discord button, as that user;
+anything else goes to `ApplicationService.handle_message_as` (onboarding, commands, check-in replies, conversation). Replies, notices
+(`notifications/delivery.py`) and check-in prompts (`bot/checkin_sender.chaster_send`) go to Chaster, buttons as numbered options.
+`handle_conversation_only` remains for callers that only chat.

@@ -1058,10 +1058,25 @@ def main() -> None:
     discord_adapter.attach(bot)
     adapters = [discord_adapter]
     if chat_ready:
+        # The Chaster channel in full (owner, 2026-11-15/28: "a message from the wearer's own Chaster account may do everything a Discord DM
+        # can"). The poll hands on only messages sent by the account paired with the route's user; a typed answer presses that option, anything
+        # else is handled like a Discord DM. Buttons in the reply become numbered options.
+        from messaging.typed_actions import ActionDispatcher, TypedActions
+        typed_actions = TypedActions(core)
+        action_dispatcher = ActionDispatcher(lambda: getattr(bot, "dm_actions", {}), lambda: getattr(bot, "coach_dm", None))
+
+        def _chaster_turn(user_id: str, text: str, message_id: str | None) -> str | None:
+            now = clock.now()
+            picked = typed_actions.match(user_id, text, now)
+            out = (action_dispatcher.press(user_id, picked) if picked is not None
+                   else application_service.handle_message_as(user_id, text, now, external_message_id=message_id))
+            if out is None or not out.text:
+                return None
+            return typed_actions.offer(user_id, out.text, out.actions, now)
+
         async def chaster_handler(unified):
-            # Untrusted channel: conversation-only entry, never commands (ApplicationService.handle_conversation_only).
-            out = await asyncio.to_thread(application_service.handle_conversation_only, unified.user_id, unified.content, clock.now())
-            return None if out is None else out.text
+            return await asyncio.to_thread(_chaster_turn, unified.user_id, unified.content,
+                                           (unified.raw_payload or {}).get("chaster_message_id"))
 
         chaster_adapter = ChasterMessagingAdapter(
             token_manager=chat_tokens, client=chat_client, connections=chaster_connections,
@@ -1075,6 +1090,16 @@ def main() -> None:
         logger.info("Chaster chat channel enabled (opt-in per user; inbound by polling).")
     # A user whose preferred channel is unavailable still gets the message on Discord.
     bot.messaging_router = MessageRouter(routes=message_routes, adapters=adapters, fallback_to_discord=True)
+    if chat_ready:
+        # The Chaster channel in full (owner, 2026-11-28): a check-in prompt follows the user's channel too.
+        from messaging.models import ChannelType as _Ch
+
+        def _checkin_on_chaster(user_id: str, text: str, _r=bot.messaging_router):
+            if _r.channel_for(user_id) is not _Ch.CHASTER:
+                return None
+            return _r.send_blocking(user_id, text, loop=bot.loop)
+
+        check_in_sender.chaster_send = _checkin_on_chaster
     if platform is not None and bot.tenant_supervisor is not None:
         # Phase E3: every DM goes through the tenant gateway (routing by author, invitations, wearer safety commands).
         bot.gateway = TenantGateway(
@@ -1541,7 +1566,8 @@ def main() -> None:
 
     bot.notifications = notification_loop(
         NotificationDispatcher(notification_queue, is_quiet=is_quiet, deliver=_styled_delivery(
-            discord=discord_adapter, discord_id_for=message_routes.discord_id_for, router=bot.messaging_router)),
+            discord=discord_adapter, discord_id_for=message_routes.discord_id_for, router=bot.messaging_router,
+            typed=typed_actions if chat_ready else None, now=clock.now)),
         clock)
     # Phase J2: the watch can produce confirmed Incidents, so the outbox must be drained continuously, not only at start.
     bot.penalty_barrier = wiring.penalty_barrier

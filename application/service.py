@@ -280,6 +280,13 @@ class ApplicationService:
             user = self.user_service.get_or_create_user(
                 incoming.channel, incoming.external_user_id, now=incoming.received_at,
             )
+            return self._handle_for(user, incoming)
+        except Exception:
+            logger.exception("ApplicationService.handle_message failed for channel=%r", incoming.channel)
+            return OutgoingMessage(text="Something went wrong on my side. Please try again in a moment.")
+
+    def _handle_for(self, user, incoming: IncomingMessage) -> OutgoingMessage:
+        try:
             preferences, was_created = self.onboarding_service.get_or_create_preferences(
                 user.id, now=incoming.received_at,
             )
@@ -505,6 +512,20 @@ class ApplicationService:
         except Exception:
             logger.exception("ApplicationService.handle_message failed for channel=%r", incoming.channel)
             return OutgoingMessage(text="Something went wrong handling that. It's been logged.")
+
+    def handle_message_as(self, user_id: str, text: str, now, *, external_message_id: str | None = None) -> OutgoingMessage:
+        """The Chaster channel in full (owner, 2026-11-28: "a message from the wearer's own Chaster account may do everything a Discord DM
+        can"). The caller (the Chaster poll) has already checked that the message came from the account paired with `user_id`; from here it is
+        handled exactly like a Discord DM: onboarding, commands, check-in replies, the conversation. Never raises."""
+        try:
+            user = self.user_service.get_user(user_id)
+            if user is None:
+                return OutgoingMessage(text="I don't know you yet.")
+            return self._handle_for(user, IncomingMessage(channel="chaster", external_user_id=user_id, text=text, received_at=now,
+                                                          external_message_id=external_message_id))
+        except Exception:
+            logger.exception("ApplicationService.handle_message_as failed.")
+            return OutgoingMessage(text="Something went wrong on my side. Please try again in a moment.")
 
     def handle_conversation_only(self, user_id: str, text: str, now) -> OutgoingMessage | None:
         """Entry for text that arrives over an UNTRUSTED channel (Chaster chat). It is conversation input and nothing else:
