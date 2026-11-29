@@ -76,6 +76,7 @@ class WeekFacts:
     recovery_hours: float = 0.0
     health_uses: int | None = None                        # G2 (owner, 2026-11-15): None when not wired; counted, never judged here
     health_detail: str = ""
+    partner_releases: int = 0                             # owner, 2026-11-29: releases with a partner (no limit, shown here)
     plans_days: tuple = ()                                # owner, 2026-11-29: days a task came off for "I have plans" (no limit, shown here)
     month: dict | None = None                             # B8 (owner, 2026-11-16): the first Sunday of a month, last month's numbers
     promises: tuple = ()                                  # B2 (owner, 2026-11-16): what he wrote he'd do better, the week before
@@ -173,6 +174,8 @@ def _render_week(f: WeekFacts) -> str:
         lines.append(f"Recovery tasks verified: {f.recovery_verified} ({f.recovery_hours:g} hours off your Penalty Window).")
     if f.settings_changed:
         lines.append("Settings changed: " + "; ".join(f.settings_changed) + ".")
+    if f.partner_releases:
+        lines.append(f"Releases with your partner: {f.partner_releases}.")
     if f.plans_days:
         lines.append(f"Tasks off for your plans: {len(f.plans_days)} ({', '.join(_day(d) for d in f.plans_days)}). No consequence; just so you see it.")
     if f.health_uses:
@@ -188,6 +191,7 @@ class WeeklyReview:
         self._ports = ports
         self.lines_between: Callable[[date, date], list[dict]] | None = None       # Q4: lines.service.LineService.get_lines_between
         self.plans_between: Callable[[date, date], list[str]] | None = None        # owner, 2026-11-29: obedience.service.get_plans_days
+        self.partner_between: Callable[[date, date], list[dict]] | None = None     # owner, 2026-11-29: exemptions.service.get_partner_releases
         self.lines_owed: Callable[[], int] | None = None
         self.promises_between: Callable[[date, date], list[str]] | None = None     # B2: lines.service.LineService.get_promises_between
         self.recovery_between: Callable[[date, date], list[dict]] | None = None    # Q4: recovery_tasks.service.RecoveryTasks.get_tasks_between
@@ -267,6 +271,8 @@ class WeeklyReview:
             passed = [r for r in self.recovery_between(week_start, end) if r.get("status") == "passed"]
             counts["recovery_verified"] = len(passed)
             counts["recovery_hours"] = float(len(passed) * RECOVERY_HOURS)
+        if self.partner_between is not None:
+            counts["partner_releases"] = len(self.partner_between(week_start, end))
         if self.plans_between is not None:
             counts["plans_days"] = tuple(date.fromisoformat(d) for d in self.plans_between(week_start, end))
         if self.health_between is not None:

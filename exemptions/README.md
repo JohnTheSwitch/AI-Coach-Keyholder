@@ -57,3 +57,13 @@ counts against him). "I'm back" is never needed for any of this: the relock time
 ## The reason he already gave (owner, 2026-11-15)
 
 Live: he explained the dancing school, asked for an exemption, and after the buttons was asked for the reason again. Now the request message and what he wrote in the 15 minutes before it (`Database.get_user_texts_since`) are kept as the reason when they make a real sentence (`SAID_MIN_WORDS`, 8 words): the judge decides right after the duration is chosen. A bare "I need an exemption" is still asked.
+
+
+## A release with a partner (owner, 2026-11-29; D69; migration 102)
+
+`is_partner_request` offers 3 / 6 / 12 hours (`exemption:p<h>:new`); `press_partner` decides in code: one transaction inserts the approved
+`wear_exemptions` row (kind `exemption`, category `other`, `decided_by` `partner`), the token spend (`partner_spend`, wired to
+`release_engine/partner.spend_in_transaction`) and the `partner_releases` row, or nothing at all. Cost 1, or 2 during a Penalty Window; the
+balance may go down to minus the cost, so a second advance waits until the first is paid back by earned tokens. Lines owed do not block it.
+From there it is an exemption: the lock opens, the relock is checked, a late relock goes the infraction way, and a Penalty Window pauses with
+`partnered_intimacy_authorization` (its id as the authorization; philosophy 4.4). Nothing about the partner is asked, mentioned or stored.

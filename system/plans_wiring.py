@@ -35,6 +35,10 @@ def wire_plans(obedience, core, application_service, daily, weekly_review=None) 
 def wire_weekly(weekly_review, core, user: str) -> None:
     from obedience.service import get_plans_days
     weekly_review.plans_between = lambda start, end, c=core, u=user: get_plans_days(c, u, start.isoformat(), end.isoformat())
+    from datetime import timedelta
+    from exemptions.service import get_partner_releases
+    weekly_review.partner_between = (lambda start, end, c=core, u=user:
+                                     get_partner_releases(c, u, start.isoformat(), (end + timedelta(days=1)).isoformat()))
 
 
 def correct_28_nov(obedience, trust, daily, *, now: datetime) -> None:

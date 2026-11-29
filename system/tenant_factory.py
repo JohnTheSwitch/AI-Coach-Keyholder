@@ -804,7 +804,7 @@ class TenantFactory:
         from datetime import timedelta
         from conversation_engine.model_types import ModelGenerationRequest, ModelMessage, ModelMessageRole
         from exemptions.judge import ExemptionJudge
-        from exemptions.service import ExemptionService, is_exemption_request, is_hygiene_request
+        from exemptions.service import ExemptionService, is_exemption_request, is_hygiene_request, is_partner_request
         from infractions.hygiene import policy_for
         from system.composition import build_tenant_exemption_opening
         from system.penalty_policy import make_penalty_engine
@@ -825,6 +825,8 @@ class TenantFactory:
 
         service = ExemptionService(path, core=core, owner_user_id=None, penalties=make_penalty_engine(core), opening=opening, hygiene_allowance=allowance)
         service.hygiene_trust_domain = domain
+        from system.partner_wiring import wire_partner
+        wire_partner(service)
         if s.model is not None:
             def complete(system_prompt: str, user_message: str, model=s.model) -> str:
                 return model.generate(request=ModelGenerationRequest(
@@ -837,6 +839,8 @@ class TenantFactory:
                 return None
             if is_hygiene_request(text):
                 return service.start_hygiene(user_id, now)
+            if is_partner_request(text):                # owner, 2026-11-29: a release with a partner, every wearer
+                return service.start_partner(user_id, now)
             if not is_exemption_request(text):
                 return None
             try:

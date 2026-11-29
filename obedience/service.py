@@ -51,9 +51,15 @@ logger = logging.getLogger("ai_coach_keyholder.obedience")
 __all__ = ["ObedienceTasks", "Ports", "get_verified_training", "get_training_outcomes", "get_plans_days", "is_plans_mention", "PLANS_LABEL", "plan_extra_task", "credit_training", "plan_board_task", "get_obedience_state", "CATALOG", "Task", "PHOTO_DEADLINE", "WORKOUT_SHARE", "GEAR", "DEFAULT_OWNED", "ALL_GEAR"]
 
 PHOTO_DEADLINE = timedelta(minutes=60)
+# Owner, 2026-11-29 11:35: "I know that in an emergency it will unlock me, I just don't need to be tempted." The task cards carry no
+# "I can't now (health or safety)" button any more. A health or safety need still never counts: stopping is always allowed (the card says
+# so), and a task that fails gets the infraction question, whose "It was a health or safety need" button ends it with no consequence. The
+# `cannot` action still works for cards sent before.
+HEALTH_AFTERWARDS = True
 # Owner, 2026-11-29: "the system shouldn't clash with social and especially romantic life". "I have plans" (a date, friends, family) takes
 # the day's task off with no consequence: no incident, not "avoided", and the day is a paused day (streak kept, no token). An erotic task
 # comes back on his next day (PLANS_CARRY_DAYS at most); a workout simply waits in the plan. No limit; the weekly review shows each use.
+# Owner, 2026-11-29 11:18: not on the task card ("It leads me to use it"): offered only when he mentions plans himself.
 PLANS_LABEL = "I have plans (date, friends)"
 PLANS_CARRY_DAYS = 7
 PLANS_DONE = ("Enjoy it. No consequence: the task comes off, today counts as a paused day (your streak stays, no token), and the task comes "
@@ -1129,8 +1135,7 @@ class ObedienceTasks:
         if row.get("details"):
             message = (f"Today's training:\n{row['details']}\nWhen you're done, in Chaster: {text}\nDue by {self._ports.local_clock(deadline)}. "
                        f"{SAFETY}")
-            actions = (ActionSpec(action_id=f"obedience:plans:{row['id']}", label=PLANS_LABEL),
-                       ActionSpec(action_id=f"obedience:cannot:{row['id']}", label="I can't now (health or safety)"))
+            actions = ()        # owner, 2026-11-29: no health button on the card ("I just don't need to be tempted"); see HEALTH_AFTERWARDS
         else:
             version = {ALONE: "the full version, you're alone", DISCREET: "a discreet version"}.get(mode, "")
             head = f"Your task for today is in Chaster now ({version}):" if version else "Your task for today is in Chaster now:"
@@ -1142,9 +1147,7 @@ class ObedienceTasks:
             message = (f"{head}\n{text}\n" + (f"Only between us: {note}\n" if note else "")
                        + f"Photo with Chaster's code by {self._ports.local_clock(deadline)}." + ((f" {SAFETY}" if key.startswith("workout_") else f" {DISCRETION} {SAFETY}") if full else "")
                        + (f" {extra}" if extra else ""))
-            actions = (ActionSpec(action_id=f"obedience:later:{row['id']}", label="Someone's around (+2 h, once)"),
-                       ActionSpec(action_id=f"obedience:plans:{row['id']}", label=PLANS_LABEL),
-                       ActionSpec(action_id=f"obedience:cannot:{row['id']}", label="I can't now (health or safety)"))
+            actions = (ActionSpec(action_id=f"obedience:later:{row['id']}", label="Someone's around (+2 h, once)"),)
             if self.toy is not None and uses_toy(text):            # owner, 2026-11-17: the bot runs the Deep Diver once he says it's in
                 message += f" {TOY_OFFER}"
                 actions = (ActionSpec(action_id=f"obedience:toy:{row['id']}", label="It's in: run it"),) + actions
@@ -1192,8 +1195,7 @@ class ObedienceTasks:
         text = (f"Your task for today is ready. Are you alone right now? Alone gets the full version, not alone a discreet one; both are "
                 f"mandatory. Answer when you can, even in quiet hours; unanswered at midnight counts as a missed task.")
         actions = (ActionSpec(action_id=f"obedience:alone:{row['id']}", label="I'm alone"),
-                   ActionSpec(action_id=f"obedience:discreet:{row['id']}", label="Not alone"),
-                   ActionSpec(action_id=f"obedience:cannot:{row['id']}", label="I can't now (health or safety)"))
+                   ActionSpec(action_id=f"obedience:discreet:{row['id']}", label="Not alone"))
 
         def write(tx: Transaction, _s: object) -> bool:
             done = tx.execute("UPDATE obedience_tasks SET status = 'asking', asked_at = ? WHERE id = ? AND status = 'planned'",

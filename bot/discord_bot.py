@@ -76,7 +76,7 @@ from infrastructure.database import Database as CoreDatabase
 from bot.checkin_sender import DiscordCheckInSender
 from conversation_engine.context_providers.release_phase_provider import ReleasePhaseContextProvider
 from conversation_engine.model_types import ModelGenerationRequest, ModelMessage, ModelMessageRole
-from exemptions.service import ExemptionService, is_exemption_request, is_hygiene_request
+from exemptions.service import ExemptionService, is_exemption_request, is_hygiene_request, is_partner_request
 from infractions.hygiene import policy_for
 from infractions.wiring import build_detectors, detector_loop, overrun_signal
 from trust_manager.repository import TrustManager
@@ -931,12 +931,16 @@ def main() -> None:
         exemption_dm = ExemptionDm(ExemptionService(config.db_path, core=core, owner_user_id=config.owner_user_id, penalties=make_penalty_engine(core), opening=exemption_opening,
                                                     hygiene_allowance=hygiene_allowance),
                                    resolve_user=resolve_user, now=clock.now)
+        from system.partner_wiring import wire_partner          # owner, 2026-11-29: a release with a partner (D69)
+        wire_partner(exemption_dm.service)
 
         def exemption_reply(user_id, text, now):
             if user_id != wearer:
                 return None
             if is_hygiene_request(text):
                 return exemption_dm.service.start_hygiene(user_id, now)
+            if is_partner_request(text):                # owner, 2026-11-29: a release with a partner
+                return exemption_dm.service.start_partner(user_id, now)
             if not is_exemption_request(text):
                 return None
             try:                                        # owner, 2026-11-15: the reason he already gave counts (this message and the last 15 minutes)

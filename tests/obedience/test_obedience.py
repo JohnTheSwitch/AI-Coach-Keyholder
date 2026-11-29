@@ -97,7 +97,7 @@ def test_planned_once_a_day_in_free_time_then_assigned_and_verified(tmp_path) ->
     assert row["status"] == "assigned" and row["mode"] == "alone" and w.chaster.assigned == [chaster_brief(row["text"])]
     with w.core.transaction() as tx:
         note = tx.fetch_one("SELECT text, actions_json FROM notifications WHERE dedupe_key LIKE 'obedience:task:%'")
-    assert "Your task for today is in Chaster now (the full version" in note["text"] and "health or safety" in note["actions_json"]
+    assert "Your task for today is in Chaster now (the full version" in note["text"] and "health or safety" not in note["actions_json"]   # owner, 2026-11-29
     w.chaster.entries[row["task_id"]] = {"createdAt": (due + timedelta(minutes=20)).isoformat(), "peerVerification": {"status": "verified"}}
     w.tasks.tick(due + timedelta(minutes=25))
     assert w.row()["status"] == "passed" and w.failures == []

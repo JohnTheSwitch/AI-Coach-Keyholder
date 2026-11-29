@@ -73,6 +73,8 @@ class ReleaseStatus:
         if "release_debt" in held:
             lines.append("- **Lines you owe:** write them first; then they stop holding it.")
         token = ("You have a token ready." if tokens == 1 else f"You have {tokens} tokens ready." if tokens > 1
+                 # owner, 2026-11-29: a partner release may be an advance; the next tokens pay it back first
+                 else "Your partner release advance is paid back first: the next token you earn goes to it." if tokens < 0
                  else "You don't have a token yet; it builds with clean days.")
         if not lines:
             body = ("Nothing holds your release right now. " + token +

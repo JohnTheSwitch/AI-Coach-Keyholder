@@ -52,7 +52,8 @@ from penalty_engine.models import FreezeReason
 
 logger = logging.getLogger("ai_coach_keyholder.exemptions")
 
-__all__ = ["ExemptionService", "ExemptionDecision", "is_exemption_request", "is_hygiene_request", "HEALTH_MINUTES", "CATEGORIES", "get_declined_requests", "DURATIONS", "SAFETY_LINE"]
+__all__ = ["ExemptionService", "ExemptionDecision", "is_exemption_request", "is_hygiene_request", "is_partner_request", "PARTNER_HOURS",
+           "get_partner_releases", "HEALTH_MINUTES", "CATEGORIES", "get_declined_requests", "DURATIONS", "SAFETY_LINE"]
 
 CATEGORIES = {"family": "Family event", "social": "Social occasion", "work_school": "Work or school", "health": "Health", "travel": "Travel", "other": "Something else"}
 DURATIONS = (3, 6, 12, 24, 72, 168)         # hours; a longer absence is what a vacation is for. 3 and 12: live, 2026-11-13, "till evening" had to be 24
@@ -72,6 +73,26 @@ HEALTH_MINUTES = 60                         # how long a health opening runs on 
 ALLOWANCE_WINDOW = timedelta(days=7)
 RELOCK_PICTURE_WITHIN = timedelta(minutes=30)     # owner, 2026-11-15: the relock picture is due within 30 minutes of relocking
 RELOCK_PICTURE_GIVE_UP = timedelta(hours=6)       # an unreadable Chaster is not retried forever (unknown never counts)
+
+
+# Owner, 2026-11-29: a release with a partner (philosophy 4.4). Code decides on his button: it opens when it can be paid (1 token, 2 during a
+# Penalty Window, one advance allowed). Never judged, never limited beyond that; the partner is never asked about, mentioned or recorded.
+PARTNER_HOURS = (3, 6, 12)
+_PARTNER = re.compile(r"\b(partner (release|unlock|opening)|release (with|for) (my )?(partner|girlfriend|boyfriend|gf|bf|date)|"
+                      r"unlock (with|for) (my )?(partner|girlfriend|boyfriend|date)|s (partner\w*|p[řr][íi]tel\w*|holk\w*|kluk\w*)|"
+                      r"partnersk\w* (uvoln\w*|otev\w*))\b", re.IGNORECASE)
+
+
+def is_partner_request(message: str) -> bool:
+    """Deterministic, and it only offers buttons: the press commits."""
+    return isinstance(message, str) and len(message) <= 300 and _PARTNER.search(message) is not None
+
+
+def get_partner_releases(core: CoreDatabase, user_id: str, lo: str, hi: str) -> list[dict]:
+    """Read-only: partner releases created in [lo, hi): created_at, hours, cost."""
+    with core.transaction() as tx:
+        return [dict(r) for r in tx.fetch_all("SELECT created_at, hours, cost FROM partner_releases WHERE user_id = ? AND created_at >= ? AND created_at < ? "
+                                              "ORDER BY created_at", (user_id, lo, hi))]
 
 
 def is_exemption_request(message: str) -> bool:
@@ -95,6 +116,10 @@ def is_hygiene_request(message: str) -> bool:
         return False
     rest = re.sub(r"[^a-z ]+", " ", (text[:found.start()] + " " + text[found.end():])).split()
     return _ASKING.search(text) is not None or len(rest) <= 2
+
+
+class _CantPay(Exception):
+    """A partner release that can't be paid: the transaction rolls back, nothing is opened."""
 
 
 class ExemptionDecision(StrEnum):
@@ -131,6 +156,11 @@ def _span(row) -> timedelta:
 
 _HEALTH_LIKE = "(kind = 'hygiene_health' OR (kind = 'exemption' AND (category = 'health' OR decided_by = 'judge_health')))"
 DECLINED_LOOKBACK = timedelta(hours=12)     # G5: a request declined this soon before a health claim is a fact the claim is reviewed on
+
+
+def _freeze_reason(row) -> FreezeReason:
+    """A partner release pauses a Penalty Window as partnered intimacy (philosophy 4.4), every other exemption as a wear exemption."""
+    return FreezeReason.PARTNERED_INTIMACY_AUTHORIZATION if row["decided_by"] == "partner" else FreezeReason.TEMPORARY_WEAR_EXEMPTION
 
 
 def _health_like(row) -> bool:
@@ -230,6 +260,65 @@ class ExemptionService:
         ask = "Of course. Pick what it's for and how long; I'll go by what you already told me." if said else "Of course. What is it for?"
         return OutgoingMessage(text=f"{ask} {SAFETY_LINE}",
                                actions=tuple(ActionSpec(action_id=f"exemption:cat_{code}:{ident}", label=label) for code, label in CATEGORIES.items()))
+
+    # ------------------------------------------------------------------ a release with a partner (owner, 2026-11-29)
+
+    # (tx, user_id, cost, exemption_id, now) -> the spend's ledger id, or None when it can't be paid; set by the wiring (release_engine/partner.py)
+    partner_spend = None
+
+    def start_partner(self, user_id: str, now: datetime) -> OutgoingMessage:
+        if self.partner_spend is None:
+            return OutgoingMessage(text="Releases with a partner aren't set up here.")
+        running = self.in_force(user_id)
+        if running is not None:
+            return self._running_card(running)
+        return OutgoingMessage(
+            text=("A release with your partner: pick how long the lock opens. It's paid from your releases, and an advance is possible once. "
+                  "A Penalty Window, if there is one, pauses meanwhile. Relock in Chaster before the time is up."),
+            actions=tuple(ActionSpec(action_id=f"exemption:p{h}:new", label=_hours(h)) for h in PARTNER_HOURS))
+
+    def press_partner(self, user_id: str, hours: int, now: datetime) -> OutgoingMessage:
+        if hours not in PARTNER_HOURS or self.partner_spend is None:
+            return OutgoingMessage(text="That isn't one of the options.")
+        window = self._penalties.get_active_or_frozen_penalty_window()
+        from release_engine.partner import partner_cost
+        cost = partner_cost(window is not None)
+        new_id = str(uuid4())
+
+        def write(tx: Transaction, _s: object) -> str:
+            row = tx.fetch_one("SELECT id FROM wear_exemptions WHERE user_id = ? AND status IN ('requested', 'approved')", (user_id,))
+            if row is not None:
+                return "running:" + row["id"]
+            tx.execute("DELETE FROM wear_exemptions WHERE user_id = ? AND status = 'draft'", (user_id,))
+            tx.execute("INSERT INTO wear_exemptions (id, user_id, status, created_at, requested_at, decided_at, decided_by, expires_at, hours, category, kind) "
+                       "VALUES (?, ?, 'approved', ?, ?, ?, 'partner', ?, ?, 'other', 'exemption')",
+                       (new_id, user_id, _iso(now), _iso(now), _iso(now), _iso(now + timedelta(hours=hours)), hours))
+            spend = self.partner_spend(tx, user_id, cost, new_id, now)
+            if spend is None:
+                raise _CantPay()
+            tx.execute("INSERT INTO partner_releases (exemption_id, user_id, hours, cost, in_penalty_window, spend_entry_id, created_at) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?)", (new_id, user_id, hours, cost, int(window is not None), spend, _iso(now)))
+            write_event(tx, DomainEvent(event_type="exemptions.partner_release_approved", source_module="exemptions", occurred_at=now,
+                                        payload={"exemption_id": new_id, "hours": hours, "cost": cost, "in_penalty_window": window is not None}))
+            return "ok"
+
+        try:
+            outcome = apply_transition(self._core, write=write)
+        except _CantPay:
+            decision("exemptions", "A partner release could not be paid (an advance is already open).", cost=cost)
+            return OutgoingMessage(text="Not possible right now: an advance on your releases is already open. It's paid back by the releases you earn next.")
+        if outcome.startswith("running:"):
+            return self._running_card(outcome.split(":", 1)[1])
+        decision("exemptions", "Partner release approved by code (paid).", exemption_id=new_id, hours=hours, cost=cost, in_penalty_window=window is not None)
+        self.tick(now)
+        with self._core.transaction() as tx:
+            current = tx.fetch_one("SELECT opened_at FROM wear_exemptions WHERE id = ?", (new_id,))
+        if self._opening is not None and current["opened_at"] is None:
+            return OutgoingMessage(text="Approved, but I couldn't open it just now. You'll get a message as soon as I know more.",
+                                   actions=self._back_button(new_id))
+        return OutgoingMessage(text=(f"Approved for {_hours(hours)}. I'm opening your lock now: the combination appears in Chaster. Enjoy. "
+                                     f"Relock in Chaster within {_hours(hours)} and press the button when you're back."),
+                               actions=self._back_button(new_id))
 
     def start_hygiene(self, user_id: str, now: datetime) -> OutgoingMessage | None:
         """Asking for a hygiene opening. Only offers buttons: nothing opens until one is pressed."""
@@ -850,16 +939,21 @@ class ExemptionService:
         window = self._penalties.get_active_or_frozen_penalty_window()
         if window is None:
             return
+        partner = row["decided_by"] == "partner"
         with self._core.transaction() as tx:
-            done = tx.fetch_one("SELECT 1 FROM freeze_periods WHERE penalty_window_id = ? AND exemption_id = ?", (window.id, row["id"]))
+            done = tx.fetch_one("SELECT 1 FROM freeze_periods WHERE penalty_window_id = ? AND "
+                                + ("authorization_decision_id = ?" if partner else "exemption_id = ?"), (window.id, row["id"]))
         if done is None:
-            self._penalties.freeze(window.id, FreezeReason.TEMPORARY_WEAR_EXEMPTION, now=now, exemption_id=row["id"], expires_at=parse_iso(row["expires_at"]))
+            # A partner release pauses as partnered intimacy (philosophy 4.4): its id is the authorization, never an exemption (schema CHECK).
+            ids = {"authorization_decision_id": row["id"]} if partner else {"exemption_id": row["id"]}
+            self._penalties.freeze(window.id, _freeze_reason(row), now=now, expires_at=parse_iso(row["expires_at"]), **ids)
 
     def _end(self, row, now: datetime, reason: str) -> None:
         with self._core.transaction() as tx:
-            open_freeze = tx.fetch_one("SELECT penalty_window_id FROM freeze_periods WHERE exemption_id = ? AND ended_at IS NULL", (row["id"],))
+            open_freeze = tx.fetch_one("SELECT penalty_window_id FROM freeze_periods WHERE (exemption_id = ? OR authorization_decision_id = ?) "
+                                       "AND ended_at IS NULL", (row["id"], row["id"]))
         if open_freeze is not None:
-            self._penalties.resume(open_freeze["penalty_window_id"], FreezeReason.TEMPORARY_WEAR_EXEMPTION, now=now)
+            self._penalties.resume(open_freeze["penalty_window_id"], _freeze_reason(row), now=now)
 
         def write(tx: Transaction, _s: object) -> None:
             cursor = tx.execute("UPDATE wear_exemptions SET status = 'ended', ended_at = ?, end_reason = ? WHERE id = ? AND status = 'approved'", (_iso(now), reason, row["id"]))

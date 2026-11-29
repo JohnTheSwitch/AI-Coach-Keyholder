@@ -68,6 +68,8 @@ class ExemptionDm:
             return self.service.choose_category(user, ident, action[4:], now)
         if action.startswith("h") and action[1:].isdigit():
             return self.service.choose_hours(user, ident, int(action[1:]), now)
+        if action.startswith("p") and action[1:].isdigit():          # owner, 2026-11-29: a release with a partner
+            return self.service.press_partner(user, int(action[1:]), now)
         return OutgoingMessage(text="That isn't one of the options.")
 
 
