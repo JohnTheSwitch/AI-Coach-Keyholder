@@ -174,6 +174,9 @@ class ApplicationService:
         # Callable(user_id, text, now) -> OutgoingMessage | None: the exemption entry point (exemptions/service.py, injected by the bot). The word opens the
         # buttons; the buttons commit. Deterministic and BEFORE any model.
         self._exemption_reply = exemption_reply
+        # Owner, 2026-11-29: Callable(user_id, text, now) -> OutgoingMessage | None, set by the bot: he mentions plans (a date, friends) and
+        # today's task is open, so he gets the "I have plans" button. Only an offer; the press commits.
+        self.plans_offer = None
         # Set by the bot after the detectors are built: an object with `capture(user_id, text, now) -> OutgoingMessage | None` (the wearer's answer to a
         # detector's question, after they pressed Explain or Appeal) and `forget_words(user_id)`. Deterministic routing, before any model.
         self.explanations = None
@@ -462,6 +465,14 @@ class ApplicationService:
                 exemption = self._exemption_reply(user.id, incoming.text, incoming.received_at)
                 if exemption is not None:
                     return exemption
+            if self.plans_offer is not None:
+                try:
+                    offer = self.plans_offer(user.id, incoming.text, incoming.received_at)
+                except Exception:
+                    logger.exception("The plans offer failed; the message goes on as usual.")
+                    offer = None
+                if offer is not None:
+                    return offer
 
             # Zero-Command UX: a natural question for a read-only command gets that command's own answer, from real records.
             command = read_only_command(incoming.text)

@@ -107,6 +107,11 @@ def build_consumer_registry(
 
     registry.register("incident.confirmation_changed", "penalty_engine", on_incident_confirmation_changed)
 
+    def on_incident_withdrawn(tx, event) -> None:        # owner, 2026-11-29: a withdrawn incident's warning is no prior offense
+        penalty_engine._withdraw_warning_in_transaction(tx, incident_id=event.payload["incident_id"], now=event.occurred_at)
+
+    registry.register("incident.withdrawn", "penalty_engine", on_incident_withdrawn)
+
     def on_goal_accountability_assessment_recorded(tx, event) -> None:
         trust_manager._record_goal_assessment_evidence_in_transaction(
             tx,

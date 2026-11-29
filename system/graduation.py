@@ -47,7 +47,8 @@ def graduation_tick(core: CoreDatabase, user_id: str, now: datetime) -> bool:
             since = _parse_iso(row["mode_activated_at"])
             if now - since < GRADUATE_AFTER:
                 return False
-            incidents = tx.fetch_all("SELECT rule_group_id FROM incidents WHERE created_at >= ? AND confirmation = 'confirmed'",
+            incidents = tx.fetch_all("SELECT rule_group_id FROM incidents WHERE created_at >= ? AND confirmation = 'confirmed' "
+                                     "AND id NOT IN (SELECT incident_id FROM incident_withdrawals)",
                                      (_iso(now - GRADUATE_AFTER),))
             if any(_severe(r["rule_group_id"]) for r in incidents):
                 return False

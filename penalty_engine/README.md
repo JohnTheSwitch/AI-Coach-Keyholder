@@ -168,3 +168,9 @@ to -- noted in its own comment in prose instead.
 Phase J2: the single source of truth for an Incident (Warning or Penalty Window). The periodic cycle now calls `ensure_current_state()`, so a window
 ends when its time is up. Its `penalty_window.*` events drive the redemption hold and the barrier (`rules_engine/penalty_hold.py`). The hygiene
 catalog holds only `HYGIENE_MISUSE`: Mandatory Health Access and the Emergency Override never create an Incident (philosophy 3.8, 3.9).
+
+
+## Withdrawn incidents (owner, 2026-11-29; migration 101)
+
+On `incident.withdrawn` its warning gets `withdrawn_at` and no longer counts as a prior offense (`penalty_warning.withdrawn`). A window the
+incident opened or extended is left as it is and logged: ending a window early is a separate decision.

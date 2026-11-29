@@ -106,6 +106,8 @@ class DailyEvaluationTask:
         self._trust = trust
         self._conditioning = conditioning
         self._paused_between = paused_between
+        # Owner, 2026-11-29: (local date) -> bool, a task came off that day for "I have plans". Set by the wiring (obedience).
+        self.plans_on = None
 
     def run(self, now: datetime) -> list[str]:
         """Evaluates every finished local day that has not been evaluated yet; returns the dates done."""
@@ -234,6 +236,10 @@ class DailyEvaluationTask:
         facts = self._facts(day)
         if self._paused_between is not None and self._paused_between(*self._bounds(day)):
             return self._record_paused(day, facts, score, now)
+        # Owner, 2026-11-29 ("Streak kept, no token"): a day whose task came off for his plans is a paused day, unless something else went
+        # wrong that day (a violation is never hidden by a date).
+        if self.plans_on is not None and not facts.violations and self._plans_day(day):
+            return self._record_paused(day, facts, score, now)
         clean = is_clean_day(
             violations=facts.violations, goals_assigned=facts.goals_assigned, goals_met=facts.goals_met,
             check_ins_due=facts.check_ins_due, check_ins_ok=facts.check_ins_ok,
@@ -284,6 +290,13 @@ class DailyEvaluationTask:
             return True
 
         return bool(apply_transition(self._core, write=write))
+
+    def _plans_day(self, day: date) -> bool:
+        try:
+            return bool(self.plans_on(day))
+        except Exception:
+            logger.exception("Whether a day had plans could not be read; it is evaluated as usual.")
+            return False
 
     def correct_as_paused(self, days: list[date], *, reason: str, now: datetime) -> list[str]:
         """Owner, 2026-11-28 ("Take it back"): days that were evaluated as locked days although he was unlocked (the lock ended while the bot

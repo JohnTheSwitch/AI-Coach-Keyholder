@@ -172,3 +172,13 @@ own time, or the minutes he names, never more (he started a task himself while I
 brings today's task forward to now, only while it is still planned (before the question came), in free time with the photo hour inside it,
 never during an exemption or a pause. The heads-up goes out at once on a plug day and the task follows on the next pass. Event
 `obedience.task_brought_forward`. On days he doesn't send it, the random moment stays.
+
+
+## "I have plans" (owner, 2026-11-29; D68)
+
+`obedience:plans:<id>` ("I have plans (date, friends)") is on every task card, and `plans_offer` puts it under a reply when he mentions
+plans (`is_plans_mention`, English and Czech) while today's task is open. Before the deadline only; a photo already sent stays in review.
+The task closes as `cancelled` / `plans`, the Chaster task is taken back, nothing is raised and it never counts as avoided. An erotic task
+comes back on his next day (`_carried`: alone only, once, within PLANS_CARRY_DAYS); a training session waits in the plan by itself.
+`get_plans_days` is read by the daily evaluation (a paused day unless something else went wrong) and the weekly review (each use listed).
+`correct_to_plans` turned 28 Nov's missed task into one, once (`system/plans_wiring.py`).

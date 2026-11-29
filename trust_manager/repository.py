@@ -572,6 +572,32 @@ class TrustManager:
         with self._core.transaction() as tx:
             return determine_short_term_trust_in_transaction(tx, domain_id, now=now, window=window or DEFAULT_WINDOW)
 
+    def withdraw_incident(self, incident_id: str, *, reason: str, now: datetime) -> bool:
+        """Owner, 2026-11-29: a confirmed incident that should never have counted (he told the bot about his date before the deadline) is
+        withdrawn: one `incident_withdrawals` row, a correction that gives its Trust weight back (the same type and the opposite weight, source
+        'manual_review' with the incident's id, netted like a voided check-in), and `incident.withdrawn`, on which the Penalty Engine drops
+        its warning and lines drop the lines. The incident and its history stay. Once per incident; False when it isn't confirmed."""
+        def write(tx: Transaction, _s: object) -> bool:
+            inc = tx.fetch_one("SELECT trust_domain, rule_group_id, confirmation FROM incidents WHERE id = ?", (incident_id,))
+            if inc is None or inc["confirmation"] != IncidentConfirmation.CONFIRMED.value:
+                return False
+            if tx.fetch_one("SELECT 1 FROM incident_withdrawals WHERE incident_id = ?", (incident_id,)):
+                return False
+            tx.execute("INSERT INTO incident_withdrawals (incident_id, reason, withdrawn_at) VALUES (?, ?, ?)", (incident_id, reason, _iso(now)))
+            ev = tx.fetch_one("SELECT domain_id, raw_weight, evidence_confidence FROM trust_evidence WHERE source_entity_type = 'incident' "
+                              "AND source_entity_id = ? AND evidence_type = ?", (incident_id, EvidenceType.INCIDENT_IMPACT.value))
+            if ev is not None and float(ev["raw_weight"]) < 0:
+                self._record_minor_evidence_in_transaction(
+                    tx, trust_domain=ev["domain_id"], evidence_type=EvidenceType.INCIDENT_IMPACT, source_entity_type="manual_review",
+                    source_entity_id=incident_id, weight=-float(ev["raw_weight"]), confidence=float(ev["evidence_confidence"]),
+                    triggered_by="incident_withdrawn", now=now, explanation=f"Correction: the incident was withdrawn ({reason}).")
+            write_event(tx, DomainEvent(event_type="incident.withdrawn", source_module="trust_manager", occurred_at=now,
+                                        payload={"incident_id": incident_id, "trust_domain": inc["trust_domain"],
+                                                 "rule_group_id": inc["rule_group_id"], "reason": reason}))
+            return True
+
+        return bool(apply_transition(self._core, write=write))
+
     def get_confirmed_incidents_since(self, since: datetime) -> list[ConfirmedIncidentSummary]:
         """
         The ONLY permitted way for another module to enumerate CONFIRMED
@@ -580,7 +606,8 @@ class TrustManager:
         """
         with self._core.transaction() as tx:
             rows = tx.fetch_all(
-                "SELECT id, trust_domain, rule_group_id, created_at FROM incidents WHERE confirmation = ? AND created_at >= ?",
+                "SELECT id, trust_domain, rule_group_id, created_at FROM incidents WHERE confirmation = ? AND created_at >= ? "
+                "AND id NOT IN (SELECT incident_id FROM incident_withdrawals)",       # owner, 2026-11-29: a withdrawn incident never counts
                 (IncidentConfirmation.CONFIRMED.value, _iso(since)),
             )
         return [

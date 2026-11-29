@@ -165,3 +165,10 @@ duplicate Incident. Every new Incident still starts UNCONFIRMED.
 `domain_admin.py` (`TrustDomainAdmin`, CLI `python -m cli trust-domain list|create`): the owner's guarded creation of a Trust domain
 (owner, `--yes`, plain id, name and description). The consent record (`consent_log`, target `trust_algorithm` / `trust_domain:<id>`, the
 exact text shown) is written first and its id becomes `created_via_consent_id` (TI1). Only the CLI uses it.
+
+
+## Withdrawing an incident (owner, 2026-11-29; migration 101)
+
+`withdraw_incident(id, reason, now)`: only a confirmed incident, once. One `incident_withdrawals` row; a `manual_review` correction with the
+opposite weight of its INCIDENT_IMPACT evidence (netted like a voided check-in); `incident.withdrawn`. The incident and its confirmation
+history stay; `get_confirmed_incidents_since` (and graduation) no longer return it. First use: 28 Nov, his date (D68).

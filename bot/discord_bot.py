@@ -1272,6 +1272,17 @@ def main() -> None:
     for note in obedience_notes:
         (logger.warning if "NOT active" in note else logger.info)(note)
     if obedience is not None:
+        # Owner, 2026-11-29: "the system shouldn't clash with social and especially romantic life": "I have plans" (system/plans_wiring.py).
+        from system.plans_wiring import wire_plans
+        wire_plans(obedience, core, application_service, getattr(wiring, "daily", None))
+        # Owner, 2026-11-29 ("Yes, undo it"): he told the bot about his date at 09:44 on 28 Nov, before the task's deadline. Once: the task
+        # becomes "I have plans", the incident is withdrawn (its Trust weight, warning and lines go), and the day becomes a paused day.
+        try:
+            from system.plans_wiring import correct_28_nov
+            correct_28_nov(obedience, TrustManager(config.db_path, core=core), getattr(wiring, "daily", None), now=clock.now())
+        except Exception:
+            logger.exception("The 28 Nov date correction could not be made.")
+    if obedience is not None:
         from system.dm_actions import ObedienceDm
         # Owner, 2026-11-17: the bot runs his Deep Diver through Intiface Central on this PC, only after "It's in: run it" on a task.
         from toy_control.session import ToySessions
@@ -1384,6 +1395,9 @@ def main() -> None:
         if settings_watch is not None:
             weekly_review.settings_between = (lambda start, end, cfg=health_cfg, sw=settings_watch:
                                               sw.get_changes_between(iso_time(cfg.to_utc(start, dt_time(0, 0))), iso_time(cfg.to_utc(end, dt_time(0, 0)))))
+        if obedience is not None:
+            from system.plans_wiring import wire_weekly
+            wire_weekly(weekly_review, core, obedience.user_id)      # owner, 2026-11-29: each "I have plans" shows in the review
         if health_user:
             weekly_review.health_between = (lambda start, end, u=health_user, cfg=health_cfg:
                                             health_uses(core, u, cfg.to_utc(start, dt_time(0, 0)), cfg.to_utc(end, dt_time(0, 0))))

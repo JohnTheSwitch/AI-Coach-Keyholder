@@ -39,3 +39,9 @@ Chaster's own "Typing Lines" extension is a partner extension: with it on the lo
 
 - Fixes 2026-11-16: swats are refused while Chaster tasks are unavailable (they could never be done); typed lines never pay a swats or
   written-request assignment.
+
+
+## Withdrawn incidents (owner, 2026-11-29; migration 101)
+
+On `incident.withdrawn` the open assignment for that incident closes as `done` with `withdrawn_at` set (never written, he is told), and the
+next `paper_tick` takes a sheet still on Chaster off the lock (`lines.sheet_taken_back`).

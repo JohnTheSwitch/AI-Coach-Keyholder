@@ -576,6 +576,8 @@ class TenantFactory:
         obedience.generic_names = True                    # leak audit: pieces by role, and the wearer's own names in task texts
         obedience.custom = custom                         # only their own approved tasks, never the owner's catalogue
         runtime.obedience = obedience
+        from system.plans_wiring import wire_plans        # owner, 2026-11-29: "I have plans" for every wearer
+        wire_plans(obedience, core, service, getattr(getattr(runtime, "wiring", None), "daily", None))
         service.gear_command = obedience.gear_command
         service.extra_task_command = obedience.extra_task_command
         runtime.dm_actions["obedience"] = ObedienceDm(obedience, resolve_user=discord_user_resolver(core), now=self._shared.clock.now)
@@ -668,6 +670,9 @@ class TenantFactory:
         if review is None:
             return
         service.weekly_review = review
+        if getattr(runtime, "obedience", None) is not None:
+            from system.plans_wiring import wire_weekly
+            wire_weekly(review, core, runtime.obedience.user_id)
         runtime.extra_ticks.append(("weekly review", review.run))
         midnight = lambda d: window.to_utc(d, dt_time(0, 0))
         review.health_between = lambda start, end: health_uses(core, wearer, midnight(start), midnight(end))

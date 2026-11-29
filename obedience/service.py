@@ -48,9 +48,25 @@ from notifications.queue import enqueue_in_transaction
 
 logger = logging.getLogger("ai_coach_keyholder.obedience")
 
-__all__ = ["ObedienceTasks", "Ports", "get_verified_training", "get_training_outcomes", "plan_extra_task", "credit_training", "plan_board_task", "get_obedience_state", "CATALOG", "Task", "PHOTO_DEADLINE", "WORKOUT_SHARE", "GEAR", "DEFAULT_OWNED", "ALL_GEAR"]
+__all__ = ["ObedienceTasks", "Ports", "get_verified_training", "get_training_outcomes", "get_plans_days", "is_plans_mention", "PLANS_LABEL", "plan_extra_task", "credit_training", "plan_board_task", "get_obedience_state", "CATALOG", "Task", "PHOTO_DEADLINE", "WORKOUT_SHARE", "GEAR", "DEFAULT_OWNED", "ALL_GEAR"]
 
 PHOTO_DEADLINE = timedelta(minutes=60)
+# Owner, 2026-11-29: "the system shouldn't clash with social and especially romantic life". "I have plans" (a date, friends, family) takes
+# the day's task off with no consequence: no incident, not "avoided", and the day is a paused day (streak kept, no token). An erotic task
+# comes back on his next day (PLANS_CARRY_DAYS at most); a workout simply waits in the plan. No limit; the weekly review shows each use.
+PLANS_LABEL = "I have plans (date, friends)"
+PLANS_CARRY_DAYS = 7
+PLANS_DONE = ("Enjoy it. No consequence: the task comes off, today counts as a paused day (your streak stays, no token), and the task comes "
+              "back on another day.")
+_PLANS_WORDS = re.compile(
+    r"\b(a date|on a date|my date|dating|date (?:today|tonight|later|this)|rande|going out|go out|out with|party|p[aá]rty|plans|pl[aá]ny|"
+    r"oslav\w*|wedding|svatb\w*|dinner with|ve[čc]e[řr]\w* s|friends|k[aá]mar[aá]d\w*|birthday|narozenin\w*|family (?:visit|dinner)|n[aá]v[šs]t[eě]v\w*)\b",
+    re.IGNORECASE)
+
+
+def is_plans_mention(text: str) -> bool:
+    """He mentions social plans (English or Czech): the bot offers "I have plans" for today's open task. Only an offer; a press commits."""
+    return bool(_PLANS_WORDS.search(text or ""))
 # Owner, 2026-11-23: "I'll start myself and then we will continue after the restart". `run toy` or `run toy 45` in the DM starts the bot's
 # session for the task he is doing now (the full task time, or the minutes he names, never more), like pressing "It's in: run it".
 _RUN_TOY = re.compile(r"(run (the )?toy|run (the )?deep diver|spust hracku|spusť hračku)( (?P<min>\d{1,3})( ?(min|minutes|minut))?)?")
@@ -626,6 +642,14 @@ def get_training_outcomes(core: CoreDatabase, user_id: str, start: str, end: str
     return {r["local_date"]: {"catalog_key": r["catalog_key"], "status": r["status"], "outcome": r["outcome"]} for r in rows}
 
 
+def get_plans_days(core: CoreDatabase, user_id: str, start: str, end: str) -> list[str]:
+    """Read-only (owner, 2026-11-29): the local dates from `start` to `end` (inclusive) on which a task came off for "I have plans"."""
+    with core.transaction() as tx:
+        rows = tx.fetch_all("SELECT DISTINCT local_date FROM obedience_tasks WHERE user_id = ? AND outcome = 'plans' AND local_date BETWEEN ? AND ? "
+                            "ORDER BY local_date", (user_id, start, end))
+    return [r["local_date"] for r in rows]
+
+
 def get_health_cancels(core: CoreDatabase, user_id: str, lo: str, hi: str) -> list[str]:
     """Read-only (G2, owner 2026-11-15): when a task was cancelled with "I can't now (health or safety)", in [lo, hi)."""
     with core.transaction() as tx:
@@ -849,6 +873,9 @@ class ObedienceTasks:
         owned = effective(self.owned_gear() if owned is None else owned)
         if self.custom is not None:
             return self._pick_custom(day, mode, owned)
+        carried = self._carried(day, mode)
+        if carried is not None:
+            return carried
         since = (day - timedelta(days=REPEAT_DAYS)).isoformat()
         with self._core.transaction() as tx:
             rows = [dict(r) for r in tx.fetch_all("SELECT local_date, catalog_key FROM obedience_tasks WHERE user_id = ? AND local_date >= ? "
@@ -1102,7 +1129,8 @@ class ObedienceTasks:
         if row.get("details"):
             message = (f"Today's training:\n{row['details']}\nWhen you're done, in Chaster: {text}\nDue by {self._ports.local_clock(deadline)}. "
                        f"{SAFETY}")
-            actions = (ActionSpec(action_id=f"obedience:cannot:{row['id']}", label="I can't now (health or safety)"),)
+            actions = (ActionSpec(action_id=f"obedience:plans:{row['id']}", label=PLANS_LABEL),
+                       ActionSpec(action_id=f"obedience:cannot:{row['id']}", label="I can't now (health or safety)"))
         else:
             version = {ALONE: "the full version, you're alone", DISCREET: "a discreet version"}.get(mode, "")
             head = f"Your task for today is in Chaster now ({version}):" if version else "Your task for today is in Chaster now:"
@@ -1115,6 +1143,7 @@ class ObedienceTasks:
                        + f"Photo with Chaster's code by {self._ports.local_clock(deadline)}." + ((f" {SAFETY}" if key.startswith("workout_") else f" {DISCRETION} {SAFETY}") if full else "")
                        + (f" {extra}" if extra else ""))
             actions = (ActionSpec(action_id=f"obedience:later:{row['id']}", label="Someone's around (+2 h, once)"),
+                       ActionSpec(action_id=f"obedience:plans:{row['id']}", label=PLANS_LABEL),
                        ActionSpec(action_id=f"obedience:cannot:{row['id']}", label="I can't now (health or safety)"))
             if self.toy is not None and uses_toy(text):            # owner, 2026-11-17: the bot runs the Deep Diver once he says it's in
                 message += f" {TOY_OFFER}"
@@ -1497,16 +1526,37 @@ class ObedienceTasks:
             if row["status"] != "assigned":
                 return "That task is already decided."
             return self._run_toy(row, now, minutes=max(1, int(again.group(1))))
-        if action not in ("cannot", "later", "alone", "discreet", "toy"):
+        if action not in ("cannot", "later", "alone", "discreet", "toy", "plans"):
             return "That isn't one of the options."
         if row["status"] not in ("planned", "asking", "assigned", "submitted"):
             return "That task is already decided."
+        if action == "plans":
+            return self._plans(row, now)
         if action == "toy":
             return self._run_toy(row, now)
         if action == "later":
             return self._postpone(row, now)
         if action in ("alone", "discreet"):
             return self._answer(row, ALONE if action == "alone" else DISCREET, now)
+        self._take_back(row)
+        self._close(row, "cancelled", "health_or_safety", now)
+        decision("obedience", "An obedience task was cancelled for health or safety; no consequence.", task=row["catalog_key"])
+        return "Cancelled, no consequence. Look after yourself first."
+
+    def _plans(self, row: dict, now: datetime) -> str:
+        """Owner, 2026-11-29: "I have plans". Before the deadline only (after it, the normal explanation applies); a photo already sent
+        stays in review. The Chaster task is taken back, the task closes as cancelled / plans."""
+        if row["status"] == "submitted":
+            return "Your photo is already in, so this one stays. Enjoy your plans."
+        if row["deadline"] and now > _parse_iso(row["deadline"]):
+            return "The deadline has passed, so this goes the usual way. Tell me what happened when I ask."
+        self._take_back(row)
+        if not self._close(row, "cancelled", "plans", now):
+            return "That task is already decided."
+        decision("obedience", "A task came off for the wearer's plans; no consequence.", task=row["catalog_key"])
+        return PLANS_DONE
+
+    def _take_back(self, row: dict) -> None:
         try:
             if row["task_id"] and not self._ports.halted():
                 current = self._chaster.current_task(row["lock_id"])
@@ -1514,9 +1564,58 @@ class ObedienceTasks:
                     self._chaster.unassign(row["lock_id"])
         except Exception:
             logger.exception("A cancelled obedience task could not be taken back in Chaster.")
-        self._close(row, "cancelled", "health_or_safety", now)
-        decision("obedience", "An obedience task was cancelled for health or safety; no consequence.", task=row["catalog_key"])
-        return "Cancelled, no consequence. Look after yourself first."
+
+    def plans_offer(self, user_id: str, now: datetime) -> OutgoingMessage | None:
+        """He mentioned plans in the chat: today's open task with the "I have plans" button, or None (nothing open, or not his)."""
+        if user_id != self.user_id:
+            return None
+        row = self._row_for(self._ports.today(now))
+        if row is None or row["status"] not in ("planned", "asking", "assigned"):
+            return None
+        if row["deadline"] and now > _parse_iso(row["deadline"]):
+            return None
+        what = "Today's task isn't out yet" if row["status"] != "assigned" else "Today's task is still open"
+        return OutgoingMessage(
+            text=(f"Sounds good, enjoy it. {what}. If your plans leave no time for it, press **{PLANS_LABEL}**: no consequence, your streak stays, "
+                  "and the task comes back on another day."),
+            actions=(ActionSpec(action_id=f"obedience:plans:{row['id']}", label=PLANS_LABEL),))
+
+    def correct_to_plans(self, local_date: str, *, reason: str, now: datetime) -> bool:
+        """Owner, 2026-11-29 (once, from his wiring): a task that failed as missed although he had said in time that he had a date becomes
+        cancelled / plans, like a press would have made it. The original status stays in the event."""
+        def write(tx: Transaction, _s: object) -> bool:
+            row = tx.fetch_one("SELECT id, status, outcome FROM obedience_tasks WHERE user_id = ? AND local_date = ? AND slot = 0 "
+                               "AND status = 'failed' AND outcome = 'missed'", (self.user_id, local_date))
+            if row is None:
+                return False
+            tx.execute("UPDATE obedience_tasks SET status = 'cancelled', outcome = 'plans' WHERE id = ?", (row["id"],))
+            write_event(tx, DomainEvent(event_type="obedience.task_corrected", source_module="obedience", occurred_at=now,
+                                        payload={"obedience_task_id": row["id"], "from_status": row["status"], "from_outcome": row["outcome"],
+                                                 "status": "cancelled", "outcome": "plans", "reason": reason}))
+            return True
+
+        done = bool(apply_transition(self._core, write=write))
+        if done:
+            decision("obedience", "A missed task was corrected to 'I have plans'.", day=local_date, reason=reason)
+        return done
+
+    def _carried(self, day: date, mode: str) -> Task | None:
+        """Owner, 2026-11-29: the erotic task that came off for his plans comes back on his next day (within PLANS_CARRY_DAYS), once. A
+        workout or training session never: the training plan keeps it waiting by itself."""
+        lo = (day - timedelta(days=PLANS_CARRY_DAYS)).isoformat()
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT local_date, catalog_key, text, mode FROM obedience_tasks WHERE user_id = ? AND outcome = 'plans' "
+                               "AND local_date >= ? AND local_date < ? ORDER BY local_date DESC LIMIT 1", (self.user_id, lo, day.isoformat()))
+            if row is None or not row["catalog_key"] or not row["text"]:
+                return None
+            key = row["catalog_key"]
+            if key.startswith(("training:", "workout_", "board:")):
+                return None
+            given = tx.fetch_one("SELECT 1 FROM obedience_tasks WHERE user_id = ? AND catalog_key = ? AND local_date > ? AND local_date < ?",
+                                 (self.user_id, key, row["local_date"], day.isoformat()))
+        if given is not None or (row["mode"] or ALONE) != mode:     # never asked: the full version, so only when he is alone
+            return None
+        return Task(key, row["text"], "erotic", frozenset(), frozenset({mode}))
 
     def _run_toy(self, row: dict, now: datetime, *, minutes: int | None = None):
         """Owner, 2026-11-17: "It's in: run it" on an assigned task that uses the Deep Diver. A session shaped for the task, built around his

@@ -1,0 +1,47 @@
+"""
+system/plans_wiring.py
+
+Owner, 2026-11-29: "the system shouldn't clash with social and especially romantic life ... so able to postpone". Wires "I have plans"
+(obedience/service.py) into a wearer's runtime: the offer in the chat, the paused day in the daily evaluation and the line in the weekly
+review. His answers: streak kept, no token; no limit, the weekly review shows each use; and yesterday's incident undone (`correct_28_nov`).
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import date, datetime
+
+from infrastructure.decision_log import decision
+
+logger = logging.getLogger("ai_coach_keyholder.system.plans")
+
+__all__ = ["wire_plans", "correct_28_nov"]
+
+INCIDENT_28_NOV = "04d93457-eea1-4e23-8e1d-d7af6aaa9823"
+REASON_28_NOV = "he told the bot about his date before the deadline (owner, 2026-11-29)"
+
+
+def wire_plans(obedience, core, application_service, daily, weekly_review=None) -> None:
+    from obedience.service import get_plans_days, is_plans_mention
+    user = obedience.user_id
+    application_service.plans_offer = (lambda user_id, text, now, o=obedience:
+                                       o.plans_offer(user_id, now) if is_plans_mention(text) else None)
+    if daily is not None:
+        daily.plans_on = lambda day, c=core, u=user: bool(get_plans_days(c, u, day.isoformat(), day.isoformat()))
+    if weekly_review is not None:
+        wire_weekly(weekly_review, core, user)
+
+
+def wire_weekly(weekly_review, core, user: str) -> None:
+    from obedience.service import get_plans_days
+    weekly_review.plans_between = lambda start, end, c=core, u=user: get_plans_days(c, u, start.isoformat(), end.isoformat())
+
+
+def correct_28_nov(obedience, trust, daily, *, now: datetime) -> None:
+    """Idempotent: each step changes nothing the second time."""
+    if obedience.correct_to_plans("2026-11-28", reason=REASON_28_NOV, now=now):
+        logger.info("28 Nov: the missed task was corrected to 'I have plans'.")
+    if trust.withdraw_incident(INCIDENT_28_NOV, reason=REASON_28_NOV, now=now):
+        decision("trust_manager", "An incident was withdrawn (28 Nov, his date).", incident_id=INCIDENT_28_NOV)
+    if daily is not None:
+        daily.correct_as_paused([date(2026, 11, 28)], reason=REASON_28_NOV, now=now)

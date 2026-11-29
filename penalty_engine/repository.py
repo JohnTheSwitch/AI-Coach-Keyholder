@@ -13,6 +13,7 @@ what is deferred.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -143,6 +144,18 @@ class PenaltyEngine:
             )
         return result_window
 
+    def _withdraw_warning_in_transaction(self, tx: Transaction, *, incident_id: str, now: datetime) -> bool:
+        """Owner, 2026-11-29 (`incident.withdrawn`): the incident's warning stops counting as a prior offense. A window it opened or extended
+        is left alone (logged): ending a window early is a separate decision."""
+        done = tx.execute("UPDATE incident_warnings SET withdrawn_at = ? WHERE incident_id = ? AND withdrawn_at IS NULL",
+                          (_iso(now), incident_id)).rowcount
+        if done:
+            write_event(tx, DomainEvent(event_type="penalty_warning.withdrawn", source_module="penalty_engine", occurred_at=now,
+                                        payload={"incident_id": incident_id}))
+        elif tx.fetch_one("SELECT 1 FROM incident_consumption WHERE incident_id = ?", (incident_id,)):
+            logging.getLogger("ai_coach_keyholder.penalty_engine").warning("A withdrawn incident had opened or extended a Penalty Window; the window is left as it is.")
+        return bool(done)
+
     def consume_confirmed_incident(
         self,
         incident_id: str,
@@ -241,7 +254,7 @@ class PenaltyEngine:
             if self._policy is not None:
                 prior = tx.fetch_one(
                     "SELECT (SELECT COUNT(*) FROM incident_consumption WHERE rule_group_id = ? AND trust_domain = ? AND consumed_at >= ?) + "
-                    "(SELECT COUNT(*) FROM incident_warnings WHERE rule_group_id = ? AND trust_domain = ? AND consumed_at >= ?) AS n",
+                    "(SELECT COUNT(*) FROM incident_warnings WHERE rule_group_id = ? AND trust_domain = ? AND consumed_at >= ? AND withdrawn_at IS NULL) AS n",
                     (rule_group_id, trust_domain, _iso(now - PRIOR_OFFENSE_LOOKBACK),
                      rule_group_id, trust_domain, _iso(now - PRIOR_OFFENSE_LOOKBACK)),
                 )["n"]

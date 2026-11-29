@@ -120,7 +120,25 @@ class LineService:
         return {
             "penalty_warning.recorded": lambda tx, event: self._assign(tx, event, LINES_WARNING),
             "extension.decision_recorded": lambda tx, event: self._assign(tx, event, LINES_WINDOW),
+            "incident.withdrawn": self._withdraw,
         }
+
+    def _withdraw(self, tx: Transaction, event) -> None:
+        """Owner, 2026-11-29: lines for a withdrawn incident are dropped (closed as done, `withdrawn_at` set, never written). A sheet already
+        on Chaster is taken back by the next `paper_tick`."""
+        incident_id = event.payload.get("incident_id")
+        if not incident_id:
+            return
+        row = tx.fetch_one("SELECT id FROM line_assignments WHERE incident_id = ? AND status = 'open'", (incident_id,))
+        if row is None:
+            return
+        tx.execute("UPDATE line_assignments SET status = 'done', withdrawn_at = ?, completed_at = ? WHERE id = ? AND status = 'open'",
+                   (_iso(event.occurred_at), _iso(event.occurred_at), row["id"]))
+        write_event(tx, DomainEvent(event_type="lines.withdrawn", source_module="lines", occurred_at=event.occurred_at,
+                                    payload={"line_assignment_id": row["id"], "incident_id": incident_id}))
+        enqueue_in_transaction(tx, user_id=self.user_id, kind="lines", dedupe_key=f"lines:withdrawn:{row['id']}", now=event.occurred_at,
+                               immediate=True, text="The incident was withdrawn, so those lines are dropped. Nothing to write.")
+        decision("lines", "Lines dropped: their incident was withdrawn.", line_assignment_id=row["id"], incident_id=incident_id)
 
     # Owner, 2026-11-16 (features/): `enabled(tx)` is the wearer's "lines" switch, read in the consumer's transaction.
     enabled: Callable[[Transaction], bool] = staticmethod(lambda tx: True)
@@ -329,6 +347,7 @@ class LineService:
         port = self.paper
         if port is None:
             return
+        self._take_back_withdrawn(now)
         with self._core.transaction() as tx:
             rows = [dict(r) for r in tx.fetch_all("SELECT * FROM line_assignments WHERE user_id = ? AND status = 'open' ORDER BY created_at, rowid",
                                                   (self.user_id,))]
@@ -363,6 +382,29 @@ class LineService:
 
         apply_transition(self._core, write=write)
         decision("lines", "A sheet of lines was put on Chaster as a task.", line_assignment_id=row["id"], lines=left)
+
+    def _take_back_withdrawn(self, now: datetime) -> None:
+        """A withdrawn assignment's sheet still on Chaster comes off the lock (owner, 2026-11-29)."""
+        with self._core.transaction() as tx:
+            rows = [dict(r) for r in tx.fetch_all("SELECT id, lock_id, task_id FROM line_assignments WHERE user_id = ? AND withdrawn_at IS NOT NULL "
+                                                  "AND task_id IS NOT NULL", (self.user_id,))]
+        for row in rows:
+            try:
+                if not self.paper.halted():
+                    current = self.paper.chaster.current_task(row["lock_id"])
+                    if current is not None and current.get("id") == row["task_id"]:
+                        self.paper.chaster.unassign(row["lock_id"])
+            except Exception:
+                logger.exception("A withdrawn sheet could not be taken back in Chaster; tried again later.")
+                continue
+
+            def write(tx: Transaction, _s: object, _id=row["id"]) -> None:
+                if tx.execute("UPDATE line_assignments SET task_id = NULL WHERE id = ? AND withdrawn_at IS NOT NULL", (_id,)).rowcount:
+                    write_event(tx, DomainEvent(event_type="lines.sheet_taken_back", source_module="lines", occurred_at=now,
+                                                payload={"line_assignment_id": _id}))
+
+            apply_transition(self._core, write=write)
+            decision("lines", "A withdrawn sheet was taken off Chaster.", line_assignment_id=row["id"])
 
     def _read_sheet(self, row: dict, now: datetime) -> None:
         port = self.paper
