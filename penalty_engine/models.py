@@ -33,9 +33,9 @@ class PenaltyWindowStatus(StrEnum):
 
 class ResolutionMethod(StrEnum):
     COUNTDOWN_COMPLETE = "countdown_complete"
-    # 'manual_termination' is part of the canonical model (2.1) but has
-    # no writer in this slice -- terminate() is explicitly deferred by
-    # the architecture document itself, not merely by this slice.
+    # Owner, 2026-11-29: "you will build a manual termination ... and then you will get me out of it". Written only by
+    # PenaltyEngine.terminate(), reached only through the owner-only CLI `penalty-window-end` (never a DM, never a model).
+    MANUAL_TERMINATION = "manual_termination"
 
 
 class FreezeReason(StrEnum):

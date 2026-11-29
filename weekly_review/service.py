@@ -154,7 +154,8 @@ def _render_week(f: WeekFacts) -> str:
         lines.append(f"Check-ins ({days}): {f.check_ins_ok} of {f.check_ins_due} answered.")
         tokens = f"Tokens earned ({days}): {f.tokens}."
         if f.vacation_days:
-            tokens += f" {f.vacation_days} day{'s' if f.vacation_days != 1 else ''} on vacation."
+            # Owner, 2026-11-29: paused days are not only vacation (no lock worn, or "I have plans") — said as what they are.
+            tokens += f" {f.vacation_days} paused day{'s' if f.vacation_days != 1 else ''} (no lock, vacation or plans)."
         lines.append(tokens)
     else:
         lines.append("Check-ins and tokens: no finished days to count yet.")

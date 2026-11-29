@@ -174,3 +174,11 @@ catalog holds only `HYGIENE_MISUSE`: Mandatory Health Access and the Emergency O
 
 On `incident.withdrawn` its warning gets `withdrawn_at` and no longer counts as a prior offense (`penalty_warning.withdrawn`). A window the
 incident opened or extended is left as it is and logged: ending a window early is a separate decision.
+
+## Manual termination (owner, 2026-11-29)
+
+`PenaltyEngine.terminate(reason, now)` ends the active or frozen window at once: open freezes close (`freeze_periods.closed`), the window is
+`completed` with `resolution_method = manual_termination`, and `penalty_window.completed` goes out as for a countdown (the redemption hold
+lifts, the recovery plan closes, the wearer is told). Only the owner-only CLI reaches it: `python -m cli penalty-window-end --owner-id ...
+--reason "..." --yes` (LIVE). The incidents behind the window stay; `python -m cli incident-withdraw --incident-id ... --reason ... --yes`
+withdraws one (Trust back, warning and lines dropped).

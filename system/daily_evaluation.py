@@ -84,7 +84,7 @@ class DayFacts:
 def get_daily_evaluations(core: CoreDatabase, user_id: str, start: date, end: date) -> list[dict]:
     """Roadmap slice 5 (weekly review): the stored evaluations of `start`..`end` (local dates, inclusive), oldest first. Read-only."""
     with core.transaction() as tx:
-        rows = tx.fetch_all("SELECT local_date, check_ins_due, check_ins_ok, tokens_earned, progress, paused FROM daily_evaluations "
+        rows = tx.fetch_all("SELECT local_date, check_ins_due, check_ins_ok, tokens_earned, progress, paused, clean FROM daily_evaluations "
                             "WHERE user_id = ? AND local_date BETWEEN ? AND ? ORDER BY local_date", (user_id, start.isoformat(), end.isoformat()))
     return [dict(r) for r in rows]
 

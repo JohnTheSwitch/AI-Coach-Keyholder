@@ -590,6 +590,53 @@ def run_obedience_extra(args, *, out, now) -> int:
     return 0
 
 
+def _owner_core(args, out):
+    import hmac
+
+    from core.config import Config
+    from infrastructure.database import Database as CoreDatabase
+
+    config = Config.load()
+    owner = getattr(config, "owner_user_id", None)
+    if not owner or not hmac.compare_digest(str(args.owner_id).encode("utf-8"), str(owner).encode("utf-8")):
+        print("Refused: --owner-id must match OWNER_USER_ID.", file=out)
+        return None, None
+    return config, CoreDatabase(config.db_path)
+
+
+def run_penalty_window_end(args, *, out, now) -> int:
+    """Owner, 2026-11-29: ends the running Penalty Window now (manual termination). Owner only, --yes, a reason; never a DM or a model."""
+    config, core = _owner_core(args, out)
+    if core is None:
+        return 3
+    if not args.yes:
+        print("Refused: add --yes to end the Penalty Window.", file=out)
+        return 3
+    from system.penalty_policy import make_penalty_engine
+    window_id = make_penalty_engine(core).terminate(reason=args.reason, now=now())
+    if window_id is None:
+        print("No Penalty Window is running.", file=out)
+        return 3
+    print(f"Ended: Penalty Window {window_id} (manual termination: {args.reason}).", file=out)
+    return 0
+
+
+def run_incident_withdraw(args, *, out, now) -> int:
+    """Owner, 2026-11-29: withdraws a confirmed incident (its Trust weight back, its warning and lines dropped). Owner only, --yes."""
+    config, core = _owner_core(args, out)
+    if core is None:
+        return 3
+    if not args.yes:
+        print("Refused: add --yes to withdraw the incident.", file=out)
+        return 3
+    from trust_manager.repository import TrustManager
+    if not TrustManager(config.db_path, core=core).withdraw_incident(args.incident_id, reason=args.reason, now=now()):
+        print("Nothing withdrawn: no confirmed incident with that id, or it was already withdrawn.", file=out)
+        return 3
+    print(f"Withdrawn: incident {args.incident_id} ({args.reason}).", file=out)
+    return 0
+
+
 def run_obedience_credit(args, *, out, now) -> int:
     import hmac
 
@@ -1199,6 +1246,15 @@ def main(argv: list[str], *, out: TextIO | None = None,
     ox.add_argument("--at", required=True, help="local time HH:MM")
     ox.add_argument("--anytime", action="store_true", help="one-time exception: it may run outside free time (quiet hours)")
     ox.add_argument("--yes", action="store_true", help="confirm")
+    pe = sub.add_parser("penalty-window-end", help="LIVE, owner only (2026-11-29): end the running Penalty Window now (manual termination).")
+    pe.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
+    pe.add_argument("--reason", required=True, help="why it ends early (stored with the event)")
+    pe.add_argument("--yes", action="store_true", help="confirm")
+    iw = sub.add_parser("incident-withdraw", help="LIVE, owner only (2026-11-29): withdraw a confirmed incident (Trust back, warning and lines dropped).")
+    iw.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
+    iw.add_argument("--incident-id", required=True)
+    iw.add_argument("--reason", required=True)
+    iw.add_argument("--yes", action="store_true", help="confirm")
     oc = sub.add_parser("obedience-credit-training", help="Owner, 2026-11-15: count a training session a wear exemption cancelled as verified.")
     oc.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
     oc.add_argument("--date", required=True, help="the local date YYYY-MM-DD")
@@ -1441,6 +1497,10 @@ def main(argv: list[str], *, out: TextIO | None = None,
         return run_obedience_extra(args, out=out, now=now)
     if args.command == "obedience-credit-training":
         return run_obedience_credit(args, out=out, now=now)
+    if args.command == "penalty-window-end":
+        return run_penalty_window_end(args, out=out, now=now)
+    if args.command == "incident-withdraw":
+        return run_incident_withdraw(args, out=out, now=now)
     if args.command == "release-test-override":
         return run_release_test_override(args, out=out, now=now, factory=release_test_factory)
     if args.command == "freeze-lock":

@@ -351,8 +351,11 @@ class ExemptionService:
             decision("exemptions", "Planned hygiene opening held: lines are still owed.", exemption_id=ident, lines_owed=owed)
             return OutgoingMessage(text=f"Finish your lines first: {owed} to go. A health need never waits for them.", actions=(health, cancel))
         if within:
+            # Owner, 2026-11-29 ("I would need longer hygiene opening to trim myself"): a double opening, twice as long, uses two of the week's breaks.
+            double = ((ActionSpec(action_id=f"exemption:hdouble:{ident}", label=f"Double: {2 * minutes} min (uses 2 breaks)"),)
+                      if self._planned_this_week(user_id, now) + 2 <= breaks else ())
             return OutgoingMessage(text=f"You can have a {minutes}-minute hygiene opening now. The combination appears in Chaster, not here. A health need never counts against anything.",
-                                   actions=(ActionSpec(action_id=f"exemption:hopen:{ident}", label="Open it", style="primary"), health, cancel))
+                                   actions=(ActionSpec(action_id=f"exemption:hopen:{ident}", label="Open it", style="primary"), *double, health, cancel))
         if self._judge is not None:
             return OutgoingMessage(text="You've used this week's planned breaks, so another one needs a good reason. A health need is different: it never counts against anything.",
                                    actions=(ActionSpec(action_id=f"exemption:hask:{ident}", label="Ask for an extra one", style="primary"), health, cancel))
@@ -381,7 +384,7 @@ class ExemptionService:
             apply_transition(self._core, write=drop)
             decision("exemptions", "Hygiene opening declined by the wearer; nothing was opened.", exemption_id=exemption_id)
             return OutgoingMessage(text="Okay, nothing was opened.")
-        if action in ("hopen", "hask") and self._lines_owed(user_id):
+        if action in ("hopen", "hask", "hdouble") and self._lines_owed(user_id):
             return OutgoingMessage(text=f"Finish your lines first: {self._lines_owed(user_id)} to go. A health need never waits for them.")
         if action == "hask" or (action == "hopen" and self._planned_this_week(user_id, now) >= self._allowance()[0]):
             if self._judge is not None:
@@ -392,12 +395,16 @@ class ExemptionService:
                 decision("exemptions", "Extra hygiene opening asked for: waiting for the wearer's reason.", exemption_id=exemption_id)
                 return OutgoingMessage(text="You've had this week's planned breaks. Why do you need another one now? I decide on that.")
             return self._ask_keyholder(row, now)
+        double = action == "hdouble"
+        if double and self._planned_this_week(user_id, now) + 2 > self._allowance()[0]:
+            return OutgoingMessage(text="Not enough breaks left this week for a double one. A single one is still possible.",
+                                   actions=(ActionSpec(action_id=f"exemption:hopen:{exemption_id}", label="Open it", style="primary"),))
         health = action == "hhealth"
-        minutes = HEALTH_MINUTES if health else row["minutes"]
+        minutes = HEALTH_MINUTES if health else row["minutes"] * (2 if double else 1)
 
         def approve(tx: Transaction, _s: object) -> None:
             tx.execute("UPDATE wear_exemptions SET status = 'approved', kind = ?, minutes = ?, requested_at = ?, decided_at = ?, decided_by = ?, expires_at = ? WHERE id = ?",
-                       ("hygiene_health" if health else "hygiene", minutes, _iso(now), _iso(now), "wearer_health" if health else "allowance", _iso(now + timedelta(minutes=minutes)), exemption_id))
+                       ("hygiene_health" if health else "hygiene", minutes, _iso(now), _iso(now), "wearer_health" if health else ("allowance_double" if double else "allowance"), _iso(now + timedelta(minutes=minutes)), exemption_id))
 
         apply_transition(self._core, write=approve)
         decision("exemptions", "Health opening approved (a health need never counts against anything)." if health else "Hygiene opening approved by the allowance.",
@@ -782,7 +789,9 @@ class ExemptionService:
     def _planned_this_week(self, user_id: str, now: datetime) -> int:
         """Openings the bot really made for planned breaks. A health need never appears here."""
         with self._core.transaction() as tx:
-            return tx.fetch_one("SELECT COUNT(*) AS n FROM wear_exemptions WHERE user_id = ? AND kind = 'hygiene' AND opened_at IS NOT NULL AND opened_at > ?",
+            # A double opening (owner, 2026-11-29) counts as two breaks.
+            return tx.fetch_one("SELECT COALESCE(SUM(CASE WHEN decided_by = 'allowance_double' THEN 2 ELSE 1 END), 0) AS n FROM wear_exemptions "
+                                "WHERE user_id = ? AND kind = 'hygiene' AND opened_at IS NOT NULL AND opened_at > ?",
                                 (user_id, _iso(now - ALLOWANCE_WINDOW)))["n"]
 
     def _ask_keyholder(self, row, now: datetime) -> OutgoingMessage:

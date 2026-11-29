@@ -29,3 +29,8 @@ Owner, 2026-11-17: the review also goes as a card with a picture of the week (`w
 
 `plans_between` (obedience's `get_plans_days`) adds "Tasks off for your plans: N (days)". No limit on "I have plans"; this line is how a
 pattern stays visible.
+
+## Fixes (owner, 2026-11-29)
+
+The card's day dots never read `clean` (`get_daily_evaluations` did not select it), so every unpaused day showed as missed. Withdrawn lines
+no longer count as assigned. Paused days are said as "paused (no lock, vacation or plans)", not "on vacation".

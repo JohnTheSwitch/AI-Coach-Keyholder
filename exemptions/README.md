@@ -67,3 +67,9 @@ Live: he explained the dancing school, asked for an exemption, and after the but
 balance may go down to minus the cost, so a second advance waits until the first is paid back by earned tokens. Lines owed do not block it.
 From there it is an exemption: the lock opens, the relock is checked, a late relock goes the infraction way, and a Penalty Window pauses with
 `partnered_intimacy_authorization` (its id as the authorization; philosophy 4.4). Nothing about the partner is asked, mentioned or stored.
+
+## Double hygiene opening (owner, 2026-11-29)
+
+"I would need longer hygiene opening to trim myself." While at least two of the week's planned breaks are left, the hygiene card also offers
+**Double: 2 x minutes (uses 2 breaks)** (`exemption:hdouble:<id>`): one opening twice as long, `decided_by` `allowance_double`, counted as two
+in `_planned_this_week`. One relock, one relock picture; a late relock is judged against the doubled time.

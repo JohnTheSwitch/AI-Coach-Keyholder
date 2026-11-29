@@ -832,6 +832,29 @@ class PenaltyEngine:
                 end_reason=FreezeEndReason.EXPIRED, freeze_period_id=row["id"],
             )
 
+    def terminate(self, *, reason: str, now: datetime) -> str | None:
+        """Owner, 2026-11-29: ends the active or frozen window now (resolution `manual_termination`). Every open freeze closes with it, and
+        `penalty_window.completed` goes out exactly as for a countdown, so the redemption hold, the recovery plan and the notices react the
+        same way. Returns the window id, or None when there is none. The incidents behind it stay (withdraw them separately)."""
+        def write(tx: Transaction, _state: object) -> str | None:
+            row = tx.fetch_one("SELECT id FROM penalty_windows WHERE status IN (?, ?) ORDER BY created_at DESC LIMIT 1",
+                               (PenaltyWindowStatus.ACTIVE.value, PenaltyWindowStatus.FROZEN.value))
+            if row is None:
+                return None
+            for f in tx.fetch_all("SELECT id FROM freeze_periods WHERE penalty_window_id = ? AND ended_at IS NULL", (row["id"],)):
+                tx.execute("UPDATE freeze_periods SET ended_at = ?, end_reason = ? WHERE id = ?",
+                           (_iso(now), FreezeEndReason.RESUMED_NORMALLY.value, f["id"]))
+                write_event(tx, DomainEvent(event_type="freeze_periods.closed", source_module="penalty_engine", occurred_at=now,
+                                            payload={"penalty_window_id": row["id"], "freeze_period_id": f["id"], "end_reason": "window_terminated"}))
+            tx.execute("UPDATE penalty_windows SET status = ?, closed_at = ?, resolution_method = ? WHERE id = ?",
+                       (PenaltyWindowStatus.COMPLETED.value, _iso(now), ResolutionMethod.MANUAL_TERMINATION.value, row["id"]))
+            write_event(tx, DomainEvent(event_type="penalty_window.completed", source_module="penalty_engine", occurred_at=now,
+                                        payload={"penalty_window_id": row["id"], "resolution_method": ResolutionMethod.MANUAL_TERMINATION.value,
+                                                 "reason": reason}))
+            return row["id"]
+
+        return apply_transition(self._core, write=write)
+
     def _complete_window(self, penalty_window_id: str, now: datetime) -> None:
         def write(tx: Transaction, _state: object) -> None:
             tx.execute(

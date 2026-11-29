@@ -54,7 +54,7 @@ class TestAQuestionOpensNothing:
     def test_asking_only_offers_buttons(self, tmp_path) -> None:
         w = World(tmp_path)
         card = w.ask()
-        assert [a.label for a in card.actions] == ["Open it", "It's a health need", "Not now"] and "30-minute" in card.text
+        assert [a.label for a in card.actions] == ["Open it", "Double: 60 min (uses 2 breaks)", "It's a health need", "Not now"] and "30-minute" in card.text
         assert w.opening.opens == []
 
     def test_not_now_leaves_nothing_behind(self, tmp_path) -> None:
@@ -219,3 +219,25 @@ class TestTheDecisionLog:
         for step in ("offered within this week's allowance", "approved by the allowance", "Chaster opening: opened", "Lock closed again on Chaster",
                      "Exemption ended"):
             assert step in text, step
+
+
+
+class TestDoubleOpening:
+    """Owner, 2026-11-29: "I would need longer hygiene opening to trim myself": one opening twice as long, counting as two breaks."""
+
+    def test_a_double_opens_for_twice_the_time_and_uses_two_breaks(self, tmp_path) -> None:
+        w = World(tmp_path)
+        w.press(w.ask(), "Double: 60 min (uses 2 breaks)")
+        row = w.row()
+        assert row["minutes"] == 60 and row["decided_by"] == "allowance_double" and w.opening.opens == [1.0]
+        assert w.service._planned_this_week(WEARER, NOW + timedelta(hours=2)) == 2
+
+    def test_no_double_when_only_one_break_is_left(self, tmp_path) -> None:
+        w = World(tmp_path)
+        w.take_break(NOW)
+        w.take_break(NOW + timedelta(hours=1))
+        card = w.ask(NOW + timedelta(hours=2))
+        assert [a.label for a in card.actions] == ["Open it", "It's a health need", "Not now"]
+        ident = card.actions[0].action_id.split(":")[2]
+        reply = w.dm.press(discord_user_id=WEARER_DISCORD, action="hdouble", ident=ident)     # an old card's button
+        assert reply.text.startswith("Not enough breaks left this week")

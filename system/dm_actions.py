@@ -62,7 +62,7 @@ class ExemptionDm:
             return self.service.end_early(user, ident, now)
         if action == "anyway":
             return self.service.take_anyway(user, ident, now)
-        if action in ("hopen", "hask", "hhealth", "hcancel"):
+        if action in ("hopen", "hask", "hhealth", "hcancel", "hdouble"):
             return self.service.press_hygiene(user, ident, action, now)
         if action.startswith("cat_"):
             return self.service.choose_category(user, ident, action[4:], now)

@@ -49,7 +49,7 @@ def test_the_week_in_plain_facts() -> None:
         "Commitments: 7 (4 kept, 1 partly, 1 not kept, 1 never answered). 1 reported outside its time, so it didn't count.\n"
         "Spot checks: 2 (1 passed, 1 still open).\n"
         "Check-ins (Mon 9 Nov to Sat 14 Nov): 9 of 10 answered.\n"
-        "Tokens earned (Mon 9 Nov to Sat 14 Nov): 1. 1 day on vacation.\n"
+        "Tokens earned (Mon 9 Nov to Sat 14 Nov): 1. 1 paused day (no lock, vacation or plans).\n"
         "Today is counted after midnight. `weekly review off` stops this message.\n"
         "And honestly: how are you, body and mind? Any answer is fine; it never counts against you.")
 
@@ -152,3 +152,24 @@ def test_lines_and_recovery_tasks_in_the_week(tmp_path) -> None:
     assert "Lines: 60 assigned, 32 done. 28 still owed." in text
     assert "Recovery tasks verified: 2 (4 hours off your Penalty Window)." in text
     assert "Lines:" not in render_week(_review(w).facts(MONDAY))
+
+
+def test_clean_days_are_read_for_the_card_and_withdrawn_lines_do_not_count(tmp_path) -> None:
+    """Owner, 2026-11-29: the card showed every day red (`clean` was never read), and withdrawn lines counted as assigned."""
+    from datetime import date
+    from types import SimpleNamespace
+    from lines.service import LineService
+    from system.daily_evaluation import get_daily_evaluations
+    from tests.lines.test_lines import assign, core as make_core, NOW
+    core = make_core(tmp_path)
+    with core.raw_connection() as conn:
+        conn.execute("INSERT INTO daily_evaluations (user_id, local_date, goals_assigned, goals_met, check_ins_due, check_ins_ok, violations, "
+                     "trust_used, progress, pool_after, tokens_earned, clean, streak_after, bonus, created_at) "
+                     "VALUES ('u', '2026-11-23', 0, 0, 0, 0, 0, '0', '0.3', '0.3', 1, 1, 1, '0', '2026-11-24T00:00:00Z')")
+        conn.commit()
+    assert get_daily_evaluations(core, "u", date(2026, 11, 23), date(2026, 11, 23))[0]["clean"] == 1
+    lines = LineService(core, user_id="wearer")
+    assign(lines, core, "penalty_warning.recorded", incident="inc-1")
+    with core.transaction() as tx:
+        lines.consumers()["incident.withdrawn"](tx, SimpleNamespace(event_type="incident.withdrawn", payload={"incident_id": "inc-1"}, occurred_at=NOW))
+    assert lines.get_lines_between(NOW.date(), NOW.date()) == []

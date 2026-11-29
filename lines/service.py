@@ -181,7 +181,7 @@ class LineService:
         """Work queue Q4 (weekly review): assignments created on local dates start..end (UTC dates are close enough for a weekly count)."""
         with self._core.transaction() as tx:
             return [dict(r) for r in tx.fetch_all("SELECT required, done, status FROM line_assignments WHERE user_id = ? AND substr(created_at, 1, 10) "
-                                                  "BETWEEN ? AND ? AND COALESCE(rule_group_id, '') != ?",
+                                                  "BETWEEN ? AND ? AND COALESCE(rule_group_id, '') != ? AND withdrawn_at IS NULL",
                                                   (self.user_id, start.isoformat(), end.isoformat(), RELEASE_GROUP))]
 
     def get_release_lines_waiting(self) -> dict | None:

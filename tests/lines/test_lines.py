@@ -109,7 +109,7 @@ class TestWhatWaits:
         def boom(user_id):
             raise RuntimeError("x")
         w.service.lines_open = boom
-        assert [a.label for a in w.ask().actions] == ["Open it", "It's a health need", "Not now"]
+        assert [a.label for a in w.ask().actions] == ["Open it", "Double: 60 min (uses 2 breaks)", "It's a health need", "Not now"]
 
     def test_owed_lines_hold_a_release(self) -> None:
         assert ReleaseGates(lock_barrier_confirmed=True, release_debt=True).hard_veto() == "release_debt"
