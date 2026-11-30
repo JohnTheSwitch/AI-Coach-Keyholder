@@ -29,9 +29,25 @@ def event(kind, incident="inc-1", rule="HYGIENE_MISUSE"):
     return SimpleNamespace(event_type=kind, payload={"incident_id": incident, "rule_group_id": rule}, occurred_at=NOW)
 
 
-def assign(service, db, kind, **kw):
+def assign(service, db, kind, told=True, **kw):
     with db.transaction() as tx:
         service.consumers()[kind](tx, event(kind, **kw))
+    if told:                                         # the notice reached him (lines count only once he has been told)
+        with db.raw_connection() as conn:
+            conn.execute("UPDATE notifications SET status = 'delivered' WHERE kind = 'lines'")
+            conn.commit()
+
+
+def test_lines_hold_nothing_until_he_has_been_told(tmp_path) -> None:
+    """Live, 2026-11-30: lines assigned at 05:28 held his hygiene at 06:40; their notice waited for the morning until 07:00."""
+    db = core(tmp_path)
+    s = LineService(db, user_id=U)
+    assign(s, db, "penalty_warning.recorded", told=False)
+    assert s.open_lines(U) == 0
+    with db.raw_connection() as conn:
+        conn.execute("UPDATE notifications SET status = 'delivered' WHERE dedupe_key = 'lines:inc-1'")
+        conn.commit()
+    assert s.open_lines(U) == 20
 
 
 def rows(db, sql, *args):

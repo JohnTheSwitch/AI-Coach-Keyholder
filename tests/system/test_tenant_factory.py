@@ -591,6 +591,9 @@ class TestParity11Lines:
         assert runtime.application_service.lines is runtime.lines and runtime.exemptions.lines_open is not None
         with runtime.core.transaction() as tx:
             runtime.extra_consumers["lines"]["penalty_warning.recorded"](tx, self._event("inc-1"))
+        with runtime.core.raw_connection() as conn:          # the notice reached the wearer (lines hold only once told, live 2026-11-30)
+            conn.execute("UPDATE notifications SET status = 'delivered' WHERE kind = 'lines'")
+            conn.commit()
         assert runtime.lines.open_lines(runtime.wearer_user_id) > 0
         with w.main.transaction() as tx:
             assert tx.fetch_one("SELECT COUNT(*) AS n FROM line_assignments")["n"] == 0

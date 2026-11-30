@@ -51,6 +51,9 @@ def test_beginner_lines_are_half(tmp_path) -> None:
     with db.transaction() as tx:
         lines.consumers()["penalty_warning.recorded"](tx, SimpleNamespace(payload={"incident_id": "i1", "rule_group_id": "HYGIENE_MISUSE"},
                                                                            occurred_at=NOW))
+    with db.raw_connection() as conn:                        # the notice reached him (lines hold only once told, live 2026-11-30)
+        conn.execute("UPDATE notifications SET status = 'delivered' WHERE kind = 'lines'")
+        conn.commit()
     assert lines.open_lines(U) == 10
     assert lines.assign_release("", NOW) is True
     with db.transaction() as tx:

@@ -11,7 +11,8 @@ Brat taming B2 (owner, 2026-11-14; migration 066). Every confirmed incident gets
   assignment, wrong lines are named and don't count. A message with no owed sentence in it is an ordinary message.
 - **What waits while lines are open:** the next planned (discretionary) hygiene break (`exemptions/service.py`; the card offers only "It's a
   health need" and "Not now") and, as release debt (roadmap B4), spending a token on a release (`ReleaseGates.release_debt`, a hard veto like
-  a Penalty Window; the token is kept). **A health need never waits** (philosophy 3.9), and a read failure holds nothing.
+  a Penalty Window; the token is kept). **A health need never waits** (philosophy 3.9), and a read failure holds nothing. Lines hold nothing until he has been told: while their notice still waits in the queue (morning delivery), `open_lines`
+  leaves them out (live, 2026-11-30: lines assigned at 05:28 held hygiene at 06:40, before the 07:00 notice).
 
 Table: `line_assignments` (written only by `service.py`). Events: `lines.assigned`, `lines.completed`. The single wearer only (the owner's
 notice user); tenants are not wired.

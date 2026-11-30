@@ -35,7 +35,7 @@ from infrastructure.outbox import DomainEvent, write_event
 from infrastructure.time_format import iso as _iso
 from infrastructure.time_format import parse_iso as _parse_iso
 from application.models import ActionSpec
-from notifications.queue import enqueue_in_transaction
+from notifications.queue import enqueue_in_transaction, get_waiting_keys
 
 logger = logging.getLogger("ai_coach_keyholder.lines")
 
@@ -172,11 +172,13 @@ class LineService:
     # ------------------------------------------------------------------ reads
 
     def open_lines(self, user_id: str) -> int:
-        """How many lines are still owed (0 when none)."""
+        """How many lines are still owed (0 when none). Live, 2026-11-30: lines assigned at 05:28 held his hygiene at 06:40 although their
+        notice waited for the morning until 07:00. Lines count only once he has been told: while their notice is still queued they hold nothing."""
         with self._core.transaction() as tx:
-            row = tx.fetch_one("SELECT COALESCE(SUM(required - done), 0) AS n FROM line_assignments WHERE user_id = ? AND status = 'open' "
-                               "AND COALESCE(rule_group_id, '') != ?", (user_id, RELEASE_GROUP))
-        return int(row["n"])             # release lines are not owed consequences: they never hold hygiene or count as debt
+            owed = tx.fetch_all("SELECT incident_id, required - done AS n FROM line_assignments WHERE user_id = ? AND status = 'open' "
+                                "AND COALESCE(rule_group_id, '') != ?", (user_id, RELEASE_GROUP))
+            waiting = get_waiting_keys(tx, [f"lines:{r['incident_id']}" for r in owed])
+        return sum(int(r["n"]) for r in owed if f"lines:{r['incident_id']}" not in waiting)             # release lines are not owed consequences: they never hold hygiene or count as debt
 
     def get_lines_between(self, start, end) -> list[dict]:
         """Work queue Q4 (weekly review): assignments created on local dates start..end (UTC dates are close enough for a weekly count)."""

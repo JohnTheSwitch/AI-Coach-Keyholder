@@ -23,7 +23,7 @@ from infrastructure.database import Database as CoreDatabase
 from infrastructure.database import Transaction, apply_transition
 from infrastructure.time_format import iso as _iso
 
-__all__ = ["Notification", "NotificationQueue", "DeliveryResult", "enqueue_in_transaction", "RETRY_DELAYS", "MAX_ATTEMPTS", "STALE_CLAIM"]
+__all__ = ["Notification", "NotificationQueue", "DeliveryResult", "enqueue_in_transaction", "get_waiting_keys", "RETRY_DELAYS", "MAX_ATTEMPTS", "STALE_CLAIM"]
 
 # Rising delays, then once an hour: a long outage is ridden out, and a dead channel stops after about a day.
 RETRY_DELAYS = (timedelta(minutes=1), timedelta(minutes=2), timedelta(minutes=5), timedelta(minutes=15), timedelta(minutes=30))
@@ -65,6 +65,16 @@ def _decode_embed(raw: str | None) -> EmbedSpec | None:
 
 def _decode_actions(raw: str | None) -> tuple[ActionSpec, ...]:
     return tuple(ActionSpec(**a) for a in json.loads(raw)) if raw else ()
+
+
+def get_waiting_keys(tx: Transaction, keys) -> set[str]:
+    """The given dedupe keys whose notice is queued but not delivered yet (owner-facing reads: "has he been told?")."""
+    keys = [k for k in keys if k]
+    if not keys:
+        return set()
+    marks = ",".join("?" * len(keys))
+    return {r["dedupe_key"] for r in tx.fetch_all(
+        f"SELECT dedupe_key FROM notifications WHERE status != 'delivered' AND dedupe_key IN ({marks})", tuple(keys))}
 
 
 def enqueue_in_transaction(tx: Transaction, *, user_id: str, kind: str, dedupe_key: str, text: str, now: datetime, embed: EmbedSpec | None = None,
