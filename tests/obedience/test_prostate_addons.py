@@ -15,12 +15,14 @@ def test_prostate_training_gets_one_safe_add_on(tmp_path) -> None:
         task = w.tasks.track_task(date(2026, 12, 1), owned=frozenset({"deep_diver", "leather_cuffs", "blindfold", "collar", "toy_cuffs"}))
         if task is None or not task.key.startswith("track:prostate"):
             continue
-        assert "behind your back" not in task.text and "AirPods" not in task.text
+        assert "AirPods" not in task.text
+        if "behind your back" in task.text:
+            seen.add("back")
         if "cuffs" in task.text:
             seen.add("cuffs")
-            assert "Stop and the toy's own button always work" in task.dm_note
+            assert "unbuckle at once" in task.dm_note
         elif "blindfolded" in task.text:
             seen.add("blind")
         elif "collar" in task.text:
             seen.add("collar")
-    assert "cuffs" in seen
+    assert {"cuffs", "back"} <= seen

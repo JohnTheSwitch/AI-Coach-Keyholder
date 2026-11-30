@@ -987,15 +987,23 @@ class ObedienceTasks:
             text = f"{track.warm_up} {text}"
         note = track.dm_note
         if track.name == "prostate":
-            # Owner, 2026-11-30 ("Only in prostate"): prostate training gets one add-on, cuffs in front half of the time (they make "hands
-            # off the cage" real), else the blindfold or the collar. Never cuffs behind the back while the bot may run the toy: his hands
-            # must reach Stop and the toy's own button. Never the earphones (15 minutes at most; these sessions are longer).
-            choices = [a for a in ("cuffs", "blind", "collar") if _variation(a, owned, ALONE) is not None]
-            addon = ("cuffs" if "cuffs" in choices and self._rng.random() < 0.5 else self._rng.choice(choices)) if choices else None
-            if addon is not None:
-                text = text.replace(". Photo", f", {_variation(addon, owned, ALONE)}. Photo", 1)
-                if addon == "cuffs":
-                    note = (f"{note} Cuffs in front only, the key or release within reach; Stop and the toy's own button always work.").strip()
+            # Owner, 2026-11-30 ("Only in prostate"): prostate training gets one add-on, cuffs half of the time (they make "hands off the
+            # cage" real), else the blindfold or the collar. Behind the back too (owner, same evening: "mine don't even have a lock and it's
+            # super easy to unbuckle them from each other"). Never the earphones (15 minutes at most; these sessions are longer).
+            cuffs = []
+            if "leather_cuffs" in owned:
+                cuffs += ["wrists in the leather cuffs, buckled together in front",
+                          "wrists in the leather cuffs behind your back, buckled to each other (no lock)"]
+            elif "toy_cuffs" in owned:
+                cuffs += ["wrists cuffed in front, key within reach", "fluffy cuffs behind your back, lever tested first"]
+            others = [_variation(a, owned, ALONE) for a in ("blind", "collar") if _variation(a, owned, ALONE)]
+            words = (self._rng.choice(cuffs) if cuffs and (self._rng.random() < 0.5 or not others) else
+                     self._rng.choice(others) if others else None)
+            if words:
+                text = text.replace(". Photo", f", {words}. Photo", 1)
+                if words in cuffs:
+                    note = (f"{note} If the toy or anything else needs your hands, unbuckle at once; Stop and the toy's own button always "
+                            "work.").strip()
         return Task(f"track:{track.name}:{stage}", text, "erotic", track.needs, ALONE_ONLY, track.uses, dm_note=note)
 
     def _verified_keys(self) -> list[str]:
