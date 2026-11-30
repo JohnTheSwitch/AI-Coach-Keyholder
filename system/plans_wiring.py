@@ -39,6 +39,10 @@ def wire_weekly(weekly_review, core, user: str) -> None:
     from exemptions.service import get_partner_releases
     weekly_review.partner_between = (lambda start, end, c=core, u=user:
                                      get_partner_releases(c, u, start.isoformat(), (end + timedelta(days=1)).isoformat()))
+    # Owner, 2026-11-30: the audit log (owner commands, bot downtime) in the review. UTC dates are close enough for a weekly list.
+    from audit_log.service import get_downtime, get_operator_actions
+    weekly_review.operator_between = lambda start, end, c=core: get_operator_actions(c, start.isoformat(), (end + timedelta(days=1)).isoformat())
+    weekly_review.downtime_between = lambda start, end, c=core: get_downtime(c, start.isoformat(), (end + timedelta(days=1)).isoformat())
 
 
 def correct_28_nov(obedience, trust, daily, *, now: datetime) -> None:

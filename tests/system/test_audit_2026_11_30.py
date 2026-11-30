@@ -116,3 +116,34 @@ def test_a_negated_health_word_is_no_health_claim() -> None:
     from infractions.judge import is_health_or_safety
     assert is_health_or_safety("my skin was irritated") and is_health_or_safety("I had a fever")
     assert not is_health_or_safety("no skin problem, I just forgot") and not is_health_or_safety("it wasn't a health thing")
+
+
+def test_the_task_question_is_answered_from_the_records() -> None:
+    """Live, 2026-11-30 16:52: "What is the obedience task today?" got tool jargon from the model."""
+    from application.natural_queries import read_only_command
+    from application.reply_guard import reveals_internals
+    for q in ("What is the obedience task today?", "what's my task", "What are my tasks today?", "what do I have to do today"):
+        assert read_only_command(q) == "task active", q
+    assert reveals_internals("I don't have the function that answers the prompt. The provided functions only include get_chaster_status")
+
+
+def test_a_waiting_sheet_steps_aside_unless_a_photo_is_in(tmp_path) -> None:
+    """Owner, 2026-11-30 ("make it go ahead of the lines")."""
+    from types import SimpleNamespace
+    from lines.service import LineService
+    from tests.lines.test_lines import assign, core as make_core
+    core = make_core(tmp_path)
+    lines = LineService(core, user_id="wearer")
+    assign(lines, core, "penalty_warning.recorded", incident="inc-1")
+    with core.raw_connection() as conn:
+        conn.execute("UPDATE line_assignments SET lock_id = 'lock', task_id = 'task-1'")
+        conn.commit()
+    entries, unassigned = {}, []
+    lines.paper = SimpleNamespace(chaster=SimpleNamespace(task_entry=lambda lock, tid: entries.get(tid), unassign=lambda lock: unassigned.append(lock)),
+                                  halted=lambda: False, lock_id=lambda now: "lock", slot_taken=lambda: False)
+    entries["task-1"] = {"status": "pending"}
+    assert not lines.yield_sheet("lock", "task-1", NOW) and unassigned == []          # a photo is in: it stays
+    entries.clear()
+    assert lines.yield_sheet("lock", "task-1", NOW) and unassigned == ["lock"]
+    assert rows(core, "SELECT task_id, status FROM line_assignments")[0] == {"task_id": None, "status": "open"}
+    assert lines.open_lines("wearer") == 20                                            # still owed

@@ -81,6 +81,8 @@ class WeekFacts:
     month: dict | None = None                             # B8 (owner, 2026-11-16): the first Sunday of a month, last month's numbers
     promises: tuple = ()                                  # B2 (owner, 2026-11-16): what he wrote he'd do better, the week before
     settings_changed: tuple = ()                          # G4 (owner, 2026-11-15): "quiet hours 22:00-07:00 -> 23:00-08:00", ...
+    operator_actions: tuple = ()                          # owner, 2026-11-30: owner commands that changed something ("incident-withdraw (Sat 28 Nov)")
+    downtime: tuple = ()                                  # owner, 2026-11-30: (minutes, deadlines moved) per stretch the bot was off
     days: tuple = ()                                      # owner, 2026-11-17: (date, "clean" | "missed" | "vacation" | "none") per day, for the card
 
     @property
@@ -175,6 +177,14 @@ def _render_week(f: WeekFacts) -> str:
         lines.append(f"Recovery tasks verified: {f.recovery_verified} ({f.recovery_hours:g} hours off your Penalty Window).")
     if f.settings_changed:
         lines.append("Settings changed: " + "; ".join(f.settings_changed) + ".")
+    if f.operator_actions:
+        lines.append("Owner commands used: " + "; ".join(f.operator_actions) + ". Claude reviews them.")
+    if f.downtime:
+        total = sum(m for m, _moved in f.downtime)
+        moved = sum(n for _m, n in f.downtime)
+        longest = max(m for m, _moved in f.downtime)
+        lines.append(f"The bot was off {len(f.downtime)} time{'s' if len(f.downtime) != 1 else ''}, {total // 60} h {total % 60} min in all "
+                     f"(longest {longest // 60} h {longest % 60} min)" + (f"; {moved} deadline{'s' if moved != 1 else ''} moved for it." if moved else "."))
     if f.partner_releases:
         lines.append(f"Releases with your partner: {f.partner_releases}.")
     if f.plans_days:
@@ -198,6 +208,8 @@ class WeeklyReview:
         self.recovery_between: Callable[[date, date], list[dict]] | None = None    # Q4: recovery_tasks.service.RecoveryTasks.get_tasks_between
         self.health_between: Callable[[date, date], list[dict]] | None = None      # G2: system.health_pattern.health_uses over local dates
         self.settings_between: Callable[[date, date], list[dict]] | None = None    # G4: settings_watch changes over local dates
+        self.operator_between: Callable[[date, date], list[dict]] | None = None    # owner, 2026-11-30: audit_log.get_operator_actions
+        self.downtime_between: Callable[[date, date], list[dict]] | None = None    # owner, 2026-11-30: audit_log.get_downtime
 
     # ------------------------------------------------------------------ the switch
 
@@ -280,6 +292,10 @@ class WeeklyReview:
             from system.health_pattern import describe
             uses = self.health_between(week_start, end)
             counts["health_uses"], counts["health_detail"] = len(uses), describe(uses)
+        if self.operator_between is not None:
+            counts["operator_actions"] = tuple(f"{r['command']} ({_day(date.fromisoformat(r['created_at'][:10]))})" for r in self.operator_between(week_start, end))
+        if self.downtime_between is not None:
+            counts["downtime"] = tuple((int(r["minutes"]), int(r["deadlines_moved"])) for r in self.downtime_between(week_start, end))
         if self.settings_between is not None:
             from settings_watch.service import LABELS
             counts["settings_changed"] = tuple(f"{LABELS.get(c['key'], c['key'])} {c['old']} -> {c['new']}" for c in self.settings_between(week_start, end))

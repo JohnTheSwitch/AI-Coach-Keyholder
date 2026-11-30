@@ -177,6 +177,7 @@ class ApplicationService:
         # Owner, 2026-11-29: Callable(user_id, text, now) -> OutgoingMessage | None, set by the bot: he mentions plans (a date, friends) and
         # today's task is open, so he gets the "I have plans" button. Only an offer; the press commits.
         self.plans_offer = None
+        self.todays_tasks = None              # (user_id, now) -> obedience.get_obedience_today rows (owner's bot; live 2026-11-30)
         # Set by the bot after the detectors are built: an object with `capture(user_id, text, now) -> OutgoingMessage | None` (the wearer's answer to a
         # detector's question, after they pressed Explain or Appeal) and `forget_words(user_id)`. Deterministic routing, before any model.
         self.explanations = None
@@ -1662,6 +1663,19 @@ class ApplicationService:
         return title if title is not None else "(not recorded)"
 
     def _handle_task_active(self, ctx: RequestContext) -> OutgoingMessage:
+        # Live, 2026-11-30: "What is the obedience task today?" went to the model, which answered with tool jargon. Today's tasks come from the
+        # records (obedience.get_obedience_today, wired by the bot), the same words the conversation is given.
+        if self.todays_tasks is not None:
+            try:
+                tasks = self.todays_tasks(ctx.user.id, ctx.now)
+            except Exception:
+                logger.exception("Today's tasks could not be read for the task question.")
+                tasks = None
+            if tasks is not None:
+                if not tasks:
+                    return OutgoingMessage(text="Nothing assigned yet today. The daily task comes at a moment in your free time.")
+                return OutgoingMessage(text="Today:\n" + "\n".join(f"- {t['kind'].split(' (')[0].capitalize()}: {t['task']} ({t['state'].split(':')[0]})"
+                                                                for t in tasks))
         assignment = self.task_runtime.get_active_assignment(ctx.user.id)
         if assignment is None:
             return OutgoingMessage(text="No active task. Send `task request` to get one.")

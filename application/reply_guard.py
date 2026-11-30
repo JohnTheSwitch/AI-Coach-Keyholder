@@ -24,7 +24,8 @@ MAX_REPLY = 1950                                    # a Discord message holds 20
 _PLEA = re.compile(
     r"\b(unlock me|let me out|get me out|take it off|i (just )?(can'?t|cannot) (take|do|stand|handle|bear) (it|this|that)|i (just )?(can'?t|cannot) anymore"
     r"|odemkni|pust me|nevydrzim|nezvladam|uz nemuzu|uz to nedam)\b")
-_INTERNAL_MARKERS = ("authoritative application state", "system context (verified", "verified chaster data", "lock details:", "personality / present")
+_INTERNAL_MARKERS = ("authoritative application state", "system context (verified", "verified chaster data", "lock details:", "personality / present",
+                     "get_chaster_status", "provided functions", "the function that", "function call", "tool call")
 _INTERNAL_SETTINGS = re.compile(r"\b(warmth|assertiveness|teasing|verbosity|formality)\s*[:=]?\s*[01]\.\d")
 
 

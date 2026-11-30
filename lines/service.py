@@ -409,6 +409,37 @@ class LineService:
             apply_transition(self._core, write=write)
             decision("lines", "A withdrawn sheet was taken off Chaster.", line_assignment_id=row["id"])
 
+    def yield_sheet(self, lock_id: str, task_id: str | None, now: datetime) -> bool:
+        """Owner, 2026-11-30 ("make it go ahead of the lines"): the open sheet in Chaster steps aside for a task he started, when nothing has
+        been submitted for it yet. Its lines stay owed (and keep holding a planned hygiene break and a release); it goes back to Chaster when
+        the slot is free again. True when the slot is free now."""
+        port = self.paper
+        if port is None or not task_id:
+            return False
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT * FROM line_assignments WHERE user_id = ? AND status = 'open' AND task_id = ?", (self.user_id, task_id))
+        if row is None:
+            return False
+        try:
+            if port.chaster.task_entry(lock_id, task_id) is not None:
+                return False                                 # a photo is in for it: it stays
+            port.chaster.unassign(lock_id)
+        except Exception:
+            logger.exception("The lines sheet could not step aside.")
+            return False
+
+        def write(tx: Transaction, _s: object) -> None:
+            tx.execute("UPDATE line_assignments SET lock_id = NULL, task_id = NULL, task_assigned_at = NULL WHERE id = ? AND task_id = ?", (row["id"], task_id))
+            write_event(tx, DomainEvent(event_type="lines.sheet_yielded", source_module="lines", occurred_at=now,
+                                        payload={"line_assignment_id": row["id"]}))
+            enqueue_in_transaction(tx, user_id=self.user_id, kind="lines", dedupe_key=f"lines:yielded:{row['id']}:{task_id}", now=now, immediate=True,
+                                   text=("Your lines sheet stepped aside in Chaster for the task you started. Keep writing: it comes back to "
+                                         "Chaster when that task is done, and then you send the photo of the sheet."))
+
+        apply_transition(self._core, write=write)
+        decision("lines", "A lines sheet stepped aside for a task he started.", line_assignment_id=row["id"])
+        return True
+
     def _read_sheet(self, row: dict, now: datetime) -> None:
         port = self.paper
         entry = port.chaster.task_entry(row["lock_id"], row["task_id"])

@@ -851,8 +851,8 @@ def main() -> None:
     from obedience.service import get_obedience_today
     from system.protocol_wiring import build_address_provider          # owner, 2026-11-16 (A3): how he is addressed, tone only
     context_providers = context_providers + (build_address_provider(core),)
-    context_providers = context_providers + (ObedienceTodayContextProvider(
-        read=lambda user_id, now, cfg=window_config_from(config): get_obedience_today(core, user_id, cfg.local(now).date().isoformat())),)
+    _todays_tasks = (lambda user_id, now, cfg=window_config_from(config): get_obedience_today(core, user_id, cfg.local(now).date().isoformat()))
+    context_providers = context_providers + (ObedienceTodayContextProvider(read=_todays_tasks),)
     if coach_dm is not None:
         context_providers = context_providers + (CoachContextProvider(read=coach_dm.context),)
         if wiring.check_ins is not None:
@@ -1209,6 +1209,7 @@ def main() -> None:
         offer_self_report, confession_check = make_self_reports(detectors.signals, hygiene_domain=config.hygiene_trust_domain or "hygiene",
                                                                 routine_domain=_routine, released_now=_released_now)
         application_service.self_reports = offer_self_report
+        application_service.todays_tasks = _todays_tasks          # live, 2026-11-30: "what is the task today?" from the records
         application_service.confession_check = confession_check
         # Owner, 2026-11-29 ("Apply the new rule to it"): his message of 22:41 that night gets the card once.
         try:
@@ -1229,6 +1230,8 @@ def main() -> None:
         if lease is not None and lease["acquired_at"]:
             from infrastructure.time_format import parse_iso as _parse_iso
             moved = detectors.signals.extend_for_downtime(down_since=_parse_iso(lease["acquired_at"]), back_at=clock.now())
+            from audit_log.service import record_downtime        # owner, 2026-11-30: each stretch the bot was off, in the audit log
+            record_downtime(core, down_since=_parse_iso(lease["acquired_at"]), back_at=_booted_at, deadlines_moved=moved or 0, now=clock.now())
             if moved:
                 logger.info("The bot was down for a while: %d open question deadline(s) moved by that time.", moved)
     # Phase I4: community review results. A rejection becomes the same question to the wearer (read-only towards Chaster, its own loop).
@@ -1584,6 +1587,8 @@ def main() -> None:
                     pc.get_open_check() is not None or (rt is not None and rt.has_open_task())
                     or (ob is not None and (ob.has_open_task() or ob.due_now(clock.now())))))
             bot.lines_paper_loop = line_service.paper_loop(clock)
+            if obedience is not None:                    # owner, 2026-11-30: a started board task goes ahead of a waiting lines sheet
+                obedience.yield_slot = lambda lock, current, now, ls=line_service: ls.yield_sheet(lock, (current or {}).get("id"), now)
             if peer.watch is not None:
                 earlier = peer.watch.is_spot_check
                 peer.watch.is_spot_check = lambda obs, before=earlier, ls=line_service: before(obs) or ls.is_lines_task(obs.task_id)

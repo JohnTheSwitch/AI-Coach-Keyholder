@@ -76,9 +76,11 @@ _EXTRA = {"tokens": ("token_ledger", "rowid, id, user_id, delta, entry_type, rea
           "findings": ("infraction_signals", "rowid, id, kind, subject_id, incident_id, created_at"),
           "incidents": ("incidents", "rowid, id, rule_group_id, trust_domain, created_at"),
           "lines": ("line_assignments", "rowid, id, incident_id, required, created_at"),
-          "tasks": ("obedience_tasks", "rowid, id, local_date, catalog_key, created_at")}
+          "tasks": ("obedience_tasks", "rowid, id, local_date, catalog_key, created_at"),
+          "operator": ("operator_actions", "rowid, id, command, argv_json, exit_code, created_at"),
+          "downtime": ("bot_downtime", "rowid, id, down_since, back_at, minutes, deadlines_moved, created_at")}
 _EXTRA_NAMES = {"tokens": "the token ledger", "findings": "the detector findings", "incidents": "the incidents", "lines": "the lines owed",
-                "tasks": "the tasks"}
+                "tasks": "the tasks", "operator": "the owner command log", "downtime": "the downtime log"}
 OFF_MARGIN = timedelta(minutes=3)            # writes in the last moments before a shutdown are the bot's own
 
 

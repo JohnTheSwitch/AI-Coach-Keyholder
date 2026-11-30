@@ -757,6 +757,9 @@ class ObedienceTasks:
         self._core = core
         self.user_id = user_id
         self._chaster = chaster
+        # Owner, 2026-11-30: (lock_id, current Chaster task, now) -> True when the task in the slot (a lines sheet with nothing submitted)
+        # stepped aside for a board task he started. Wired by the bot to lines.LineService.yield_sheet.
+        self.yield_slot = None
         self._ports = ports
         self.toy = None              # toy_control.session.ToySessions (owner, 2026-11-17): set by the bot for the owner only
         self.toy_levels = None       # toy_control.store.ToyLevels: his own level, moved by his answer after each session
@@ -1111,7 +1114,19 @@ class ObedienceTasks:
             self._close(row, "skipped", "no_free_slot", now)            # rung 6: the slot stayed taken, so the kneel is skipped, never missed
             return False
         lock_id = self._ports.lock_id(now)
-        if lock_id is None or self._ports.halted() or self._ports.slot_taken() or self._chaster.current_task(lock_id) is not None:
+        current = self._chaster.current_task(lock_id) if lock_id is not None and not self._ports.halted() else None
+        if (current is not None and row.get("slot") == 2 and not self._ports.slot_taken() and self.yield_slot is not None
+                and self.yield_slot(lock_id, current, now)):
+            current = None              # owner, 2026-11-30 ("make it go ahead of the lines"): a waiting lines sheet stepped aside for it
+        if lock_id is None or self._ports.halted() or self._ports.slot_taken() or current is not None:
+            if row.get("slot") == 2 and lock_id is not None and not self._ports.halted():
+                # Live, 2026-11-30: a board task he started waited silently. Chaster holds one task at a time.
+                def tell(tx: Transaction, _s: object) -> None:
+                    enqueue_in_transaction(tx, user_id=self.user_id, kind="obedience_task", dedupe_key=f"obedience:waiting:{row['id']}", now=now,
+                                           immediate=True, text=("Your board task is waiting: Chaster holds one task at a time, and another one "
+                                                                 "(a check, or a sheet whose photo is already sent) is in it now. It goes in as soon "
+                                                                 "as that one is done, and its time starts then."))
+                apply_transition(self._core, write=tell)
             return False                                                # tried again next pass
         key, text, mode, note = row["catalog_key"], row["text"], row.get("mode"), (KNEEL_NOTE if row["catalog_key"] == KNEEL_KEY else "")
         if key == ASK_KEY:
