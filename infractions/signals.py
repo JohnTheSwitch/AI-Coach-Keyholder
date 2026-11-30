@@ -157,7 +157,7 @@ _DISOWNED = "Okay, I misread you. Nothing is recorded."
 CAGED_ORGASM_DETAIL = "The wearer said they came while locked."
 CAGED_ORGASM_QUESTION = ("**Owning up?** Did you just tell me you came while locked? If you did, say so: it costs a token and counts as an incident, "
                          "but it weighs less because you told me yourself.")
-_OWNED_CAGED = ("Thank you for owning it. It costs a token now and counts as an incident in two hours, softened because you told me yourself. "
+_OWNED_CAGED = ("Thank you for owning it. In two hours it counts as an incident and costs a token, softened because you told me yourself. "
                 "If I misread you, you can appeal once.")
 
 
@@ -592,8 +592,9 @@ class InfractionSignals:
             return False
 
     def _excused(self, row, signal: Signal, window_of) -> str | None:
-        if signal.kind in (SignalKind.SELF_REPORT_HYGIENE, SignalKind.EXEMPTION_OVERRIDE, SignalKind.HEALTH_CLAIM):
+        if signal.kind in (SignalKind.SELF_REPORT_HYGIENE, SignalKind.EXEMPTION_OVERRIDE, SignalKind.HEALTH_CLAIM, SignalKind.CAGED_ORGASM):
             return None                              # it happened during an approved opening (or is the claim itself) by definition: that cannot excuse it
+            # CAGED_ORGASM: offered only while he was locked (decided when the card was offered); live 2026-11-30 the hygiene window lookup crashed on it
         if self._never_opened(row):
             return "never_opened"
         if row["window_start"] and row["window_end"]:

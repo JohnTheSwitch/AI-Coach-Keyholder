@@ -70,3 +70,13 @@ def test_the_owned_card_counts_as_caged_orgasm(tmp_path) -> None:
     assert rows(w.core, "SELECT kind, status, rule_group_id FROM infraction_signals") == [
         {"kind": "caged_orgasm", "status": "decided", "rule_group_id": "CAGED_ORGASM"}]
     assert offer_tonight_once(w.signals, w.core, user_id="u", routine_domain="routine", statement="x", said_at=NOW, now=NOW) is None   # never twice
+
+
+def test_the_owned_card_counts_after_two_hours(tmp_path) -> None:
+    """Live, 2026-11-30: confirming it crashed every pass (a hygiene window was looked up for it), so it never counted and no token was taken."""
+    from tests.infractions.test_detectors import DOMAIN, USER, World
+    w = World(tmp_path)
+    sid = w.signals.offer_self_report(user_id=USER, statement="I came", trust_domain=DOMAIN, now=NOW, kind=SignalKind.CAGED_ORGASM)
+    w.signals.press(user_id=USER, signal_id=sid, action="own", now=NOW)
+    w.advance(NOW + timedelta(hours=3))
+    assert rows(w.core, "SELECT status FROM infraction_signals WHERE id = ?", sid) == [{"status": "confirmed"}]
