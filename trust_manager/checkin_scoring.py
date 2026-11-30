@@ -26,6 +26,19 @@ CHECKIN_ANSWERED_WEIGHT = 0.02
 # Owner, 2026-11-13: hygiene Trust had no way up at all. A planned opening relocked on time earns the same.
 # Owner, 2026-11-30 ("This is so slow. It should be quicker"; "+0.04 per clean one"): twice that.
 HYGIENE_ON_TIME_WEIGHT = 0.04
+# Owner, 2026-11-30 ("with lower number of hygiene openings it's harder to get the trust up"; "Bigger step on lower tiers"): the step follows the
+# break tier (infractions.hygiene.policy_for: below 0.45 = 3 a week, below 0.70 = 5, below 0.85 = 6, else 7).
+HYGIENE_TIER_STEPS = ((0.45, 0.06), (0.70, 0.04), (0.85, 0.035))
+HYGIENE_TOP_STEP = 0.03
+
+
+def hygiene_on_time_weight(score: float | None) -> float:
+    if score is None:
+        return HYGIENE_ON_TIME_WEIGHT
+    for threshold, step in HYGIENE_TIER_STEPS:
+        if score < threshold:
+            return step
+    return HYGIENE_TOP_STEP
 
 # Owner, 2026-11-17 ("should tasks and workouts verified in Chaster count toward ending supervision, the same as an answered check-in?
 # - yes"): a daily obedience task, a training session or a board task verified by the Chaster community earns as much as an answered

@@ -50,7 +50,7 @@ from trust_manager.models import BreachDirectness, EvidenceConfidenceLevel, Impa
 
 logger = logging.getLogger("ai_coach_keyholder.infractions")
 
-__all__ = ["get_admitted_in_transaction", "get_open_tamper_findings", "CLAUDE_REVIEW", "get_confirmed_subjects", "SignalKind", "InfractionSignals", "GRACE", "APPEAL_WINDOW", "CAPTURE_WINDOW", "JUDGE_GIVE_UP", "RULE_GROUPS", "EVIDENCE", "Signal",
+__all__ = ["get_overrun_minutes_in_transaction", "get_admitted_in_transaction", "get_open_tamper_findings", "CLAUDE_REVIEW", "get_confirmed_subjects", "SignalKind", "InfractionSignals", "GRACE", "APPEAL_WINDOW", "CAPTURE_WINDOW", "JUDGE_GIVE_UP", "RULE_GROUPS", "EVIDENCE", "Signal",
            "UNANSWERED_RULE_GROUP", "ADOPTED_RULE_GROUPS", "ASK_TEXT"]
 
 _EXCUSED = "That time was covered (an approved exemption, a vacation or an emergency), so this is closed without consequence."
@@ -172,6 +172,15 @@ _OWNED_CAGED = ("Thank you for owning it. In two hours it counts as an incident 
                 "If I misread you, you can appeal once.")
 
 
+def get_overrun_minutes_in_transaction(tx, incident_id: str) -> float | None:
+    """Read-only, inside a consumer's transaction (owner, 2026-11-30): how late the relock behind this incident was, in minutes; None when it
+    was no late relock."""
+    row = tx.fetch_one("SELECT window_start, window_end FROM infraction_signals WHERE incident_id = ? AND kind = 'exemption_overrun'", (incident_id,))
+    if row is None or not row["window_start"] or not row["window_end"]:
+        return None
+    return (parse_iso(row["window_end"]) - parse_iso(row["window_start"])).total_seconds() / 60
+
+
 def get_admitted_in_transaction(tx, incident_id: str) -> bool:
     """Read-only, inside a consumer's transaction (owner, 2026-11-30): whether he owned up to the finding that became this incident."""
     row = tx.fetch_one("SELECT admitted FROM infraction_signals WHERE incident_id = ?", (incident_id,))
@@ -264,7 +273,8 @@ class InfractionSignals:
     # ------------------------------------------------------------------ raising
 
     def raise_in_transaction(self, tx: Transaction, *, user_id: str, kind: SignalKind, subject_id: str, trust_domain: str, detail: str, wearer_text: str,
-                             now: datetime, facts: str = "", window: tuple[datetime, datetime] | None = None, incident_id: str | None = None) -> bool:
+                             now: datetime, facts: str = "", window: tuple[datetime, datetime] | None = None, incident_id: str | None = None,
+                             rule_group: str | None = None) -> bool:
         """False when this subject already raised this kind. The question goes out with the signal, so the 12 hours are never spent in silence."""
         signal_id = str(uuid4())
         start, end = window if window is not None else (None, None)
@@ -272,9 +282,9 @@ class InfractionSignals:
         deadline = now + (CLAUDE_REVIEW if tamper else GRACE)
         cursor = tx.execute(
             "INSERT OR IGNORE INTO infraction_signals (id, user_id, kind, subject_id, trust_domain, detail, status, review_after, incident_id, created_at, facts, "
-            "window_start, window_end) VALUES (?, ?, ?, ?, ?, ?, 'waiting', ?, ?, ?, ?, ?, ?)",
+            "window_start, window_end, rule_group_id) VALUES (?, ?, ?, ?, ?, ?, 'waiting', ?, ?, ?, ?, ?, ?, ?)",
             (signal_id, user_id, kind.value, subject_id, trust_domain, detail, _iso(deadline), incident_id or str(uuid4()), _iso(now), facts or "",
-             _iso(start) if start else None, _iso(end) if end else None))
+             _iso(start) if start else None, _iso(end) if end else None, rule_group))
         if cursor.rowcount != 1:
             return False
         if tamper:

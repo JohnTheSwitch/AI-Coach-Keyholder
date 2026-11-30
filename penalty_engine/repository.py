@@ -55,7 +55,8 @@ from infrastructure.time_format import parse_iso as _parse_iso
 PRIOR_OFFENSE_LOOKBACK = timedelta(days=30)
 # FALSE_REPORT (owner, 2026-11-13, honesty and proof): a failed spot check costs Trust and a Warning first, never a window.
 WARNING_ONLY_RULE_GROUPS = frozenset({"CHECKIN_REPEATED_NONCOMPLIANCE", "DETECTION_UNANSWERED", "EXEMPTION_OVERRIDE", "FALSE_REPORT",
-                                      "OBEDIENCE_TASK_MISSED", "HYGIENE_PICTURE_MISSING", "RELEASE_WINDOW_OVERRUN"})
+                                      "OBEDIENCE_TASK_MISSED", "HYGIENE_PICTURE_MISSING", "RELEASE_WINDOW_OVERRUN",
+                                      "HYGIENE_LATE_SHORT"})          # owner, 2026-11-30: an overrun of 5 minutes or less is only ever a warning
 
 
 def active_hours_elapsed_from_row(row, now: datetime) -> float:

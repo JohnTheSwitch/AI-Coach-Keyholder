@@ -178,11 +178,15 @@ def build_consumer_registry(
     # something else) costs -0.20 hygiene Trust in all, -0.12 when he owned up himself.
     def on_hygiene_misuse_confirmed(tx, event) -> None:
         p = event.payload
-        if p.get("new_confirmation") != "confirmed" or p.get("rule_group_id") != "HYGIENE_MISUSE":
+        if p.get("new_confirmation") != "confirmed" or p.get("rule_group_id") not in ("HYGIENE_MISUSE", "HYGIENE_LATE_SHORT"):
             return
-        from infractions.signals import get_admitted_in_transaction
+        from infractions.signals import get_admitted_in_transaction, get_overrun_minutes_in_transaction
         admitted = get_admitted_in_transaction(tx, p["incident_id"])
-        trust_manager.record_misuse_cost_in_transaction(tx, incident_id=p["incident_id"], target=-0.12 if admitted else -0.20, now=event.occurred_at)
+        target = -0.12 if admitted else -0.20
+        late = get_overrun_minutes_in_transaction(tx, p["incident_id"])
+        if p.get("rule_group_id") == "HYGIENE_LATE_SHORT" or (late is not None and late <= 5):
+            target /= 2                       # owner, 2026-11-30: at most 5 minutes late costs half
+        trust_manager.record_misuse_cost_in_transaction(tx, incident_id=p["incident_id"], target=target, now=event.occurred_at)
 
     registry.register("incident.confirmation_changed", "trust_manager_misuse", on_hygiene_misuse_confirmed)
 

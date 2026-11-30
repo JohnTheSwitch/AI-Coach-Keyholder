@@ -81,6 +81,9 @@ class DetectorWiring:
         return watch.signal_window(signal.subject_id)
 
 
+SHORT_OVERRUN = timedelta(minutes=5)       # owner, 2026-11-30: "half of the usual trust down if it was to certain time after deadline (5 minutes)"
+
+
 def overrun_signal(signals: InfractionSignals, *, trust_domain: str):
     """`raise_overrun` for ExemptionService: a late relock takes the same path as every detection, health answer first."""
 
@@ -88,9 +91,12 @@ def overrun_signal(signals: InfractionSignals, *, trust_domain: str):
         expires = parse_iso(row["expires_at"]) if row.get("expires_at") else relocked_at
         facts = (f"Approved {row.get('kind') or 'exemption'} until {_iso(expires)}; relocked at {_iso(relocked_at)}, "
                  f"{int((relocked_at - expires).total_seconds() // 60)} minutes late.")
+        # Owner, 2026-11-30: a hygiene opening relocked at most SHORT_OVERRUN late is its own, warning-only rule (half the Trust cost).
+        short = (row.get("kind") or "").startswith("hygiene") and relocked_at - expires <= SHORT_OVERRUN
         return signals.raise_in_transaction(tx, user_id=row["user_id"], kind=SignalKind.EXEMPTION_OVERRUN, subject_id=row["id"], trust_domain=trust_domain, now=now,
                                             detail="An exemption's lock was relocked after the approved time.",
-                                            wearer_text="You relocked after the approved time. What happened?", facts=facts, window=(expires, relocked_at))
+                                            wearer_text="You relocked after the approved time. What happened?", facts=facts, window=(expires, relocked_at),
+                                            rule_group="HYGIENE_LATE_SHORT" if short else None)
 
     return raise_overrun
 

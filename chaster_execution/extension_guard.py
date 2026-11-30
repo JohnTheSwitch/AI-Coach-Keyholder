@@ -119,7 +119,14 @@ class ExtensionGuard:
             return f"{config.lock_id}: {outcome}"
         logger.info("Extension guard corrected lock %s: %s.", config.lock_id, _describe(plan))
         decision("extension_guard", "A Chaster lock setting was put back to what it must be.", lock_id=config.lock_id, changes=_describe(plan))
-        self._tell(f"applied:{audit_id}", f"I corrected a setting on lock {config.lock_id}: {_describe(plan)}.", now)
+        picture = [c for c in plan.changes if c.field == "requireVerificationPictureAfter"]
+        if picture and len(picture) == len(plan.changes):
+            # Owner, 2026-11-30: this is the bot's own rule following his hygiene record, not a correction of something someone changed.
+            text = ("Your hygiene record improved: Chaster no longer asks for a picture after a hygiene opening." if picture[0].after is False else
+                    "From now on Chaster asks for a picture after each hygiene opening again, until your hygiene record is back up.")
+        else:
+            text = f"I corrected a setting on lock {config.lock_id}: {_describe(plan)}."
+        self._tell(f"applied:{audit_id}", text, now)
         return None
 
     def _verify(self, lock_id: str, now: datetime) -> str:

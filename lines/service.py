@@ -83,6 +83,7 @@ SENTENCES = {
     "FALSE_HEALTH_CLAIM": "I never use my health to escape my keyholder.",
     "SYSTEM_TAMPERING": "I never change my keyholder's system behind its back.",
     "CAGED_ORGASM": "I do not cum without my keyholder's permission.",
+    "HYGIENE_LATE_SHORT": "I relock on time, every time.",
 }
 _NUMBER = re.compile(r"^\s*\d{1,3}\s*[.):-]\s*")
 _QUOTES = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"'})
