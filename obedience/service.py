@@ -1762,9 +1762,11 @@ class ObedienceTasks:
         with self._core.transaction() as tx:
             return tx.fetch_one("SELECT 1 FROM obedience_tasks WHERE task_id = ?", (task_id,)) is not None
 
-    def has_open_task(self) -> bool:
+    def has_open_task(self, *, waiting_only: bool = False) -> bool:
+        """`waiting_only` (owner, 2026-11-30, for lines): a task whose photo is in, under the community vote, does not count."""
+        statuses = "('asking', 'assigned')" if waiting_only else "('asking', 'assigned', 'submitted')"
         with self._core.transaction() as tx:
-            return tx.fetch_one("SELECT 1 FROM obedience_tasks WHERE user_id = ? AND status IN ('asking', 'assigned', 'submitted')", (self.user_id,)) is not None
+            return tx.fetch_one(f"SELECT 1 FROM obedience_tasks WHERE user_id = ? AND status IN {statuses}", (self.user_id,)) is not None
 
     def due_now(self, now: datetime) -> bool:
         """A planned task whose moment has come: lines and recovery offers wait for it (the slot order after a spot check)."""

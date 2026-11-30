@@ -1585,7 +1585,7 @@ def main() -> None:
                 chaster=proof_checks.chaster, lock_id=proof_checks.ports.lock_id, halted=proof_checks.ports.halted,
                 slot_taken=lambda pc=proof_checks, rt=recovery_tasks, ob=obedience: (
                     pc.get_open_check() is not None or (rt is not None and rt.has_open_task())
-                    or (ob is not None and (ob.has_open_task() or ob.due_now(clock.now())))))
+                    or (ob is not None and (ob.has_open_task(waiting_only=True) or ob.due_now(clock.now())))))
             bot.lines_paper_loop = line_service.paper_loop(clock)
             if obedience is not None:                    # owner, 2026-11-30: a started board task goes ahead of a waiting lines sheet
                 obedience.yield_slot = lambda lock, current, now, ls=line_service: ls.yield_sheet(lock, (current or {}).get("id"), now)

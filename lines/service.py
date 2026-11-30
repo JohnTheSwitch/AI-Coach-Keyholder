@@ -359,10 +359,23 @@ class LineService:
         rows = [r for r in rows if r.get("mode") != "request"]      # B2: a written request never goes on Chaster
         if not rows:
             return
-        with_task = next((r for r in rows if r["task_id"]), None)
-        if with_task is not None:
-            self._read_sheet(with_task, now)
-            return
+        # Owner, 2026-11-30 ("give me those two lines tasks into chaster so I can complete them"): a sheet whose photo is in (under the
+        # community vote) no longer holds the next one back; only a sheet still waiting for its photo does.
+        with_task = [r for r in rows if r["task_id"]]
+        for r in with_task:
+            self._read_sheet(r, now)
+        if with_task:
+            with self._core.transaction() as tx:
+                after = [dict(r) for r in tx.fetch_all(f"SELECT task_id, review_status, status FROM line_assignments WHERE id IN "
+                                                       f"({','.join('?' * len(with_task))})", tuple(r["id"] for r in with_task))]
+            # A sheet still waiting for its photo holds the slot; one that just came back (rejected, taken off) is asked for next pass.
+            if any(a["status"] == "open" and (a["task_id"] is None or a["review_status"] is None) for a in after):
+                return
+            with self._core.transaction() as tx:
+                rows = [dict(r) for r in tx.fetch_all("SELECT * FROM line_assignments WHERE user_id = ? AND status = 'open' AND task_id IS NULL "
+                                                      "AND COALESCE(mode, '') != 'request' ORDER BY created_at, rowid", (self.user_id,))]
+            if not rows:
+                return
         lock_id = port.lock_id(now)
         if lock_id is None or port.halted() or port.slot_taken() or port.chaster.current_task(lock_id) is not None:
             return
