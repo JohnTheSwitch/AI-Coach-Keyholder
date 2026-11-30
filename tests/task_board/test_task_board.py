@@ -30,11 +30,11 @@ class Board:
 
 
 def test_the_catalogue() -> None:
-    assert OFFER_COUNT == 3 and WEEK_CAP == Decimal("0.10")
+    assert OFFER_COUNT == 3 and WEEK_CAP == Decimal("0.50")          # owner, 2026-11-30: x5
     for t in BOARD:
         text = t.text.lower()
         assert "show:" not in text and "code" not in text and ("only" in text or "no face" in text) and len(t.text) <= 200, t.key
-        assert Decimal("0.03") <= t.reward <= Decimal("0.05") and 2 <= t.days <= 5
+        assert Decimal("0.15") <= t.reward <= Decimal("0.25") and 2 <= t.days <= 5
 
 
 def test_posted_once_on_monday_in_free_time(tmp_path) -> None:
@@ -92,9 +92,9 @@ def test_the_weekly_cap(tmp_path) -> None:
     b.board.tick(MONDAY)
     ids = [r["id"] for r in b.rows()]
     with b.w.core.transaction() as tx:
-        tx.execute("UPDATE board_tasks SET reward = '0.05'")
+        tx.execute("UPDATE board_tasks SET reward = '0.25'")
         tx.execute("UPDATE board_tasks SET status = 'passed' WHERE id IN (?, ?)", (ids[0], ids[1]))
-    assert "past +0.10" in b.board.press(user_id=U, row_id=ids[2], action="take", now=MONDAY)
+    assert "past +0.50" in b.board.press(user_id=U, row_id=ids[2], action="take", now=MONDAY)
 
 
 def test_the_daily_evaluation_adds_the_reward() -> None:
@@ -142,3 +142,27 @@ def test_the_wiring_never_offers_a_dm_only_task(tmp_path) -> None:
     for _ in range(30):
         task = board._erotic(MONDAY.date())
         assert task is None or (task.kind == "erotic" and "gag" not in task.key)
+
+
+def test_this_weeks_old_rewards_are_raised_once(tmp_path) -> None:
+    """Owner, 2026-11-30 ("It's once a week and has to make me consider it"): the board posted that morning still showed the old rewards."""
+    b = Board(tmp_path)
+    b.board.tick(MONDAY)
+    with b.w.core.transaction() as tx:
+        tx.execute("UPDATE board_tasks SET reward = '0.04'")
+    assert b.board.raise_old_rewards(MONDAY) == 3
+    assert {r["reward"] for r in b.rows()} == {"0.20"}
+    assert b.board.raise_old_rewards(MONDAY) == 0                                    # once
+
+
+def test_a_counted_miss_takes_the_reward_back(tmp_path) -> None:
+    """Owner, 2026-11-30 ("Lose the reward's worth"): the reward of a taken task missed or failed without a reason comes off the pool."""
+    from task_board.service import get_board_forfeits
+    b = Board(tmp_path)
+    b.board.tick(MONDAY)
+    ids = [r["id"] for r in b.rows()]
+    with b.w.core.transaction() as tx:
+        tx.execute("UPDATE board_tasks SET reward = '0.20', status = 'missed' WHERE id = ?", (ids[0],))
+        tx.execute("UPDATE board_tasks SET reward = '0.25', status = 'failed', obedience_task_id = 'ob-1' WHERE id = ?", (ids[1],))
+    assert get_board_forfeits(b.w.core, U, [ids[0], "ob-1"]) == Decimal("0.45")
+    assert get_board_forfeits(b.w.core, U, []) == 0 and get_board_forfeits(b.w.core, U, [ids[2]]) == 0     # offered, never taken: nothing

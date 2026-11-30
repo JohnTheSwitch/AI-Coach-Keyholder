@@ -178,9 +178,24 @@ class DailyEvaluationTask:
     def _cost(self, lo: str, hi: str) -> Decimal:
         try:
             from temptations.service import get_temptation_costs
-            return get_temptation_costs(self._core, self._user, lo, hi)
+            cost = get_temptation_costs(self._core, self._user, lo, hi)
         except Exception:
             logger.exception("Temptation costs could not be read; the day counts without them.")
+            cost = Decimal(0)
+        return cost + self._board_forfeits(lo, hi)
+
+    def _board_forfeits(self, lo: str, hi: str) -> Decimal:
+        """Owner, 2026-11-30 ("Lose the reward's worth"): a taken board task missed or failed without an explanation takes its reward off the
+        pool on the day it came to count (never below 0). A withdrawn incident forfeits nothing."""
+        try:
+            from infractions.signals import SignalKind, get_confirmed_subjects
+            from task_board.service import get_board_forfeits
+            from trust_manager.repository import get_withdrawn_incidents
+            counted = get_confirmed_subjects(self._core, self._user, lo, hi, kind=SignalKind.OBEDIENCE_MISSED)
+            withdrawn = get_withdrawn_incidents(self._core, [i for _s, i in counted])
+            return get_board_forfeits(self._core, self._user, [s for s, i in counted if i not in withdrawn])
+        except Exception:
+            logger.exception("Board forfeits could not be read; the day counts without them.")
             return Decimal(0)
 
     def _surprise(self, lo: str, hi: str) -> Decimal:

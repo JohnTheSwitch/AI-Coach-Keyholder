@@ -1316,6 +1316,10 @@ def main() -> None:
                                       enabled=lambda u=obedience.user_id: features.is_on(u, "task_board"))
         bot.dm_actions["board"] = ObedienceDm(task_board, resolve_user=resolve_user, now=clock.now)
         bot.task_board_loop = task_board.loop(clock)
+        try:
+            task_board.raise_old_rewards(clock.now())       # owner, 2026-11-30: this week's board gets the new rewards once
+        except Exception:
+            logger.exception("The board rewards could not be raised.")
         # Owner, 2026-11-28: Saturday's task went out as "Leg day A" (a skipped B had counted as done); he does B, lighter, as the plan says.
         # Recorded as B once, so the next Saturday is A.
         if obedience is not None and getattr(obedience, "training", None) is not None:

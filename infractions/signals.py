@@ -47,7 +47,7 @@ from trust_manager.models import BreachDirectness, EvidenceConfidenceLevel, Impa
 
 logger = logging.getLogger("ai_coach_keyholder.infractions")
 
-__all__ = ["SignalKind", "InfractionSignals", "GRACE", "APPEAL_WINDOW", "CAPTURE_WINDOW", "JUDGE_GIVE_UP", "RULE_GROUPS", "EVIDENCE", "Signal",
+__all__ = ["get_confirmed_subjects", "SignalKind", "InfractionSignals", "GRACE", "APPEAL_WINDOW", "CAPTURE_WINDOW", "JUDGE_GIVE_UP", "RULE_GROUPS", "EVIDENCE", "Signal",
            "UNANSWERED_RULE_GROUP", "ADOPTED_RULE_GROUPS", "ASK_TEXT"]
 
 _EXCUSED = "That time was covered (an approved exemption, a vacation or an emergency), so this is closed without consequence."
@@ -159,6 +159,14 @@ CAGED_ORGASM_QUESTION = ("**Owning up?** Did you just tell me you came while loc
                          "but it weighs less because you told me yourself.")
 _OWNED_CAGED = ("Thank you for owning it. In two hours it counts as an incident and costs a token, softened because you told me yourself. "
                 "If I misread you, you can appeal once.")
+
+
+def get_confirmed_subjects(core: CoreDatabase, user_id: str, lo: str, hi: str, *, kind: "SignalKind") -> list[tuple[str, str | None]]:
+    """Read-only: (subject_id, incident_id) of `kind` findings that came to count in [lo, hi) (task board forfeits, owner 2026-11-30)."""
+    with core.transaction() as tx:
+        rows = tx.fetch_all("SELECT subject_id, incident_id FROM infraction_signals WHERE user_id = ? AND kind = ? AND status = 'confirmed' "
+                            "AND decided_at >= ? AND decided_at < ?", (user_id, kind.value, lo, hi))
+    return [(r["subject_id"], r["incident_id"]) for r in rows]
 
 
 def get_health_excuses(core: CoreDatabase, user_id: str, lo: str, hi: str) -> list[str]:

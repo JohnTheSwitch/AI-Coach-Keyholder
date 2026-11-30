@@ -37,10 +37,10 @@ from notifications.queue import enqueue_in_transaction
 
 logger = logging.getLogger("ai_coach_keyholder.task_board")
 
-__all__ = ["TaskBoard", "BoardTask", "BOARD", "GENERIC_BOARD", "OFFER_COUNT", "WEEK_CAP", "EROTIC_SHARE", "erotic_reward", "get_board_rewards"]
+__all__ = ["TaskBoard", "BoardTask", "BOARD", "GENERIC_BOARD", "OFFER_COUNT", "WEEK_CAP", "get_board_forfeits", "EROTIC_SHARE", "erotic_reward", "get_board_rewards"]
 
 OFFER_COUNT = 3
-WEEK_CAP = Decimal("0.10")
+WEEK_CAP = Decimal("0.50")          # owner, 2026-11-30 ("It's once a week and has to make me consider it"): rewards x5
 EROTIC_SHARE = 0.6           # how often one of the week's three is an erotic task (never more than one)
 
 
@@ -60,31 +60,31 @@ def _t(key, text, reward, days, kind, *needs) -> BoardTask:
 
 # Owner, 2026-11-15: the approved list (no study tasks: he doesn't study). Erotic board tasks come from the obedience catalogue (`erotic_pick`).
 BOARD: tuple[BoardTask, ...] = (
-    _t("sink", "Bathroom sink and mirror, cleaned. Photo of the sink only.", "0.03", 3, "chore"),
-    _t("desk", "Desk cleared and tidy. Photo of the desk only.", "0.03", 3, "chore"),
-    _t("laundry", "Laundry folded and put away. Photo of the folded stack only.", "0.03", 4, "chore"),
-    _t("vacuum", "Room vacuumed. Photo of the floor only.", "0.03", 4, "chore"),
-    _t("sheets", "Bed sheets changed, bed made neatly. Photo of the bed only.", "0.03", 4, "chore"),
-    _t("fridge", "Fridge cleaned out and wiped. Photo of the open fridge only.", "0.04", 4, "chore"),
-    _t("shower", "Shower scrubbed clean. Photo of the shower only.", "0.04", 4, "chore"),
-    _t("windows", "Windows in your room cleaned. Photo of the window only.", "0.04", 4, "chore"),
-    _t("wardrobe", "Wardrobe sorted. Photo of the open wardrobe only.", "0.04", 4, "chore"),
-    _t("gym_tidy", "Gym corner tidied, weights put back. Photo of the gym only.", "0.03", 3, "chore"),
-    _t("meal_prep", "3 healthy portions prepared for the next days. Photo of the boxes only.", "0.04", 4, "chore"),
-    _t("steps", "10,000 steps today. Screenshot of the step count only.", "0.04", 4, "fitness"),
-    _t("cardio", "20 minutes on the air bike or treadmill. Photo of the display only.", "0.04", 3, "fitness"),
-    _t("intervals", "10 rounds of 20 s hard / 40 s easy on the air bike. Photo of the display only.", "0.04", 3, "fitness"),
-    _t("incline", "20 minutes of incline walking. Photo of the treadmill display only.", "0.04", 3, "fitness"),
-    _t("pushups100", "100 push-ups today, any sets. Photo of the handles only.", "0.04", 4, "fitness"),
-    _t("plank", "A 3-minute plank, cage visible. Photo from the side, neck down only.", "0.04", 3, "fitness"),
-    _t("pushups_diver", "50 push-ups with the Deep Diver in. Photo from the side, neck down only.", "0.05", 3, "fitness", "deep_diver"),
-    _t("calves", "4 sets of calf raises with the bar. Photo of the bar and your calves only.", "0.03", 3, "fitness"),
-    _t("rows", "4 sets of cable rows. Photo of the stack and the handle only.", "0.03", 3, "fitness"),
-    _t("stretch", "15 minutes of stretching. Photo of the mat only.", "0.03", 3, "fitness"),
-    _t("lines30", "30 handwritten lines: \"I obey the rules my keyholder sets for me.\" Photo of the sheet only.", "0.04", 3, "discipline"),
-    _t("kneel20", "20 minutes kneeling, hands behind your back. Photo from behind, waist down only.", "0.04", 3, "discipline"),
-    _t("no_social", "No social media for a whole day. Screenshot of the screen time only.", "0.04", 4, "discipline"),
-    _t("collar_evening", "Collar on for 2 hours while you game or watch something. Photo from the collar down, no face.", "0.05", 4, "discipline",
+    _t("sink", "Bathroom sink and mirror, cleaned. Photo of the sink only.", "0.15", 3, "chore"),
+    _t("desk", "Desk cleared and tidy. Photo of the desk only.", "0.15", 3, "chore"),
+    _t("laundry", "Laundry folded and put away. Photo of the folded stack only.", "0.15", 4, "chore"),
+    _t("vacuum", "Room vacuumed. Photo of the floor only.", "0.15", 4, "chore"),
+    _t("sheets", "Bed sheets changed, bed made neatly. Photo of the bed only.", "0.15", 4, "chore"),
+    _t("fridge", "Fridge cleaned out and wiped. Photo of the open fridge only.", "0.20", 4, "chore"),
+    _t("shower", "Shower scrubbed clean. Photo of the shower only.", "0.20", 4, "chore"),
+    _t("windows", "Windows in your room cleaned. Photo of the window only.", "0.20", 4, "chore"),
+    _t("wardrobe", "Wardrobe sorted. Photo of the open wardrobe only.", "0.20", 4, "chore"),
+    _t("gym_tidy", "Gym corner tidied, weights put back. Photo of the gym only.", "0.15", 3, "chore"),
+    _t("meal_prep", "3 healthy portions prepared for the next days. Photo of the boxes only.", "0.20", 4, "chore"),
+    _t("steps", "10,000 steps today. Screenshot of the step count only.", "0.20", 4, "fitness"),
+    _t("cardio", "20 minutes on the air bike or treadmill. Photo of the display only.", "0.20", 3, "fitness"),
+    _t("intervals", "10 rounds of 20 s hard / 40 s easy on the air bike. Photo of the display only.", "0.20", 3, "fitness"),
+    _t("incline", "20 minutes of incline walking. Photo of the treadmill display only.", "0.20", 3, "fitness"),
+    _t("pushups100", "100 push-ups today, any sets. Photo of the handles only.", "0.20", 4, "fitness"),
+    _t("plank", "A 3-minute plank, cage visible. Photo from the side, neck down only.", "0.20", 3, "fitness"),
+    _t("pushups_diver", "50 push-ups with the Deep Diver in. Photo from the side, neck down only.", "0.25", 3, "fitness", "deep_diver"),
+    _t("calves", "4 sets of calf raises with the bar. Photo of the bar and your calves only.", "0.15", 3, "fitness"),
+    _t("rows", "4 sets of cable rows. Photo of the stack and the handle only.", "0.15", 3, "fitness"),
+    _t("stretch", "15 minutes of stretching. Photo of the mat only.", "0.15", 3, "fitness"),
+    _t("lines30", "30 handwritten lines: \"I obey the rules my keyholder sets for me.\" Photo of the sheet only.", "0.20", 3, "discipline"),
+    _t("kneel20", "20 minutes kneeling, hands behind your back. Photo from behind, waist down only.", "0.20", 3, "discipline"),
+    _t("no_social", "No social media for a whole day. Screenshot of the screen time only.", "0.20", 4, "discipline"),
+    _t("collar_evening", "Collar on for 2 hours while you game or watch something. Photo from the collar down, no face.", "0.25", 4, "discipline",
        "collar"),
 )
 EROTIC_DAYS = 4
@@ -92,11 +92,11 @@ _STRONG = frozenset({"deep_diver", "leather_cuffs", "padlocks", "bondage_harness
 
 
 def erotic_reward(key: str, needs: frozenset) -> Decimal:
-    """Owner-approved scale: the stronger tasks (plug ladder, restraints, the vibrating Deep Diver, blindfold, clamps, riding) +0.05, the rest
-    +0.04, the size photo +0.03."""
+    """Owner-approved scale (x5 since 2026-11-30): the stronger tasks (plug ladder, restraints, the vibrating Deep Diver, blindfold, clamps,
+    riding) +0.25, the rest +0.20, the size photo +0.15."""
     if key == "dildo_size":
-        return Decimal("0.03")
-    return Decimal("0.05") if key.startswith("plug:") or needs & _STRONG else Decimal("0.04")
+        return Decimal("0.15")
+    return Decimal("0.25") if key.startswith("plug:") or needs & _STRONG else Decimal("0.20")
 
 
 _BY_KEY = {t.key: t for t in BOARD}
@@ -114,6 +114,19 @@ def get_board_rewards(core: CoreDatabase, user_id: str, lo: str, hi: str) -> Dec
     with core.transaction() as tx:
         rows = tx.fetch_all("SELECT reward FROM board_tasks WHERE user_id = ? AND status = 'passed' AND decided_at >= ? AND decided_at < ?",
                             (user_id, lo, hi))
+    return sum((Decimal(r["reward"]) for r in rows), Decimal(0))
+
+
+def get_board_forfeits(core: CoreDatabase, user_id: str, subjects) -> Decimal:
+    """Read-only (owner, 2026-11-30: "Lose the reward's worth"): the rewards of taken board tasks whose miss or failure came to count.
+    `subjects`: the subject ids of counted obedience findings (a missed board row's id, or a failed task's obedience task id)."""
+    ids = [s for s in subjects if s]
+    if not ids:
+        return Decimal(0)
+    marks = ",".join("?" * len(ids))
+    with core.transaction() as tx:
+        rows = tx.fetch_all(f"SELECT reward FROM board_tasks WHERE user_id = ? AND status IN ('missed', 'failed') AND (id IN ({marks}) "
+                            f"OR obedience_task_id IN ({marks}))", (user_id, *ids, *ids))
     return sum((Decimal(r["reward"]) for r in rows), Decimal(0))
 
 
@@ -144,6 +157,32 @@ class TaskBoard:
         self._enabled = enabled               # the wearer's `task board` switch: off, no new board (taken tasks are still followed)
 
     # ------------------------------------------------------------------ the weekly board
+
+    def raise_old_rewards(self, now: datetime) -> int:
+        """Owner, 2026-11-30 ("It's once a week and has to make me consider it"): rewards x5. Open tasks still carrying an old reward (all were
+        below 0.10) get the new one once, and he is told. Returns how many changed."""
+        with self._core.transaction() as tx:
+            rows = [dict(r) for r in tx.fetch_all("SELECT id, week, text, reward FROM board_tasks WHERE user_id = ? AND status IN ('offered', 'taken', "
+                                                  "'started') AND CAST(reward AS REAL) < 0.1 ORDER BY created_at, rowid", (self.user_id,))]
+        if not rows:
+            return 0
+
+        def write(tx: Transaction, _s: object) -> int:
+            changed = []
+            for r in rows:
+                new = (Decimal(r["reward"]) * 5).quantize(Decimal("0.01"))
+                if tx.execute("UPDATE board_tasks SET reward = ? WHERE id = ? AND reward = ?", (str(new), r["id"], r["reward"])).rowcount:
+                    changed.append((r, new))
+            if changed:
+                write_event(tx, DomainEvent(event_type="task_board.rewards_raised", source_module="task_board", occurred_at=now,
+                                            payload={"tasks": [r["id"] for r, _n in changed]}))
+                lines = "\n".join(f"- {r['text'][:90]} Now +{n} (was +{r['reward']})." for r, n in changed)
+                enqueue_in_transaction(tx, user_id=self.user_id, kind="task_board", dedupe_key=f"board:raised:{changed[0][0]['week']}", now=now,
+                                       immediate=True, text=("Board rewards are five times higher now, and a taken task you miss without a reason "
+                                                             f"takes its reward back off your token progress.\n{lines}"))
+            return len(changed)
+
+        return apply_transition(self._core, write=write) or 0
 
     def tick(self, now: datetime) -> None:
         try:
