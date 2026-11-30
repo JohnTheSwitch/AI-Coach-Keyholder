@@ -174,6 +174,18 @@ def build_consumer_registry(
 
     registry.register("hygiene_opening.relocked_on_time", "trust_manager", on_hygiene_on_time)
 
+    # Owner, 2026-11-30 ("Also harden the misuse by a lot"; "Trust -0.20"): a confirmed hygiene misuse (an overrun, or an opening used for
+    # something else) costs -0.20 hygiene Trust in all, -0.12 when he owned up himself.
+    def on_hygiene_misuse_confirmed(tx, event) -> None:
+        p = event.payload
+        if p.get("new_confirmation") != "confirmed" or p.get("rule_group_id") != "HYGIENE_MISUSE":
+            return
+        from infractions.signals import get_admitted_in_transaction
+        admitted = get_admitted_in_transaction(tx, p["incident_id"])
+        trust_manager.record_misuse_cost_in_transaction(tx, incident_id=p["incident_id"], target=-0.12 if admitted else -0.20, now=event.occurred_at)
+
+    registry.register("incident.confirmation_changed", "trust_manager_misuse", on_hygiene_misuse_confirmed)
+
     def on_obedience_task_decided(tx, event) -> None:
         # Owner, 2026-11-17: a task verified in Chaster counts toward ending supervision like an answered check-in.
         p = event.payload

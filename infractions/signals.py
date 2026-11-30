@@ -50,7 +50,7 @@ from trust_manager.models import BreachDirectness, EvidenceConfidenceLevel, Impa
 
 logger = logging.getLogger("ai_coach_keyholder.infractions")
 
-__all__ = ["get_open_tamper_findings", "CLAUDE_REVIEW", "get_confirmed_subjects", "SignalKind", "InfractionSignals", "GRACE", "APPEAL_WINDOW", "CAPTURE_WINDOW", "JUDGE_GIVE_UP", "RULE_GROUPS", "EVIDENCE", "Signal",
+__all__ = ["get_admitted_in_transaction", "get_open_tamper_findings", "CLAUDE_REVIEW", "get_confirmed_subjects", "SignalKind", "InfractionSignals", "GRACE", "APPEAL_WINDOW", "CAPTURE_WINDOW", "JUDGE_GIVE_UP", "RULE_GROUPS", "EVIDENCE", "Signal",
            "UNANSWERED_RULE_GROUP", "ADOPTED_RULE_GROUPS", "ASK_TEXT"]
 
 _EXCUSED = "That time was covered (an approved exemption, a vacation or an emergency), so this is closed without consequence."
@@ -170,6 +170,12 @@ CAGED_ORGASM_QUESTION = ("**Owning up?** Did you just tell me you came while loc
                          "but it weighs less because you told me yourself.")
 _OWNED_CAGED = ("Thank you for owning it. In two hours it counts as an incident and costs a token, softened because you told me yourself. "
                 "If I misread you, you can appeal once.")
+
+
+def get_admitted_in_transaction(tx, incident_id: str) -> bool:
+    """Read-only, inside a consumer's transaction (owner, 2026-11-30): whether he owned up to the finding that became this incident."""
+    row = tx.fetch_one("SELECT admitted FROM infraction_signals WHERE incident_id = ?", (incident_id,))
+    return bool(row is not None and row["admitted"])
 
 
 def get_open_tamper_findings(core: CoreDatabase) -> list[dict]:

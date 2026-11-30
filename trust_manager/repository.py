@@ -601,6 +601,13 @@ class TrustManager:
                     tx, trust_domain=ev["domain_id"], evidence_type=EvidenceType.INCIDENT_IMPACT, source_entity_type="manual_review",
                     source_entity_id=incident_id, weight=-float(ev["raw_weight"]), confidence=float(ev["evidence_confidence"]),
                     triggered_by="incident_withdrawn", now=now, explanation=f"Correction: the incident was withdrawn ({reason}).")
+            floor = tx.fetch_one("SELECT domain_id, raw_weight FROM trust_evidence WHERE source_entity_type = 'misuse_floor' AND source_entity_id = ?",
+                                 (incident_id,))
+            if floor is not None and float(floor["raw_weight"]) < 0:              # owner, 2026-11-30: the misuse cost comes back too
+                self._record_minor_evidence_in_transaction(
+                    tx, trust_domain=floor["domain_id"], evidence_type=EvidenceType.INCIDENT_IMPACT, source_entity_type="manual_review_floor",
+                    source_entity_id=incident_id, weight=-float(floor["raw_weight"]), confidence=1.0, triggered_by="incident_withdrawn", now=now,
+                    explanation=f"Correction: the incident was withdrawn ({reason}).")
             write_event(tx, DomainEvent(event_type="incident.withdrawn", source_module="trust_manager", occurred_at=now,
                                         payload={"incident_id": incident_id, "trust_domain": inc["trust_domain"],
                                                  "rule_group_id": inc["rule_group_id"], "reason": reason}))
@@ -873,6 +880,24 @@ class TrustManager:
             source_entity_id=check_id, weight=PROOF_VERIFIED_WEIGHT, confidence=CHECKIN_EVIDENCE_CONFIDENCE, triggered_by="proof_check", now=now,
             explanation="A spot check was passed: the community verified the photo.",
         )
+
+    def record_misuse_cost_in_transaction(self, tx: Transaction, *, incident_id: str, target: float, now: datetime) -> bool:
+        """Owner, 2026-11-30 ("harden the misuse by a lot"; "Trust -0.20"): a confirmed hygiene misuse costs at least `target` in its domain
+        (-0.20, or -0.12 owned up). What the incident's own evidence already took counts toward it; the rest is one more piece of evidence
+        ('misuse_floor'), given back if the incident is withdrawn. Once per incident."""
+        inc = tx.fetch_one("SELECT trust_domain FROM incidents WHERE id = ?", (incident_id,))
+        if inc is None:
+            return False
+        ev = tx.fetch_one("SELECT raw_weight, evidence_confidence FROM trust_evidence WHERE source_entity_type = 'incident' AND source_entity_id = ? "
+                          "AND evidence_type = ?", (incident_id, EvidenceType.INCIDENT_IMPACT.value))
+        taken = float(ev["raw_weight"]) * float(ev["evidence_confidence"]) if ev is not None else 0.0
+        extra = round(target - taken, 6)
+        if extra >= 0:
+            return False
+        return self._record_minor_evidence_in_transaction(
+            tx, trust_domain=inc["trust_domain"], evidence_type=EvidenceType.INCIDENT_IMPACT, source_entity_type="misuse_floor",
+            source_entity_id=incident_id, weight=extra, confidence=1.0, triggered_by="hygiene_misuse", now=now,
+            explanation=f"A confirmed hygiene misuse costs {abs(target):.2f} in all (owner, 2026-11-30).") is not None
 
     def _record_minor_evidence_in_transaction(
         self, tx: Transaction, *, trust_domain: str, evidence_type: EvidenceType, source_entity_type: str, source_entity_id: str, weight: float,
