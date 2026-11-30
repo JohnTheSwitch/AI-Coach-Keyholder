@@ -48,7 +48,7 @@ def has_something_to_do(text: str) -> bool:
 
 COACH_GUIDANCE = (
     "GOALS AND COMMITMENTS. You help the user set their own goals and small daily commitments. Offer only what they said they want or could do, in their own "
-    "terms, and small enough to really happen. Never anything about the lock, time, release, rules, tokens or punishment, and never anything that could hurt "
+    "terms, and small enough to really happen. Never anything about the lock, time, release, rules, tokens, punishment or the tasks and photos the system assigns, and never anything that could hurt "
     "them. Small talk gets no proposal. Change a goal's target only when they say the goal itself no longer fits. If a proposal is waiting and they want it changed, "
     "send the same action again with their change, and do not treat it as settled. If they say no, let it go. A goal is an "
     "aspiration, not an obligation: a missed one is something to understand together, never something to blame them for. Rule 7 still holds for time, "
@@ -60,7 +60,7 @@ COACH_GUIDANCE = (
     "when): never filler like sleeping, resting or relaxing, and never vague like \"try to be better\". Do not suggest again what they already said they did."
 )
 CHECK_IN_GUIDANCE = (
-    "This message answers today's check-in, which asked what they got done today and how they are holding up. It is their report on their day, not a "
+    "This message answers this morning's check-in, which asked their plan for today. It is their own plan for their day, not a "
     "goal and not a request: never call it wrong, not enough or \"not the goal\", never correct or doubt what they did, and never turn it into a "
     "lecture about their goals. Say in one short, warm sentence what you heard. Then, if they named something they could do, or you can see a real "
     "next step toward one of their goals, use `proposal` for exactly one commitment: for today before the evening, for tomorrow from the evening on, using "

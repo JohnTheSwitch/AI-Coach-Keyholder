@@ -416,4 +416,4 @@ class TestIsolation:
                 assert not [n for n in names if n.split(".")[0] in forbidden], (path.name, names)
 
     def test_the_main_database_migrations_are_unchanged_by_phase_e1(self) -> None:
-        assert max(int(p.name.split("_")[0]) for p in (ROOT / "database" / "migrations").glob("*.sql")) == 103   # 103: caged orgasm (owner, 2026-11-29)
+        assert max(int(p.name.split("_")[0]) for p in (ROOT / "database" / "migrations").glob("*.sql")) == 107   # 107: tamper watch fingerprints more history (owner, 2026-11-30)

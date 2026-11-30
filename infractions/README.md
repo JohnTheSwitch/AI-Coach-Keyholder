@@ -133,3 +133,13 @@ question) puts a card under the reply while he is locked (not during an exemptio
 not warning-only: a second within 30 days can open a Penalty Window; lines "I do not cum without my keyholder's permission."). When its
 incident is confirmed, `release_engine/caged.py` charges 1 token in that event's transaction, whatever the balance; a withdrawal gives it
 back. His message of 29 Nov 22:41 got the card once (`offer_tonight_once`).
+
+## Claude's review (owner, 2026-11-30)
+
+Some findings are reviewed by Claude, never by the wearer or the local model (`claude_review`, migration 106; the owner CLI `tamper-review`
+lists and decides them): tamper findings (48 h, then SYSTEM_TAMPERING), owner commands that cleared a consequence (raised as tamper findings),
+a health button pressed after he owned up or lost (`late_health`: cleared at once and counted in G2; Claude may count it as a false health
+claim; unreviewed it stays cleared), and an answer the model could not judge for JUDGE_GIVE_UP (`unjudged`: unreviewed in 48 h = unexplained).
+The judge gets the bot's own records for the window (`system.keyholder_lock_source.describe_records`): a claimed outage they do not show is
+not an explanation.
+

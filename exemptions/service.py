@@ -66,7 +66,7 @@ REASON_QUESTION = ("In a sentence or two: what is it, and why does the lock need
 SAFETY_LINE = "If this is an urgent health or safety matter, you don't need this: do what keeps you safe, and it will never be held against you."
 
 _REQUEST = re.compile(r"\b(exemption|exempt me|v[yý]jimk[auy]|v[yý]jimku)\b", re.IGNORECASE)
-_HYGIENE = re.compile(r"\bhygiene (opening|break)\b|\bhygienick\w* (otevren\w*|prestavk\w*)\b|\botevr\w* .*\bhygien")
+_HYGIENE = re.compile(r"\bhygiene (opening|break|release|unlock|time)\b|\bhygienick\w* (otevren\w*|prestavk\w*)\b|\botevr\w* .*\bhygien")
 SAID_MIN_WORDS = 8                          # owner, 2026-11-15: a request this long (with what came just before) already holds its reason
 HEALTH_AUTO_HOURS = 24                      # owner, 2026-11-15: code approves a health exemption for at most this; longer or a renewal goes to the judge
 HEALTH_MINUTES = 60                         # how long a health opening runs on Chaster's clock; nothing is judged against it
@@ -305,8 +305,8 @@ class ExemptionService:
         try:
             outcome = apply_transition(self._core, write=write)
         except _CantPay:
-            decision("exemptions", "A partner release could not be paid (an advance is already open).", cost=cost)
-            return OutgoingMessage(text="Not possible right now: an advance on your releases is already open. It's paid back by the releases you earn next.")
+            decision("exemptions", "A partner release could not be paid (a token is already owed).", cost=cost)
+            return OutgoingMessage(text="Not possible right now: you already owe a token. The next ones you earn pay it back first.")
         if outcome.startswith("running:"):
             return self._running_card(outcome.split(":", 1)[1])
         decision("exemptions", "Partner release approved by code (paid).", exemption_id=new_id, hours=hours, cost=cost, in_penalty_window=window is not None)
@@ -913,7 +913,7 @@ class ExemptionService:
         decision("exemptions", f"Lock closed again on Chaster: {reason}.", exemption_id=row["id"], kind=row["kind"], approved_until=row["expires_at"],
                  relocked_at=_iso(relocked_at) if relocked_at else None, settings_restored=restored, sent_to_overrun_check=late or None)
         if late:
-            return "Welcome back. You relocked after the approved time, so this goes to your keyholder. If it was a health or safety need, you'll be able to say so."
+            return "Welcome back. You relocked after the approved time, so I'll ask you what happened. If it was a health or safety need, you can say so."
         if row["kind"] != "exemption":
             return "Thanks, Chaster shows you're relocked."
         return "Welcome back. Chaster confirms you relocked in time, and your exemption has ended." if relocked_at else "Welcome back. Your exemption has ended."
@@ -968,6 +968,15 @@ class ExemptionService:
             cursor = tx.execute("UPDATE wear_exemptions SET status = 'ended', ended_at = ?, end_reason = ? WHERE id = ? AND status = 'approved'", (_iso(now), reason, row["id"]))
             if cursor.rowcount == 1:
                 decision("exemptions", f"Exemption ended: {reason}.", exemption_id=row["id"], kind=row["kind"])
+                # Review 2026-11-30: a partner release paid for but never opened (halt, Chaster refused) gives its token back, once.
+                state = tx.fetch_one("SELECT w.decided_by, w.opened_at, p.spend_entry_id FROM wear_exemptions w LEFT JOIN partner_releases p "
+                                     "ON p.exemption_id = w.id WHERE w.id = ?", (row["id"],))
+                refund = getattr(self, "partner_refund", None)
+                if (state is not None and state["decided_by"] == "partner" and state["opened_at"] is None and state["spend_entry_id"]
+                        and refund is not None and refund(tx, state["spend_entry_id"], now)):
+                    decision("exemptions", "A partner release never opened: its token was given back.", exemption_id=row["id"])
+                    enqueue_in_transaction(tx, user_id=row["user_id"], kind="exemption_ended", dedupe_key=f"exemption:partner_refund:{row['id']}",
+                                           now=now, immediate=True, text="The lock never opened for your partner release, so its token is back.")
             if cursor.rowcount == 1 and reason == "expired":
                 enqueue_in_transaction(tx, user_id=row["user_id"], kind="exemption_ended", dedupe_key=f"exemption:ended:{row['id']}", now=now, immediate=True,
                                        text="Your exemption has ended. Welcome back.")

@@ -97,7 +97,7 @@ def test_a_plans_day_is_a_paused_day_unless_something_else_went_wrong() -> None:
     task._domain, task._paused_between = "routine", None
     task._record_paused = lambda day, facts, score, now: paused.append(day) or True
     task.plans_on = lambda day: True
-    task._facts = lambda day: SimpleNamespace(violations=0)
+    task._facts = lambda day: SimpleNamespace(violations=0, goals_assigned=0, goals_met=0, check_ins_due=1, check_ins_ok=1)
     assert task._evaluate(date(2026, 11, 28), MORNING) and paused == [date(2026, 11, 28)]
     task._facts = lambda day: SimpleNamespace(violations=1, goals_assigned=0, goals_met=0, check_ins_due=0, check_ins_ok=0)
     task._core = None
@@ -105,6 +105,13 @@ def test_a_plans_day_is_a_paused_day_unless_something_else_went_wrong() -> None:
         task._evaluate(date(2026, 11, 29), MORNING)
     except Exception:
         pass                                                                    # evaluated as usual (no database here)
+    assert paused == [date(2026, 11, 28)]
+    # Owner, 2026-11-30 ("Plans don't hide a missed check-in"): a plans day with a missed check-in is evaluated as usual.
+    task._facts = lambda day: SimpleNamespace(violations=0, goals_assigned=0, goals_met=0, check_ins_due=1, check_ins_ok=0)
+    try:
+        task._evaluate(date(2026, 11, 30), MORNING)
+    except Exception:
+        pass
     assert paused == [date(2026, 11, 28)]
 
 

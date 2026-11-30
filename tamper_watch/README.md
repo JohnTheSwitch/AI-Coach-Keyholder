@@ -26,3 +26,10 @@ Someone running their own copy pulls the owner's commits, and those carry no Cla
 nothing for them until they pull. Wearers inside the owner's bot (multi-wearer) are never checked: the watch covers only the owner.
 
 Leave it unset on the owner's own install: trusting his own remote would let a change through by pushing it and pulling it back.
+
+## Claude reviews, not the wearer (owner, 2026-11-30)
+
+"These should be handled by you ... it will be an incident if Claude doesn't approve a mistake" / "Claude reviews, 48 h". A finding goes out as
+a notice without buttons (`infractions.signals.TAMPER_NOTICE`); the wearer cannot explain it. Claude reviews it with the owner CLI
+`tamper-review` (list; `--confirm` = its own work or a mistake, cleared as `claude_confirmed`; `--reject` = counts in two hours). Not reviewed
+within `CLAUDE_REVIEW` (48 h), it is decided as SYSTEM_TAMPERING and counts after the usual two hours.

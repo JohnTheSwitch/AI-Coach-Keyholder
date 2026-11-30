@@ -811,9 +811,14 @@ def main() -> None:
     for note in wiring.notes:
         (logger.warning if "NOT active" in note else logger.info)(note)
 
+    with core.transaction() as tx:                  # audit 2026-11-30: read before startup re-takes the lease, or the gap is seconds
+        _last_alive = tx.fetch_one("SELECT acquired_at FROM system_startup_lease WHERE id = 1")
+    _booted_at = clock.now()
     try:
+        # Review 2026-11-30: no drain here. This registry has no lines and no penalty notices, and a drained event is marked published, so
+        # a withdrawal or a window start that waited for the restart reached neither. The first periodic cycle (every consumer) drains it.
         on_system_startup(core, str(uuid.uuid4()), clock, wiring.rules_engine, wiring.supervision,
-                          release_task=wiring.release_task)
+                          release_task=wiring.release_task, drain_outbox=False)
     except StartupLeaseNotAcquired:
         logger.error("Another instance is already performing startup reconciliation. Exiting.")
         raise SystemExit(1)
@@ -1212,13 +1217,15 @@ def main() -> None:
                                statement="I just made myself cum in the cage.", said_at=_dt(2026, 11, 29, 21, 41, 31, tzinfo=_tz.utc), now=clock.now())
         except Exception:
             logger.exception("The 29 Nov self-report card could not be offered.")
+    if detectors.signals is not None:             # owner, 2026-11-30: the judge sees what the bot itself saw in that window
+        from system.keyholder_lock_source import describe_records
+        detectors.signals.records = lambda start, end, c=core: describe_records(c, start, end)
     if detectors.hygiene is not None:
         bot.dm_actions["hygiene"] = HygieneDm(detectors.hygiene, resolve_user=resolve_user, now=clock.now)
     if detectors.active:
         bot.detectors = detector_loop(detectors, clock)
     if detectors.signals is not None:
-        with core.transaction() as tx:
-            lease = tx.fetch_one("SELECT acquired_at FROM system_startup_lease WHERE id = 1")
+        lease = _last_alive        # live, 30 Nov: off 23:11-05:26, the appeal window ran out unseen and the incident counted at boot
         if lease is not None and lease["acquired_at"]:
             from infrastructure.time_format import parse_iso as _parse_iso
             moved = detectors.signals.extend_for_downtime(down_since=_parse_iso(lease["acquired_at"]), back_at=clock.now())
@@ -1371,7 +1378,10 @@ def main() -> None:
         from infractions.signals import SignalKind as _TamperKind
         from tamper_watch.service import TamperWatch
         _honesty = getattr(config, "honesty_trust_domain", None) or "honesty"
+        from infrastructure.time_format import parse_iso as _tw_parse
         tamper = TamperWatch(core, repo=Path(__file__).resolve().parents[1], trusted_ref=getattr(config, "tamper_trusted_ref", None),
+                             last_alive=_tw_parse(_last_alive["acquired_at"]) if _last_alive is not None and _last_alive["acquired_at"] else None,
+                             booted_at=_booted_at,
                              raise_finding=lambda f, now, s=detectors.signals: s.raise_signal(
                                  user_id=tamper_user, kind=_TamperKind.TAMPERING, subject_id=f.subject_id, trust_domain=_honesty, now=now,
                                  detail=f.detail, wearer_text=f.wearer_text, facts=f.facts))

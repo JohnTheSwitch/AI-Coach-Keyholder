@@ -37,6 +37,9 @@ from infrastructure.time_format import iso as _iso
 from notifications.queue import enqueue_in_transaction
 from training.plan import DAY_NAMES, OWNER_PLAN, Exercise, Plan, _load
 
+MAKEUP_DAYS = 3                            # owner, 2026-11-30: an excused full session is owed within this many days
+_EXCUSED = {("skipped", "no_free_slot"), ("cancelled", "plans"), ("cancelled", "exemption")}   # never health or safety: that cancels it
+SHORT_BY_DONE_FROM = date(2026, 12, 7)     # owner, 2026-11-30: the first week whose short session follows what he did
 logger = logging.getLogger("ai_coach_keyholder.training")
 
 __all__ = ["TrainingPlan", "TrainingDay", "DELOAD_EVERY_WEEKS", "RETURN_LEG_DAYS"]
@@ -90,6 +93,8 @@ class TrainingPlan:
         # Live, 2026-11-28: the leg day A/B and the return-from-break count went by sessions PLANNED, so a leg day skipped while he was
         # unlocked counted as done. `done_on(local_date)` (obedience.get_verified_training): True when that day's session was verified.
         self.done_on: Callable[[str], bool] | None = None
+        # Owner, 2026-11-30 (make-ups): `outcome_on(local_date)` -> {"status", "outcome"} of that day's training task, or None.
+        self.outcome_on: Callable[[str], dict | None] | None = None
         self._today = today
 
     @property
@@ -104,7 +109,8 @@ class TrainingPlan:
         if session is None or plan is None:
             return None
         optional = session.endswith("_short")
-        self._record(day, session)
+        made_up = None if optional else self._makeup_for(day)
+        self._record(day, session, makeup_of=made_up[1] if made_up is not None else None)
         title, keys = plan.sessions[session]
         deload = self._deload_week(day)
         returning = session.startswith("legs") and self._leg_days_before(day) < RETURN_LEG_DAYS
@@ -123,6 +129,9 @@ class TrainingPlan:
             lines.append(f"Keep 1-2 reps in reserve on the big lifts; isolation work close to failure. Log your sets here: {example}.")
         if optional:
             lines.append("This short session is optional: if it doesn't fit today, skip it and go again at the weekend.")
+        if made_up is not None:
+            lines.insert(1, f"Make-up for the session of {date.fromisoformat(made_up[1]).strftime('%a %d %b')}, which couldn't happen then. "
+                            "It isn't optional: missing it counts as a missed task. A health or safety need always cancels it.")
         name = title.split(":")[0]
         return TrainingDay(key=f"training:{'short:' if optional else ''}{session}",
                            text=f"Workout done: {name}. {plan.proof}",           # owner, 2026-11-15: voters see this; brief, no code mention
@@ -147,12 +156,64 @@ class TrainingPlan:
             return "upper"
         if weekday in plan.short_days and (len(plan.short_days) == 1
                                            or self._short_day(day) == ("mon" if weekday == plan.short_days[0] else "thu")):
-            legs_week = day.isocalendar()[1] % 2 == 1
+            legs_week = self._short_kind(day) == "legs"
             return f"{self._next_legs(day)}_short" if legs_week else "upper_short"
         kind = self._moved_on(day) or self._extra_on(day)
         if kind is not None:
             return f"{self._next_legs(day)}_short" if kind == "legs" else "upper_short"
+        made_up = self._makeup_for(day)
+        return made_up[0] if made_up is not None else None
+
+    # ------------------------------------------------------------------ make-ups (owner, 2026-11-30: "Owed make-up session")
+
+    def _makeup_for(self, day: date) -> tuple[str, str] | None:
+        """(session, origin date) when `day` is a make-up day, else None. A full session that did not happen for an excused reason (no free
+        slot, plans, an exemption; never health or safety) comes back once, on the first day within MAKEUP_DAYS that has no session of its
+        own; never legs within 2 days of a leg day or before the full leg day. A make-up skipped for an excused reason tries the next day.
+        Missing it counts like any missed task (it is not optional). Short sessions are optional and are never made up."""
+        plan = self.plan
+        if plan is None or self.outcome_on is None:
+            return None
+        with self._core.transaction() as tx:
+            same = tx.fetch_one("SELECT session_key, makeup_of FROM training_sessions WHERE user_id = ? AND local_date = ? AND makeup_of IS NOT NULL",
+                                (self.user_id, day.isoformat()))
+            if same is not None:
+                return same["session_key"], same["makeup_of"]
+            if tx.fetch_one("SELECT 1 FROM training_sessions WHERE user_id = ? AND local_date = ?", (self.user_id, day.isoformat())):
+                return None                                     # the day already has its own session
+            origins = tx.fetch_all("SELECT local_date, session_key FROM training_sessions WHERE user_id = ? AND local_date >= ? AND local_date < ? "
+                                   "AND makeup_of IS NULL AND session_key NOT LIKE '%_short' ORDER BY local_date",
+                                   (self.user_id, (day - timedelta(days=MAKEUP_DAYS)).isoformat(), day.isoformat()))
+            tries = {r["makeup_of"]: [t["local_date"] for t in tx.fetch_all(
+                "SELECT local_date FROM training_sessions WHERE user_id = ? AND makeup_of = ? AND local_date < ?", (self.user_id, r["makeup_of"], day.isoformat()))]
+                for r in tx.fetch_all("SELECT DISTINCT makeup_of FROM training_sessions WHERE user_id = ? AND makeup_of IS NOT NULL", (self.user_id,))}
+        for origin in origins:
+            if not self._excused(origin["local_date"]):
+                continue
+            if any(not self._excused(d) for d in tries.get(origin["local_date"], [])):
+                continue                                        # already made up (done, failed or missed): once only
+            legs = origin["session_key"].startswith("legs")
+            if legs and not self._legs_ok(day):
+                continue
+            return (self._next_legs(day) if legs else origin["session_key"]), origin["local_date"]
         return None
+
+    def _excused(self, local_date: str) -> bool:
+        try:
+            o = self.outcome_on(local_date) if self.outcome_on is not None else None
+        except Exception:
+            logger.exception("A training outcome could not be read; no make-up from it.")
+            return False
+        return o is not None and (o.get("status"), o.get("outcome")) in _EXCUSED
+
+    def _legs_ok(self, day: date) -> bool:
+        if day.weekday() in ((self.plan.legs_day - 1) % 7, self.plan.legs_day, self.plan.upper_day):
+            return False
+        with self._core.transaction() as tx:
+            last = tx.fetch_one("SELECT MAX(local_date) AS d FROM training_sessions WHERE user_id = ? AND local_date < ? AND session_key LIKE 'legs_%'",
+                                (self.user_id, day.isoformat()))["d"]
+        done = [d for d in ([last] if last else []) if self.done_on is None or self.done_on(d)]
+        return not done or (day - date.fromisoformat(done[0])).days >= 2
 
     # ------------------------------------------------------------------ an extra session on demand
 
@@ -188,7 +249,7 @@ class TrainingPlan:
         if row is not None and row["extra_date"]:
             return OutgoingMessage(text="You've had your extra session this week already. One a week.")
         legs_ok = day.weekday() not in ((self.plan.legs_day - 1) % 7, self.plan.upper_day) and (last_legs is None or (day - date.fromisoformat(last_legs)).days >= 2)
-        kind = "upper" if day.isocalendar()[1] % 2 == 1 else "legs"        # the other kind than the week's short session
+        kind = "upper" if self._short_kind(day) == "legs" else "legs"        # the other kind than the week's short session
         if kind == "legs" and not legs_ok:
             kind = "upper"
 
@@ -214,6 +275,23 @@ class TrainingPlan:
         return OutgoingMessage(text=f"Good. An extra short session today: {what}. It comes as today's task with the details. "
                                     "Verified in Chaster, it earns like any short session.")
 
+    def _short_kind(self, day: date) -> str:
+        """"legs" or "upper" (owner, 2026-11-30: "skipped legs week stays legs"): after a short session he did (verified), the other kind; after one
+        he skipped, the same again. Weeks before SHORT_BY_DONE_FROM (already announced) and a plan with no short session yet: odd ISO week = legs."""
+        monday = day - timedelta(days=day.weekday())
+        parity = "legs" if day.isocalendar()[1] % 2 == 1 else "upper"
+        if monday < SHORT_BY_DONE_FROM:
+            return parity
+        with self._core.transaction() as tx:
+            rows = tx.fetch_all("SELECT local_date, session_key FROM training_sessions WHERE user_id = ? AND local_date < ? AND session_key LIKE '%_short' "
+                                "AND local_date NOT IN (SELECT extra_date FROM training_weeks WHERE user_id = ? AND extra_date IS NOT NULL) "
+                                "ORDER BY local_date DESC", (self.user_id, monday.isoformat(), self.user_id))
+        if not rows:
+            return parity
+        last = "legs" if rows[0]["session_key"].startswith("legs") else "upper"
+        done = self.done_on is None or self.done_on(rows[0]["local_date"])
+        return ("upper" if last == "legs" else "legs") if done else last      # done: the other kind; skipped: the same again
+
     def _leg_days_done(self, day: date) -> list[str]:
         """The leg sessions before `day`, newest first, that he actually did (verified); all planned ones when `done_on` isn't wired."""
         with self._core.transaction() as tx:
@@ -232,13 +310,13 @@ class TrainingPlan:
             row = tx.fetch_one("SELECT short_day FROM training_weeks WHERE user_id = ? AND iso_week = ?", (self.user_id, week))
         return (row["short_day"] if row is not None and row["short_day"] else "thu")
 
-    def _record(self, day: date, session: str) -> None:
+    def _record(self, day: date, session: str, *, makeup_of: str | None = None) -> None:
         def write(tx: Transaction, _s: object) -> None:
-            if tx.execute("INSERT OR IGNORE INTO training_sessions (user_id, local_date, session_key, created_at) VALUES (?, ?, ?, ?)",
-                          (self.user_id, day.isoformat(), session, _iso(datetime.combine(day, datetime.min.time())))).rowcount:
+            if tx.execute("INSERT OR IGNORE INTO training_sessions (user_id, local_date, session_key, created_at, makeup_of) VALUES (?, ?, ?, ?, ?)",
+                          (self.user_id, day.isoformat(), session, _iso(datetime.combine(day, datetime.min.time())), makeup_of)).rowcount:
                 write_event(tx, DomainEvent(event_type="training.session_planned", source_module="training",
                                             occurred_at=datetime.combine(day, datetime.min.time()),
-                                            payload={"local_date": day.isoformat(), "session": session}))
+                                            payload={"local_date": day.isoformat(), "session": session, "makeup_of": makeup_of}))
 
         apply_transition(self._core, write=write)
 
@@ -299,7 +377,7 @@ class TrainingPlan:
         later = DAY_NAMES[plan.short_days[1]]
         week = f"{day.isocalendar()[0]}-W{day.isocalendar()[1]:02d}"
         row_id = str(uuid.uuid4())
-        kind = "legs" if day.isocalendar()[1] % 2 == 1 else "upper body"
+        kind = "legs" if self._short_kind(day) == "legs" else "upper body"
 
         def write(tx: Transaction, _s: object) -> bool:
             if not tx.execute("INSERT OR IGNORE INTO training_weeks (id, user_id, iso_week, short_day, asked_at) VALUES (?, ?, ?, NULL, ?)",

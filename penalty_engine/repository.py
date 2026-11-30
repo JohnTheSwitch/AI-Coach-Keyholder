@@ -253,7 +253,8 @@ class PenaltyEngine:
             max_target = MAX_TARGET_ACTIVE_HOURS
             if self._policy is not None:
                 prior = tx.fetch_one(
-                    "SELECT (SELECT COUNT(*) FROM incident_consumption WHERE rule_group_id = ? AND trust_domain = ? AND consumed_at >= ?) + "
+                    "SELECT (SELECT COUNT(*) FROM incident_consumption WHERE rule_group_id = ? AND trust_domain = ? AND consumed_at >= ? "
+                    "AND incident_id NOT IN (SELECT incident_id FROM incident_withdrawals)) + "
                     "(SELECT COUNT(*) FROM incident_warnings WHERE rule_group_id = ? AND trust_domain = ? AND consumed_at >= ? AND withdrawn_at IS NULL) AS n",
                     (rule_group_id, trust_domain, _iso(now - PRIOR_OFFENSE_LOOKBACK),
                      rule_group_id, trust_domain, _iso(now - PRIOR_OFFENSE_LOOKBACK)),

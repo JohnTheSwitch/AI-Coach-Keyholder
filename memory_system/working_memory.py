@@ -109,6 +109,9 @@ class InMemoryWorkingMemory(WorkingMemoryReader, WorkingMemoryWriter):
             if at is not None and now - at >= STALE_AFTER:
                 hours = int((now - at).total_seconds() // 3600)
                 user_turn = WorkingMemoryTurn(role=user_turn.role, content=f"[sent {hours} hours ago] {user_turn.content}")
+                # Live, 2026-11-30: an old reply that was wrong then came back and was repeated. Only his words carry over; the state now decides.
+                assistant_turn = WorkingMemoryTurn(role=assistant_turn.role,
+                                                   content=f"[my reply {hours} hours ago; not repeated here: the current state may differ]")
             turns.append(user_turn)
             turns.append(assistant_turn)
         return WorkingMemorySnapshot(turns=tuple(turns))  # a fresh tuple every call

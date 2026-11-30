@@ -68,7 +68,7 @@ def build_obedience(config, core, *, proof_checks, signals, window_cfg, notes: l
     def raise_failure(row: dict, reason: str, now: datetime) -> None:
         why = _REASONS.get(reason, reason)
         signals.raise_signal(user_id=user_id, kind=SignalKind.OBEDIENCE_MISSED, subject_id=row["id"], trust_domain=domain, now=now,
-                             detail=f"The daily obedience task failed: {why}.",
+                             detail=f"Today's task (\"{str(row.get('text') or '')[:100]}\") failed: {why}. It is decided: nothing can be sent for it now.",
                              wearer_text=f"Today's task failed: {why}. What happened?",
                              facts=f"Task: {row['text']} Assigned; {reason}.",
                              window=(datetime.fromisoformat(row["created_at"].replace("Z", "+00:00")), now))
@@ -87,6 +87,8 @@ def build_obedience(config, core, *, proof_checks, signals, window_cfg, notes: l
     tasks.training = plan                                     # work queue Q4c: the bot wires its `log` and its Monday buttons
     from obedience.service import get_verified_training
     plan.done_on = lambda d, u=user_id: bool(get_verified_training(core, u, d))   # live, 2026-11-28: only leg days he did count
+    from obedience.service import get_training_outcomes
+    plan.outcome_on = lambda d, u=user_id: get_training_outcomes(core, u, d, d).get(d)   # owner, 2026-11-30: excused sessions are made up
     tasks.trust_domain = domain                               # owner, 2026-11-17: a task verified in Chaster earns like an answered check-in
     plan.after_today = tasks.take_training_today              # bug fix 2026-11-16: "Today" switches a task that is only planned
     plan.today_open = tasks.today_open                        # `extra training` only while today's task is not out yet

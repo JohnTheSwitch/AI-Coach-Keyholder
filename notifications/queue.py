@@ -23,7 +23,7 @@ from infrastructure.database import Database as CoreDatabase
 from infrastructure.database import Transaction, apply_transition
 from infrastructure.time_format import iso as _iso
 
-__all__ = ["Notification", "NotificationQueue", "DeliveryResult", "enqueue_in_transaction", "get_waiting_keys", "RETRY_DELAYS", "MAX_ATTEMPTS", "STALE_CLAIM"]
+__all__ = ["Notification", "NotificationQueue", "DeliveryResult", "enqueue_in_transaction", "get_waiting_keys", "get_held_keys", "RETRY_DELAYS", "MAX_ATTEMPTS", "STALE_CLAIM"]
 
 # Rising delays, then once an hour: a long outage is ridden out, and a dead channel stops after about a day.
 RETRY_DELAYS = (timedelta(minutes=1), timedelta(minutes=2), timedelta(minutes=5), timedelta(minutes=15), timedelta(minutes=30))
@@ -77,6 +77,12 @@ def get_waiting_keys(tx: Transaction, keys) -> set[str]:
         f"SELECT dedupe_key FROM notifications WHERE status != 'delivered' AND dedupe_key IN ({marks})", tuple(keys))}
 
 
+def get_held_keys(tx: Transaction, prefix: str) -> set[str]:
+    """The dedupe keys starting with `prefix` whose notice was held for quiet hours and has not been delivered yet."""
+    return {r["dedupe_key"] for r in tx.fetch_all("SELECT dedupe_key FROM notifications WHERE status IN ('pending', 'sending') "
+                                                  "AND held_since IS NOT NULL AND dedupe_key LIKE ?", (prefix.replace("%", "") + "%",))}
+
+
 def enqueue_in_transaction(tx: Transaction, *, user_id: str, kind: str, dedupe_key: str, text: str, now: datetime, embed: EmbedSpec | None = None,
                            actions: tuple[ActionSpec, ...] = (), immediate: bool = False) -> bool:
     """True when a new row was written, False when `dedupe_key` was already queued. `immediate` skips quiet hours: only for what the user is waiting for."""
@@ -105,6 +111,9 @@ class NotificationQueue:
         def write(tx: Transaction, _s: object) -> list:
             tx.execute("UPDATE notifications SET status = 'pending', claimed_at = NULL WHERE status = 'sending' AND claimed_at <= ?", (_iso(now - STALE_CLAIM),))
             gate = "AND immediate = 1" if quiet else ""
+            if quiet:                                # owner, 2026-11-30: a notice held for quiet hours says since when (`get_held_keys`)
+                tx.execute("UPDATE notifications SET held_since = ? WHERE status = 'pending' AND immediate = 0 AND next_attempt_at <= ? "
+                           "AND held_since IS NULL", (_iso(now), _iso(now)))
             rows = tx.fetch_all(f"SELECT * FROM notifications WHERE status = 'pending' AND next_attempt_at <= ? {gate} ORDER BY created_at, rowid LIMIT ?",
                                 (_iso(now), limit))
             for row in rows:

@@ -315,7 +315,7 @@ def build_consumer_registry(
 
 def on_system_startup(
     core: CoreDatabase, process_id: str, clock: Clock, rules_engine: RulesEngineService | None = None,
-    supervision: SupervisionService | None = None, release_task=None,
+    supervision: SupervisionService | None = None, release_task=None, drain_outbox: bool = True,
 ) -> None:
     """
     THE definitive startup entry point (system_state_machine.md Section
@@ -377,7 +377,8 @@ def on_system_startup(
             release_user_id=None if release_task is None else release_task.user_id,
             conditioning=getattr(release_task, "conditioning", None),
         )
-        process_pending_events(core, registry, claimant=process_id, now=now)
+        if drain_outbox:
+            process_pending_events(core, registry, claimant=process_id, now=now)
 
         # 8. Rules Engine (Phase 2, DRY RUN, off unless enabled): evaluates the
         #    triggers recorded above. Advisory only -- a failure here must never

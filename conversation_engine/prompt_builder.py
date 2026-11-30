@@ -250,6 +250,9 @@ def _render_address(data: object) -> str:
 
 def _render_todays_tasks(data: object) -> str:
     """Bug fix 2026-11-15: today's obedience / training / board tasks and where each stands, so "the task is done" is understood."""
+    if not data["tasks"]:
+        return ("Today's tasks the system gave the user: none so far today (authoritative). Never claim a task, photo or session is pending. "
+                "A workout or anything extra he wants to do is his own choice: encourage it, never forbid it.")
     lines = ["Today's tasks the system gave the user, and where each stands (authoritative; the system decides them, never you):"]
     for t in data["tasks"]:
         lines.append(f"- {t['kind']}: {_quoted(t['task'])}: {t['state']}.")
@@ -273,7 +276,8 @@ def _render_detector_questions(data: object) -> str:
 _ABOUT_RULES = re.compile(r"\b(contract\w*|rules?|iron|difficult\w*|standard mode|advanced mode|vacation\w*|holiday\w*|deadline\w*|negotiat\w*|"
                           r"signed|sign|allowed|forbidden|kontrakt\w*|smlouv\w*|pravidl\w*|dovolen\w*|obtížnost\w*)\b", re.IGNORECASE)
 LOCKED_MARKER = ("[STATE: LOCKED] The user's lock is locked (guardrail rule 7). Do not bring up the Iron Contract, rules or the lock unless "
-                 "the user asks about them.")
+                 "the user asks about them. While locked he may not cum without your permission: if he says he came, it is a confession of "
+                 "breaking that rule, never a joke; the app asks him to confirm it, and you never decide what it costs.")
 
 
 def _render_contract(data: object, user_message: str = "") -> str:
@@ -288,7 +292,8 @@ def _render_contract(data: object, user_message: str = "") -> str:
             "he is locked he cannot lower the difficulty (back to Standard Mode) or schedule or cancel a vacation, and you do not negotiate deadlines "
             "or excuses. His health, safety and real emergencies always come first, and halt, leave, conditioning off, research off and forget all "
             "always work. The rule is real and in force: it comes with this app's settings, not with a signature (nobody signed anything, and there is "
-            "no record of signing). If he asks, explain exactly this and nothing more.")
+            "no record of signing). If he asks, explain exactly this and nothing more. Separately, while locked he may not cum without your "
+            "permission: if he says he came, it is a confession of breaking that rule, never a joke; the app asks him to confirm it.")
 
 
 def _quoted(text: object) -> str:
@@ -345,6 +350,7 @@ def _build_domain_context_section(snapshot: ResponseContextSnapshot) -> str:
         else _FRAGMENT_RENDERERS[namespace](snapshot.context_fragments[namespace].data)
         for namespace in _FRAGMENT_ORDER
         if namespace in snapshot.context_fragments
+        and not (namespace == "lock_state" and "held_lock" in snapshot.context_fragments)    # the held lock is the truth; "no report" contradicted it
     ]
     lines = [line for line in lines if line]
     if not lines:

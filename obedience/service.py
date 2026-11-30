@@ -950,7 +950,7 @@ class ObedienceTasks:
         since = (day - timedelta(days=AVOID_DAYS)).isoformat()
         with self._core.transaction() as tx:
             rows = tx.fetch_all("SELECT catalog_key FROM obedience_tasks WHERE user_id = ? AND local_date >= ? AND local_date < ? "
-                                "AND (status = 'failed' OR (postponed_at IS NOT NULL AND COALESCE(outcome, '') <> 'health_or_safety'))",
+                                "AND (status = 'failed' OR (postponed_at IS NOT NULL AND COALESCE(outcome, '') NOT IN ('health_or_safety', 'plans')))",
                                 (self.user_id, since, day.isoformat()))
         keys = {r["catalog_key"] for r in rows if r["catalog_key"] and r["catalog_key"] != ASK_KEY}
         return keys, frozenset(set().union(*(task_parts(k) for k in keys)) if keys else set())
@@ -1540,6 +1540,12 @@ class ObedienceTasks:
             return self._postpone(row, now)
         if action in ("alone", "discreet"):
             return self._answer(row, ALONE if action == "alone" else DISCREET, now)
+        # Brat gaps, 2026-11-30: not on a photo already in review (watching the vote go badly) and not after the deadline; a health need
+        # then is said when he is asked about it, where it always clears.
+        if row["status"] == "submitted":
+            return "Your photo is already in review, so this one stays. If something happened, you can say so if I ask about it."
+        if row["deadline"] and now > _parse_iso(row["deadline"]):
+            return "The deadline has passed, so this goes the usual way. If it was a health or safety need, say so when I ask, and it never counts."
         self._take_back(row)
         self._close(row, "cancelled", "health_or_safety", now)
         decision("obedience", "An obedience task was cancelled for health or safety; no consequence.", task=row["catalog_key"])

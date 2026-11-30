@@ -604,6 +604,21 @@ def _owner_core(args, out):
     return config, CoreDatabase(config.db_path)
 
 
+def _cli_review(config, core, *, command: str, detail: str, now) -> None:
+    """Owner, 2026-11-30 ("Raise a Claude review"): a command that clears a consequence raises a finding for Claude's review; unless Claude
+    confirms it was its own action (`tamper-review --confirm`) within 48 h, it counts as SYSTEM_TAMPERING. Never stops the command."""
+    import uuid as _uuid
+    try:
+        from infractions.signals import InfractionSignals, SignalKind
+        signals = InfractionSignals(config.db_path, core=core, excuses=None, judge=None, register_incident=lambda s, n: None,
+                                    confirm_incident=lambda *a: None)
+        signals.raise_signal(user_id=config.owner_user_id, kind=SignalKind.TAMPERING, subject_id=f"cli:{command}:{_uuid.uuid4()}",
+                             trust_domain=getattr(config, "honesty_trust_domain", None) or "honesty", now=now,
+                             detail=f"An owner command cleared a consequence: {detail}", wearer_text="", facts=f"Owner CLI `{command}`: {detail}")
+    except Exception:
+        pass
+
+
 def run_penalty_window_end(args, *, out, now) -> int:
     """Owner, 2026-11-29: ends the running Penalty Window now (manual termination). Owner only, --yes, a reason; never a DM or a model."""
     config, core = _owner_core(args, out)
@@ -618,6 +633,7 @@ def run_penalty_window_end(args, *, out, now) -> int:
         print("No Penalty Window is running.", file=out)
         return 3
     print(f"Ended: Penalty Window {window_id} (manual termination: {args.reason}).", file=out)
+    _cli_review(config, core, command="penalty-window-end", detail=f"Penalty Window {window_id} ended ({args.reason}).", now=now())
     return 0
 
 
@@ -634,6 +650,37 @@ def run_incident_withdraw(args, *, out, now) -> int:
         print("Nothing withdrawn: no confirmed incident with that id, or it was already withdrawn.", file=out)
         return 3
     print(f"Withdrawn: incident {args.incident_id} ({args.reason}).", file=out)
+    _cli_review(config, core, command="incident-withdraw", detail=f"incident {args.incident_id} withdrawn ({args.reason}).", now=now())
+    return 0
+
+
+def run_tamper_review(args, *, out, now) -> int:
+    """Owner, 2026-11-30 ("Claude reviews, 48 h"): Claude's review of tamper findings. Without --signal-id: lists the open ones (read-only).
+    With it: --confirm (Claude's own work or a mistake: never counts) or --reject (counts in two hours), a --reason, and --yes."""
+    config, core = _owner_core(args, out)
+    if core is None:
+        return 3
+    from infractions.signals import get_open_tamper_findings
+    if not args.signal_id:
+        rows = get_open_tamper_findings(core)
+        if not rows:
+            print("No open tamper findings.", file=out)
+        for r in rows:
+            print(f"{r['id']}  {r['kind']}{' / ' + r['claude_review'] if r['claude_review'] else ''}  {r['status']}  raised {r['created_at']}  "
+                  f"review by {r['review_after'] if r['status'] != 'decided' else r['confirm_after']}\n  {r['detail']}\n  {r['facts']}"
+                  + (f"\n  His answer: {r['explanation']}" if r['explanation'] else "") + (f"\n  His appeal: {r['appeal']}" if r['appeal'] else ""), file=out)
+        return 0
+    if args.confirm == args.reject or not args.reason or not args.yes:
+        print("Refused: give exactly one of --confirm / --reject, a --reason, and --yes.", file=out)
+        return 3
+    from infractions.signals import InfractionSignals
+    signals = InfractionSignals(config.db_path, core=core, excuses=None, judge=None, register_incident=lambda s, n: None,
+                                confirm_incident=lambda *a: None)
+    done = signals.review_by_claude(args.signal_id, confirmed=args.confirm, reason=args.reason, now=now())
+    if done is None:
+        print("Nothing changed: no open tamper finding with that id.", file=out)
+        return 3
+    print(f"Tamper finding {args.signal_id}: {done} ({args.reason}).", file=out)
     return 0
 
 
@@ -656,6 +703,7 @@ def run_obedience_credit(args, *, out, now) -> int:
         print("Nothing to credit: no training session that day was cancelled by a wear exemption.", file=out)
         return 3
     print(f"Credited: the training session of {args.date} counts as verified.", file=out)
+    _cli_review(config, core, command="obedience-credit-training", detail=f"the training session of {args.date} credited as verified.", now=now())
     return 0
 
 
@@ -1255,6 +1303,13 @@ def main(argv: list[str], *, out: TextIO | None = None,
     iw.add_argument("--incident-id", required=True)
     iw.add_argument("--reason", required=True)
     iw.add_argument("--yes", action="store_true", help="confirm")
+    tr = sub.add_parser("tamper-review", help="LIVE, owner only (2026-11-30): Claude's review of tamper findings; without --signal-id it only lists them.")
+    tr.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
+    tr.add_argument("--signal-id")
+    tr.add_argument("--confirm", action="store_true", help="Claude's own work or a mistake: it never counts")
+    tr.add_argument("--reject", action="store_true", help="not confirmed: it counts in two hours")
+    tr.add_argument("--reason")
+    tr.add_argument("--yes", action="store_true", help="confirm")
     oc = sub.add_parser("obedience-credit-training", help="Owner, 2026-11-15: count a training session a wear exemption cancelled as verified.")
     oc.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
     oc.add_argument("--date", required=True, help="the local date YYYY-MM-DD")
@@ -1465,6 +1520,12 @@ def main(argv: list[str], *, out: TextIO | None = None,
             outcome, scores = admin.reset(actor=args.owner_id, domain_id=args.domain_id, confirmed=args.yes, now=now())
             detail = f" {scores[0]:.2f} -> {scores[1]:.2f}" if scores else ""
             print(f"{_DOMAIN_TEXT[outcome.value]}{detail} [outcome={outcome.value}]", file=out)
+            if outcome.value == "reset":
+                from core.config import Config
+                from infrastructure.database import Database as CoreDatabase
+                _config = Config.load()
+                _cli_review(_config, CoreDatabase(_config.db_path), command="trust-domain reset",
+                            detail=f"Trust domain {args.domain_id} reset{detail}.", now=now())
             return 0 if outcome.value == "reset" else 3
         print(domain_explanation(args.domain_id, args.name, args.description), file=out)
         outcome = admin.create(actor=args.owner_id, domain_id=args.domain_id, display_name=args.name, description=args.description,
@@ -1501,6 +1562,8 @@ def main(argv: list[str], *, out: TextIO | None = None,
         return run_penalty_window_end(args, out=out, now=now)
     if args.command == "incident-withdraw":
         return run_incident_withdraw(args, out=out, now=now)
+    if args.command == "tamper-review":
+        return run_tamper_review(args, out=out, now=now)
     if args.command == "release-test-override":
         return run_release_test_override(args, out=out, now=now, factory=release_test_factory)
     if args.command == "freeze-lock":

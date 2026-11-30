@@ -32,6 +32,4 @@ class ObedienceTodayContextProvider:
         except Exception:
             logger.exception("Today's tasks could not be read for the conversation; it goes on without them.")
             return None
-        if not tasks:
-            return None
         return ConversationContextFragment(namespace=self.namespace, data={"tasks": tasks})

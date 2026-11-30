@@ -253,7 +253,9 @@ class DailyEvaluationTask:
             return self._record_paused(day, facts, score, now)
         # Owner, 2026-11-29 ("Streak kept, no token"): a day whose task came off for his plans is a paused day, unless something else went
         # wrong that day (a violation is never hidden by a date).
-        if self.plans_on is not None and not facts.violations and self._plans_day(day):
+        if (self.plans_on is not None and self._plans_day(day)
+                and is_clean_day(violations=facts.violations, goals_assigned=facts.goals_assigned, goals_met=facts.goals_met,
+                                 check_ins_due=facts.check_ins_due, check_ins_ok=facts.check_ins_ok)):
             return self._record_paused(day, facts, score, now)
         clean = is_clean_day(
             violations=facts.violations, goals_assigned=facts.goals_assigned, goals_met=facts.goals_met,
@@ -362,6 +364,12 @@ class DailyEvaluationTask:
                 return False
             pool_row = tx.fetch_one("SELECT pool FROM token_pool_state WHERE user_id = ?", (self._user,))
             streak_row = tx.fetch_one("SELECT streak FROM clean_streak_state WHERE user_id = ?", (self._user,))
+            pool = Decimal(str(pool_row["pool"])) if pool_row else Decimal(0)
+            if facts.cost:                                   # audit 2026-11-30: a paused day earns nothing, but its costs still count
+                pool = max(Decimal(0), pool - Decimal(str(facts.cost))).quantize(Decimal("0.000001"))
+                tx.execute("INSERT INTO token_pool_state (user_id, pool, updated_at) VALUES (?, ?, ?) "
+                           "ON CONFLICT(user_id) DO UPDATE SET pool = excluded.pool, updated_at = excluded.updated_at", (self._user, str(pool), _iso(now)))
+                pool_row = {"pool": str(pool)}
             tx.execute(
                 "INSERT INTO daily_evaluations (user_id, local_date, goals_assigned, goals_met, check_ins_due, check_ins_ok, "
                 "violations, trust_used, progress, pool_after, tokens_earned, clean, streak_after, bonus, created_at, paused) "

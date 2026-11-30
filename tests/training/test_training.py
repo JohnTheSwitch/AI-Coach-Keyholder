@@ -196,3 +196,64 @@ def test_the_glute_ham_raise_is_named_as_in_his_app(tmp_path) -> None:
     p = plan(tmp_path)
     p.day_task(SATURDAY)                                                                   # A
     assert "Glute ham raise" in p.day_task(SATURDAY + timedelta(days=7)).details            # B
+
+
+def test_a_skipped_short_session_comes_again_the_next_week(tmp_path) -> None:
+    """Owner, 2026-11-30 ("Yes, skipped legs week stays legs"): the short session alternates with what he did, not with the calendar week."""
+    p = plan(tmp_path)
+    done = set()
+    p.done_on = lambda d: d in done
+    thu = date(2026, 12, 10)                                     # the first week under the rule (ISO week 50: no history, so upper)
+    assert "upper" in p.day_task(thu).key
+    assert "upper" in p.day_task(thu + timedelta(days=7)).key     # skipped: upper again, although week 51 is odd
+    done.add((thu + timedelta(days=7)).isoformat())
+    assert "legs" in p.day_task(thu + timedelta(days=14)).key     # done: now legs
+    assert "legs" in p.day_task(thu + timedelta(days=21)).key     # skipped legs week stays legs
+
+
+def test_an_excused_full_session_is_made_up_within_three_days(tmp_path) -> None:
+    """Owner, 2026-11-30 ("Owed make-up session"): 21/22/28 Nov skipped or taken off for plans simply vanished."""
+    p = plan(tmp_path)
+    outcomes = {}
+    p.done_on = lambda d: outcomes.get(d, {}).get("status") == "passed"
+    p.outcome_on = lambda d: outcomes.get(d)
+    sunday = date(2026, 12, 6)
+    assert p.day_task(sunday).key == "training:upper"
+    outcomes[sunday.isoformat()] = {"status": "cancelled", "outcome": "plans"}
+    monday = sunday + timedelta(days=1)                       # Monday has no session of its own (the short one is Thursday)
+    made_up = p.day_task(monday)
+    assert made_up.key == "training:upper" and not made_up.optional and "Make-up for the session of Sun 06 Dec" in made_up.details
+    outcomes[monday.isoformat()] = {"status": "passed", "outcome": "verified"}
+    assert p.day_task(monday + timedelta(days=1)) is None     # once only
+
+
+def test_a_health_cancel_or_a_miss_is_never_made_up(tmp_path) -> None:
+    p = plan(tmp_path)
+    outcomes = {}
+    p.outcome_on = lambda d: outcomes.get(d)
+    sunday = date(2026, 12, 6)
+    p.day_task(sunday)
+    outcomes[sunday.isoformat()] = {"status": "cancelled", "outcome": "health_or_safety"}
+    assert p.day_task(sunday + timedelta(days=1)) is None
+    outcomes[sunday.isoformat()] = {"status": "failed", "outcome": "missed"}
+    assert p.day_task(sunday + timedelta(days=1)) is None
+
+
+def test_a_make_up_without_free_time_tries_the_next_day_and_legs_keep_their_distance(tmp_path) -> None:
+    p = plan(tmp_path)
+    outcomes = {}
+    p.outcome_on = lambda d: outcomes.get(d)
+    p.done_on = lambda d: False
+    saturday = date(2026, 12, 5)
+    assert p.day_task(saturday).key.startswith("training:legs")
+    outcomes[saturday.isoformat()] = {"status": "skipped", "outcome": "no_free_slot"}
+    sunday = saturday + timedelta(days=1)
+    p.day_task(sunday)                                        # Sunday is the upper day; done
+    outcomes[sunday.isoformat()] = {"status": "passed", "outcome": "verified"}
+    monday = sunday + timedelta(days=1)
+    first = p.day_task(monday)
+    assert first.key.startswith("training:legs") and "Make-up" in first.details
+    outcomes[monday.isoformat()] = {"status": "skipped", "outcome": "no_free_slot"}
+    assert "Make-up" in p.day_task(monday + timedelta(days=1)).details          # Tuesday: the next try, still within 3 days
+    outcomes[(monday + timedelta(days=1)).isoformat()] = {"status": "skipped", "outcome": "no_free_slot"}
+    assert p.day_task(monday + timedelta(days=2)) is None                       # Wednesday: past 3 days, it lapses

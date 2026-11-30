@@ -35,3 +35,12 @@ and it stays one of the week's planned sessions for the week bonus.
 ## Another wearer (owner, 2026-11-17)
 
 `TrainingPlan(plan=...)` takes a `training.plan.Plan` or a callable returning one. The owner's is `OWNER_PLAN`; another wearer gets only their own approved plan (`custom_tasks/`, `plan_from_json`), and with none there is no session, no `log` and no `extra training`. Its days are its own (`Plan.legs_day`, `upper_day`, `short_days`; JSON `schedule`).
+
+## Make-ups and the short session's kind (owner, 2026-11-30)
+
+- **Make-up** ("Owed make-up session", "Nothing extra"): a full session that did not happen for an excused reason (no free slot, plans, an
+  exemption) comes back once within `MAKEUP_DAYS` (3), on the first day without a session of its own; never legs the day before or on a leg
+  day, the upper day, or within 2 days of a done leg day. It is not optional: missing it counts as a missed task. Health or safety cancels it
+  and is never made up; a short session is optional and never made up. `training_sessions.makeup_of` (migration 105) names the date it makes up.
+- **Short session kind** ("Yes, skipped legs week stays legs"): from 7 Dec (`SHORT_BY_DONE_FROM`), the other kind after a short session he
+  did, the same kind after one he skipped. Before that, and with no short session yet: odd ISO week = legs.

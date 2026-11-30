@@ -709,7 +709,8 @@ def test_the_conversation_sees_todays_tasks_and_where_they_stand(tmp_path) -> No
     fragment = ObedienceTodayContextProvider(read=lambda u, now: get_obedience_today(w.core, u, "2026-11-15")).provide_context(subject_key=U, now=due)
     assert "the community vote is running" in _render_todays_tasks(fragment.data)
     assert "all for TODAY" in _render_todays_tasks(fragment.data) and "Never call a session listed here tomorrow's" in _render_todays_tasks(fragment.data)
-    assert ObedienceTodayContextProvider(read=lambda u, now: []).provide_context(subject_key=U, now=due) is None
+    empty = ObedienceTodayContextProvider(read=lambda u, now: []).provide_context(subject_key=U, now=due)     # audit 2026-11-30: says so
+    assert "none so far today" in _render_todays_tasks(empty.data) and "never forbid it" in _render_todays_tasks(empty.data)
 
 
 def test_standing_reminders_come_once_a_week_but_the_restraint_line_stays(tmp_path) -> None:

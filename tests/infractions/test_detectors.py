@@ -512,12 +512,14 @@ class TestTheSystemDecides:
         w.advance(NOW + GRACE * 2 + timedelta(minutes=5))
         assert w.status() == [("hygiene_duration", "cleared")]
 
-    def test_an_answer_never_judged_is_dropped(self, tmp_path) -> None:
+    def test_an_answer_never_judged_goes_to_claude(self, tmp_path) -> None:
+        """Owner, 2026-11-30 ("Goes to Claude's review"): no longer dropped; stopping the model is no way out."""
         w = World(tmp_path)
         signal = self._signal(w)
         self._answer(w, signal, "The app crashed.")
         w.advance(NOW + timedelta(hours=1) + JUDGE_GIVE_UP + timedelta(minutes=1))
-        assert w.status() == [("hygiene_duration", "cleared")] and w.incidents() == []
+        assert w.status() == [("hygiene_duration", "waiting")] and w.incidents() == []
+        assert w.q("SELECT claude_review FROM infraction_signals")[0]["claude_review"] == "unjudged"
 
     def test_an_ordinary_message_is_not_an_answer(self, tmp_path) -> None:
         w = World(tmp_path)

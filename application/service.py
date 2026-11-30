@@ -472,6 +472,7 @@ class ApplicationService:
                     logger.exception("The plans offer failed; the message goes on as usual.")
                     offer = None
                 if offer is not None:
+                    self._notify_check_in(user.id, incoming.text, incoming.received_at)     # review 2026-11-30: the answer still counts
                     return offer
 
             # Zero-Command UX: a natural question for a read-only command gets that command's own answer, from real records.
@@ -1141,8 +1142,8 @@ class ApplicationService:
         except Exception:
             logger.warning("Chaster chat context could not be loaded -- continuing without it", exc_info=True)
             return None
-        if outcome is None or outcome.kind != ChasterToolOutcomeKind.LOCKS:
-            return None
+        if outcome is None or outcome.kind != ChasterToolOutcomeKind.LOCKS or not outcome.locks:
+            return None          # live, 2026-11-30: "Active locks count: 0" (the keyholder account wears none) while the state block said locked
         return build_chaster_chat_context(outcome.locks, now=ctx.now)
 
     def _chaster_connection_is_active(self, user_id: str) -> bool:

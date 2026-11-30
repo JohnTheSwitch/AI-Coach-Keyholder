@@ -32,7 +32,7 @@ from system.managed_lock_source import PROVIDER, LockCheck, _time, _user_id
 
 logger = logging.getLogger("ai_coach_keyholder.system.keyholder_lock_source")
 
-__all__ = ["KeyholderLockObservationSource", "check_keyholder_lock", "get_lock_stayed_locked", "get_unlocked_throughout"]
+__all__ = ["KeyholderLockObservationSource", "check_keyholder_lock", "get_lock_stayed_locked", "get_unlocked_throughout", "get_reads_between", "describe_records"]
 
 SOURCE = "keyholder_search"
 
@@ -44,6 +44,27 @@ def check_keyholder_lock(raw: object, *, lock_id: str) -> str:
     if raw.get("status") != "locked":
         return LockCheck.NOT_FOUND
     return LockCheck.OBSERVED
+
+
+def get_reads_between(core: CoreDatabase, start: datetime, end: datetime) -> list[str]:
+    """Read-only: when the bot read the lock from Chaster successfully between `start` and `end` (ISO, oldest first)."""
+    with core.transaction() as tx:
+        return [r["fetched_at"] for r in tx.fetch_all("SELECT fetched_at FROM managed_lock_observations WHERE outcome = 'observed' AND fetched_at >= ? "
+                                                      "AND fetched_at <= ? ORDER BY fetched_at", (_iso(start), _iso(end)))]
+
+
+def describe_records(core: CoreDatabase, start: datetime, end: datetime) -> str:
+    """Owner, 2026-11-30 ("Must match the records"): one sentence for the judge on what the bot saw in a finding's window. The bot reads the
+    lock about every 10 minutes while it runs, so a long stretch without a read means the bot was off or Chaster could not be reached."""
+    from infrastructure.time_format import parse_iso
+    reads = [parse_iso(r) for r in get_reads_between(core, start, end)]
+    points = [start, *reads, end]
+    gap = max(((b - a).total_seconds() / 60 for a, b in zip(points, points[1:])), default=0)
+    if not reads:
+        return ("Records: no successful Chaster read by the bot in that window (the bot was off or Chaster could not be reached).")
+    tail = (f" The longest stretch without a read was {int(gap)} minutes (the bot was off or Chaster unreachable then)." if gap > 30
+            else " Chaster and the bot were working throughout.")
+    return f"Records: the bot read the lock from Chaster successfully {len(reads)} times in that window.{tail}"
 
 
 def get_lock_stayed_locked(core: CoreDatabase, since: datetime, until: datetime) -> bool | None:

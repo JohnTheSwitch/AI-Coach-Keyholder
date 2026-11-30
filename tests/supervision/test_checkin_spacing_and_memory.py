@@ -93,7 +93,7 @@ class TestARestartKeepsTheConversation:
 class TestTheChatFixes20261113:
     def test_a_check_in_answer_is_a_report(self) -> None:
         from system.coach_dm import CHECK_IN_GUIDANCE
-        assert "not the goal" in CHECK_IN_GUIDANCE and "report on their day" in CHECK_IN_GUIDANCE
+        assert "not the goal" in CHECK_IN_GUIDANCE and "plan for their day" in CHECK_IN_GUIDANCE      # 2026-11-30: the morning plan
 
     def test_a_veto_means_requirements_are_not_met_for_the_model(self) -> None:
         from types import SimpleNamespace
