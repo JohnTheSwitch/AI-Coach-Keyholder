@@ -24,7 +24,8 @@ CHECKIN_MISSED_WEIGHT = CHECKIN_MISSED_WEIGHTS[1]
 CHECKIN_ANSWERED_WEIGHT = 0.02
 
 # Owner, 2026-11-13: hygiene Trust had no way up at all. A planned opening relocked on time earns the same.
-HYGIENE_ON_TIME_WEIGHT = 0.02
+# Owner, 2026-11-30 ("This is so slow. It should be quicker"; "+0.04 per clean one"): twice that.
+HYGIENE_ON_TIME_WEIGHT = 0.04
 
 # Owner, 2026-11-17 ("should tasks and workouts verified in Chaster count toward ending supervision, the same as an answered check-in?
 # - yes"): a daily obedience task, a training session or a board task verified by the Chaster community earns as much as an answered

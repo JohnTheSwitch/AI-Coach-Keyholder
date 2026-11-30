@@ -58,7 +58,7 @@ class TestHygiene:
         w.opening.state = SimpleNamespace(is_open=False, relocked_at=w.at + timedelta(minutes=15))
         w.service.end_early("wearer-1", ident, w.at + timedelta(minutes=16))
         assert w.q("SELECT COUNT(*) AS n FROM domain_events WHERE event_type = 'hygiene_opening.relocked_on_time'")[0]["n"] == 1
-        assert HYGIENE_ON_TIME_WEIGHT == 0.02 and EvidenceType.HYGIENE_ON_TIME.value == "hygiene_on_time"
+        assert HYGIENE_ON_TIME_WEIGHT == 0.04 and EvidenceType.HYGIENE_ON_TIME.value == "hygiene_on_time"
 
     def test_a_health_opening_or_a_late_one_is_no_event(self, tmp_path) -> None:
         from tests.exemptions.test_exemption_opening import World
