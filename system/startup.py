@@ -112,6 +112,21 @@ def build_consumer_registry(
 
     registry.register("incident.withdrawn", "penalty_engine", on_incident_withdrawn)
 
+    # Owner, 2026-11-29 ("Token and incident"): coming while locked costs 1 token when its incident is confirmed; withdrawn = given back.
+    def on_caged_orgasm_confirmed(tx, event) -> None:
+        from release_engine.caged import RULE_GROUP, charge_in_transaction
+        p = event.payload
+        if p.get("new_confirmation") == "confirmed" and p.get("rule_group_id") == RULE_GROUP and release_user_id:
+            charge_in_transaction(tx, user_id=release_user_id, incident_id=p["incident_id"], now=event.occurred_at)
+
+    def on_caged_orgasm_withdrawn(tx, event) -> None:
+        from release_engine.caged import RULE_GROUP, refund_in_transaction
+        if event.payload.get("rule_group_id") == RULE_GROUP:
+            refund_in_transaction(tx, incident_id=event.payload["incident_id"], now=event.occurred_at)
+
+    registry.register("incident.confirmation_changed", "release_engine", on_caged_orgasm_confirmed)
+    registry.register("incident.withdrawn", "release_engine", on_caged_orgasm_withdrawn)
+
     def on_goal_accountability_assessment_recorded(tx, event) -> None:
         trust_manager._record_goal_assessment_evidence_in_transaction(
             tx,

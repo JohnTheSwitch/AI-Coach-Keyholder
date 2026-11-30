@@ -71,3 +71,20 @@ def test_lines_are_dropped_and_a_sheet_on_chaster_comes_back(tmp_path) -> None:
     assert unassigned == ["lock"] and rows(core, "SELECT task_id FROM line_assignments")[0]["task_id"] is None
     lines.paper_tick(NOW)
     assert unassigned == ["lock"]                                               # once
+
+
+def test_the_conversation_is_told_a_withdrawn_incident_no_longer_counts(tmp_path) -> None:
+    """Live, 2026-11-29: after the withdrawal the model was still told the incident 'counted'."""
+    from datetime import timezone
+    from infractions.signals import get_recent_questions
+    core, tm = _world(tmp_path)
+    incident = _confirm_incident(tm)
+    with core.raw_connection() as conn:
+        conn.execute("INSERT INTO infraction_signals (id, user_id, kind, subject_id, trust_domain, detail, status, created_at, review_after, "
+                     "incident_id, decided_at) VALUES ('s1', 'u', 'obedience_missed', 'x', 'chastity', 'Task failed.', 'confirmed', ?, ?, ?, ?)",
+                     (FIXED_TIME.isoformat(), FIXED_TIME.isoformat(), incident.id, FIXED_TIME.isoformat()))
+        conn.commit()
+    local = lambda t: t.astimezone(timezone.utc)
+    assert get_recent_questions(core, "u", FIXED_TIME, local=local)[0]["stage"] == "counted"
+    tm.withdraw_incident(incident.id, reason="test", now=FIXED_TIME)
+    assert get_recent_questions(core, "u", FIXED_TIME, local=local)[0]["stage"] == "withdrawn"

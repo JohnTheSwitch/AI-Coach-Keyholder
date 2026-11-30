@@ -365,17 +365,17 @@ class TenantFactory:
                 runtime.dm_actions["hygiene"] = HygieneDm(detectors.hygiene, resolve_user=_resolver(core), now=s.clock.now)
             # Parity 8 (work queue Q8): a confession takes the same deterministic path as the owner's (a hygiene confession is offered as
             # a self-report, with the same buttons; the model only adds its CONFESSION_NOTE tone).
-            from infractions.self_report import is_hygiene_confession
-            from infractions.signals import SELF_REPORT_QUESTION, self_report_buttons
+            from system.self_report_wiring import make_self_reports
 
-            def offer_self_report(user_id, text, now, signals=detectors.signals, domain=cfg.hygiene_trust_domain or "hygiene"):
-                if not is_hygiene_confession(text):
-                    return None
-                signal_id = signals.offer_self_report(user_id=user_id, statement=text, trust_domain=domain, now=now)
-                return (SELF_REPORT_QUESTION, self_report_buttons(signal_id)) if signal_id else None
+            def _released_now(now, rt=runtime, user=wearer.id):
+                ex = getattr(rt, "exemptions", None)
+                return ex is not None and ex.in_force(user) is not None
 
+            offer_self_report, confession_check = make_self_reports(
+                detectors.signals, hygiene_domain=cfg.hygiene_trust_domain or "hygiene",
+                routine_domain=getattr(cfg, "check_in_trust_domain", None) or "routine", released_now=_released_now)
             service.self_reports = offer_self_report
-            service.confession_check = is_hygiene_confession
+            service.confession_check = confession_check
         self._photo_check_ins(runtime, service, wiring, wearer.id, tokens, connections)
         self._switches(runtime, service, cfg, core, wiring)
         if coach_dm is not None:

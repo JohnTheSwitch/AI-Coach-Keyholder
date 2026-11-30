@@ -1192,17 +1192,26 @@ def main() -> None:
     if detectors.signals is not None:
         bot.dm_actions["infraction"] = InfractionDm(detectors.signals, resolve_user=resolve_user, now=clock.now)
         application_service.explanations = detectors.signals
-        from infractions.self_report import is_hygiene_confession
-        from infractions.signals import SELF_REPORT_QUESTION, self_report_buttons
+        from system.self_report_wiring import make_self_reports, offer_tonight_once
+        _exemptions = getattr(bot, "exemptions", None)
+        _owner_lock = getattr(wiring, "owner_lock", None)
 
-        def offer_self_report(user_id, text, now, signals=detectors.signals, domain=config.hygiene_trust_domain or "hygiene"):
-            if not is_hygiene_confession(text):
-                return None
-            signal_id = signals.offer_self_report(user_id=user_id, statement=text, trust_domain=domain, now=now)
-            return (SELF_REPORT_QUESTION, self_report_buttons(signal_id)) if signal_id else None
+        def _released_now(now, ex=_exemptions, lock=_owner_lock, user=config.owner_user_id):
+            # Owner, 2026-11-29: coming is fine while he is open (an exemption, a hygiene or partner opening) or without a lock (a release).
+            return (ex is not None and ex.in_force(user) is not None) or (lock is not None and lock.known_unlocked(now))
 
+        _routine = config.check_in_trust_domain or "routine"
+        offer_self_report, confession_check = make_self_reports(detectors.signals, hygiene_domain=config.hygiene_trust_domain or "hygiene",
+                                                                routine_domain=_routine, released_now=_released_now)
         application_service.self_reports = offer_self_report
-        application_service.confession_check = is_hygiene_confession
+        application_service.confession_check = confession_check
+        # Owner, 2026-11-29 ("Apply the new rule to it"): his message of 22:41 that night gets the card once.
+        try:
+            from datetime import datetime as _dt, timezone as _tz
+            offer_tonight_once(detectors.signals, core, user_id=config.owner_user_id, routine_domain=_routine,
+                               statement="I just made myself cum in the cage.", said_at=_dt(2026, 11, 29, 21, 41, 31, tzinfo=_tz.utc), now=clock.now())
+        except Exception:
+            logger.exception("The 29 Nov self-report card could not be offered.")
     if detectors.hygiene is not None:
         bot.dm_actions["hygiene"] = HygieneDm(detectors.hygiene, resolve_user=resolve_user, now=clock.now)
     if detectors.active:

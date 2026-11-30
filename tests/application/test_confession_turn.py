@@ -39,7 +39,10 @@ def test_a_missing_or_failing_check_is_ordinary_conversation() -> None:
 def test_the_bot_wires_the_same_reading() -> None:
     from pathlib import Path
     source = Path("bot/discord_bot.py").read_text(encoding="utf-8")
-    assert "application_service.confession_check = is_hygiene_confession" in source
+    # Owner, 2026-11-29: the reading now also covers coming while locked (system/self_report_wiring.make_self_reports).
+    assert "application_service.confession_check = confession_check" in source
+    wiring = Path("system/self_report_wiring.py").read_text(encoding="utf-8")
+    assert "is_hygiene_confession(text) or is_caged_orgasm_confession(text)" in wiring
 
 
 def test_a_confession_turn_is_plain_context_and_skips_the_coach() -> None:

@@ -49,6 +49,7 @@ CATALOG: tuple[Violation, ...] = (
     _v("FALSE_REPORT", "integrity", S.MINOR, "0.03", "A spot check of a Done report was missed or its photo rejected, and not explained (warning only)"),
     _v("RELEASE_WINDOW_OVERRUN", "hygiene", S.MINOR, "0.03", "No verification picture within the 2-hour window after a release, and not explained (warning only)"),
     _v("HYGIENE_PICTURE_MISSING", "hygiene", S.MINOR, "0.03", "No verification picture within 30 minutes of relocking after a planned hygiene opening, and not explained (warning only)"),
+    _v("CAGED_ORGASM", "integrity", S.MINOR, "0.03", "Came while locked, without a release (owner, 2026-11-29: also costs a token)"),
     _v("OBEDIENCE_TASK_MISSED", "supervision", S.MINOR, "0.03", "The daily obedience task was not done in time or its photo was rejected, and not explained (warning only)"),
     _v("SUPERVISION_ABANDONED", "supervision", S.SEVERE, None, "No communication for more than 24 hours",
        ("high_security_status",), detectable=False),

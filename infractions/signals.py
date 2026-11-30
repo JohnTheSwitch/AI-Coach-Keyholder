@@ -91,6 +91,7 @@ class SignalKind(StrEnum):
     OBEDIENCE_MISSED = "obedience_missed"            # owner, 2026-11-14 (Q4b): the daily obedience task not done or its photo rejected (warning only)
     HEALTH_CLAIM = "health_claim"                    # owner, 2026-11-15 (G5): a health or emergency claim that stored facts put in doubt (Honesty, full)
     TAMPERING = "tampering"                          # owner, 2026-11-16: the tamper watch (code or stored history changed outside the bot)
+    CAGED_ORGASM = "caged_orgasm"                    # owner, 2026-11-29: came while locked, owned up ("Token and incident": 1 token + an incident)
 
 
 RULE_GROUPS = {SignalKind.HYGIENE_DURATION: "HYGIENE_MISUSE", SignalKind.HYGIENE_FREQUENCY: "HYGIENE_MISUSE", SignalKind.LOCK_CLAIM: "EPISTEMIC_MISREPRESENTATION",
@@ -99,14 +100,15 @@ RULE_GROUPS = {SignalKind.HYGIENE_DURATION: "HYGIENE_MISUSE", SignalKind.HYGIENE
                SignalKind.EXEMPTION_OVERRIDE: "EXEMPTION_OVERRIDE", SignalKind.PROOF_FAILED: "FALSE_REPORT",
                SignalKind.CONTRADICTION: "FALSE_REPORT", SignalKind.OBEDIENCE_MISSED: "OBEDIENCE_TASK_MISSED",
                SignalKind.RELOCK_PICTURE_MISSING: "HYGIENE_PICTURE_MISSING", SignalKind.HEALTH_CLAIM: "FALSE_HEALTH_CLAIM",
-               SignalKind.RELEASE_WINDOW_OVERRUN: "RELEASE_WINDOW_OVERRUN", SignalKind.TAMPERING: "SYSTEM_TAMPERING"}
+               SignalKind.RELEASE_WINDOW_OVERRUN: "RELEASE_WINDOW_OVERRUN", SignalKind.TAMPERING: "SYSTEM_TAMPERING",
+               SignalKind.CAGED_ORGASM: "CAGED_ORGASM"}
 # Proportionate (3.8): a break that ran long is minor, so a first one ends in a Warning; a false lock report is serious; a community vote is one weak signal.
 EVIDENCE = {SignalKind.HYGIENE_DURATION: _MINOR_EVIDENCE, SignalKind.HYGIENE_FREQUENCY: _MINOR_EVIDENCE, SignalKind.LOCK_CLAIM: _SEVERE_EVIDENCE,
             SignalKind.EXEMPTION_OVERRUN: _MINOR_EVIDENCE, SignalKind.PHOTO_REJECTED: _COMMUNITY_EVIDENCE, SignalKind.CHECKIN_NONCOMPLIANCE: _MINOR_EVIDENCE,
             SignalKind.SELF_REPORT_HYGIENE: _MINOR_EVIDENCE, SignalKind.EXEMPTION_OVERRIDE: _MINOR_EVIDENCE, SignalKind.PROOF_FAILED: _MINOR_EVIDENCE,
             SignalKind.CONTRADICTION: _MINOR_EVIDENCE, SignalKind.OBEDIENCE_MISSED: _MINOR_EVIDENCE,
             SignalKind.RELOCK_PICTURE_MISSING: _MINOR_EVIDENCE, SignalKind.HEALTH_CLAIM: _SEVERE_EVIDENCE,
-            SignalKind.RELEASE_WINDOW_OVERRUN: _MINOR_EVIDENCE, SignalKind.TAMPERING: _MINOR_EVIDENCE}
+            SignalKind.RELEASE_WINDOW_OVERRUN: _MINOR_EVIDENCE, SignalKind.TAMPERING: _MINOR_EVIDENCE, SignalKind.CAGED_ORGASM: _MINOR_EVIDENCE}
 # Incidents another module registers UNCONFIRMED by itself; they are taken into this path instead of waiting for a button nobody presses.
 ADOPTED_RULE_GROUPS = {"CHECKIN_REPEATED_NONCOMPLIANCE": SignalKind.CHECKIN_NONCOMPLIANCE}
 _SILENCE_NEVER_COUNTS = frozenset({SignalKind.HYGIENE_DURATION, SignalKind.HYGIENE_FREQUENCY})
@@ -150,6 +152,13 @@ SELF_REPORT_QUESTION = ("**Owning up?** Did you just tell me you used a hygiene 
 _OWNED = ("Thank you for owning it. It counts as hygiene misuse in two hours, and it weighs less because you told me yourself. If I misread you, "
           "you can appeal once.")
 _DISOWNED = "Okay, I misread you. Nothing is recorded."
+# Owner, 2026-11-29 ("Token and incident"): coming while locked costs 1 token (an advance if there is none) and counts as an incident, softened
+# because he owned up. Not warning-only: a second one within 30 days can open a Penalty Window.
+CAGED_ORGASM_DETAIL = "The wearer said they came while locked."
+CAGED_ORGASM_QUESTION = ("**Owning up?** Did you just tell me you came while locked? If you did, say so: it costs a token and counts as an incident, "
+                         "but it weighs less because you told me yourself.")
+_OWNED_CAGED = ("Thank you for owning it. It costs a token now and counts as an incident in two hours, softened because you told me yourself. "
+                "If I misread you, you can appeal once.")
 
 
 def get_health_excuses(core: CoreDatabase, user_id: str, lo: str, hi: str) -> list[str]:
@@ -239,24 +248,34 @@ class InfractionSignals:
                                actions=_explain_buttons(signal_id)[:1] if claim else _explain_buttons(signal_id))
         return True
 
-    def offer_self_report(self, *, user_id: str, statement: str, trust_domain: str, now: datetime) -> str | None:
+    def offer_self_report(self, *, user_id: str, statement: str, trust_domain: str, now: datetime,
+                          kind: SignalKind = SignalKind.SELF_REPORT_HYGIENE, said_at: datetime | None = None) -> str | None:
         """Owner, 2026-11-12 (option A): the wearer's own words read as a confession. Nothing is decided yet: the returned id goes on a card, and only
-        their "Yes" decides it. One open offer at a time; an offer nobody answers lapses without a trace (`advance`)."""
+        their "Yes" decides it. One open offer at a time; an offer nobody answers lapses without a trace (`advance`). `kind`: hygiene misuse, or
+        (owner, 2026-11-29) coming while locked. `said_at`: when he said it, if earlier than now."""
+        detail = SELF_REPORT_DETAIL if kind is SignalKind.SELF_REPORT_HYGIENE else CAGED_ORGASM_DETAIL
+
         def write(tx: Transaction, _s: object) -> str | None:
             existing = tx.fetch_one("SELECT id FROM infraction_signals WHERE user_id = ? AND kind = ? AND status = 'offered'",
-                                    (user_id, SignalKind.SELF_REPORT_HYGIENE.value))
+                                    (user_id, kind.value))
             if existing is not None:
                 return existing["id"]
             signal_id = str(uuid4())
+            said = said_at or now
             tx.execute("INSERT INTO infraction_signals (id, user_id, kind, subject_id, trust_domain, detail, status, review_after, incident_id, created_at, "
                        "facts, explanation, explanation_at) VALUES (?, ?, ?, ?, ?, ?, 'offered', ?, ?, ?, ?, ?, ?)",
-                       (signal_id, user_id, SignalKind.SELF_REPORT_HYGIENE.value, signal_id, trust_domain, SELF_REPORT_DETAIL, _iso(now + GRACE), str(uuid4()),
-                        _iso(now), f"Self-reported in the chat at {_iso(now)}.", (statement or "")[:2000], _iso(now)))
+                       (signal_id, user_id, kind.value, signal_id, trust_domain, detail, _iso(now + GRACE), str(uuid4()),
+                        _iso(now), f"Self-reported in the chat at {_iso(said)}.", (statement or "")[:2000], _iso(said)))
             return signal_id
 
         signal_id = apply_transition(self._core, write=write)
-        decision("infractions", "The wearer's message read as owning up to hygiene misuse: asked whether that is right.", signal_id=signal_id)
+        decision("infractions", "The wearer's message read as owning up: asked whether that is right.", signal_id=signal_id, kind=kind.value)
         return signal_id
+
+    def has_signal_of_kind(self, user_id: str, kind: SignalKind) -> bool:
+        """Read-only: any signal of this kind exists for the wearer (any status)."""
+        with self._core.transaction() as tx:
+            return tx.fetch_one("SELECT 1 FROM infraction_signals WHERE user_id = ? AND kind = ?", (user_id, kind.value)) is not None
 
     def record_override_in_transaction(self, tx: Transaction, *, user_id: str, subject_id: str, trust_domain: str, facts: str, now: datetime) -> bool:
         """Owner, 2026-11-13: the wearer took a declined exemption anyway. Nothing to ask or judge: they chose it, so it is decided at once as
@@ -315,12 +334,13 @@ class InfractionSignals:
             return tx.execute("UPDATE infraction_signals SET status = 'decided', verdict = 'self_reported', verdict_reason = ?, admitted = 1, judged_at = ?, "
                               "decided_at = ?, confirm_after = ?, rule_group_id = ? WHERE id = ? AND status = 'offered'",
                               ("The wearer owned up by themselves.", _iso(now), _iso(now), _iso(now + APPEAL_WINDOW),
-                               RULE_GROUPS[SignalKind.SELF_REPORT_HYGIENE], row["id"])).rowcount == 1
+                               RULE_GROUPS[SignalKind(row["kind"])], row["id"])).rowcount == 1
 
         if not apply_transition(self._core, write=write):
             return OutgoingMessage(text="This one is already settled.")
-        decision("infractions", "The wearer confirmed owning up to hygiene misuse: it counts after the appeal time, as self-disclosed.", signal_id=row["id"])
-        return OutgoingMessage(text=_OWNED, actions=(ActionSpec(action_id=f"infraction:appeal:{row['id']}", label="Appeal"),))
+        caged = row["kind"] == SignalKind.CAGED_ORGASM.value
+        decision("infractions", "The wearer confirmed owning up: it counts after the appeal time, as self-disclosed.", signal_id=row["id"], kind=row["kind"])
+        return OutgoingMessage(text=_OWNED_CAGED if caged else _OWNED, actions=(ActionSpec(action_id=f"infraction:appeal:{row['id']}", label="Appeal"),))
 
     def capture(self, user_id: str, text: str, now: datetime) -> OutgoingMessage | None:
         """The wearer's next message after Explain or Appeal is their answer, judged at once. None: this message is not an answer to anything."""
@@ -651,20 +671,22 @@ def get_recent_questions(core: CoreDatabase, user_id: str, now: datetime, *, loc
     """Owner, 2026-11-12: what the conversation model may know about detector questions, so it never says "no report" about a counted one.
     Open ones and those from the last `days` days, newest first: the finding's wording, the stage, and a local time. Never a score."""
     with core.transaction() as tx:
-        rows = tx.fetch_all("SELECT detail, status, review_after, confirm_after, decided_at FROM infraction_signals WHERE user_id = ? "
+        rows = tx.fetch_all("SELECT detail, status, review_after, confirm_after, decided_at, incident_id FROM infraction_signals WHERE user_id = ? "
                             "AND (status IN ('waiting', 'judging', 'decided', 'offered') OR created_at >= ?) ORDER BY created_at DESC, rowid DESC LIMIT 3",
                             (user_id, _iso(now - timedelta(days=days))))
 
     def at(value: str | None) -> str | None:
         return local(parse_iso(value)).strftime("%a %d %b %H:%M") if value else None
 
+    from trust_manager.repository import get_withdrawn_incidents
+    withdrawn = get_withdrawn_incidents(core, [r["incident_id"] for r in rows])   # owner, 2026-11-29: a withdrawn one no longer counts
     out = []
     for r in rows:
-        stage = _STAGE.get(r["status"])
+        stage = "withdrawn" if r["incident_id"] in withdrawn else _STAGE.get(r["status"])
         if stage is None:
             continue
         out.append({"detail": r["detail"], "stage": stage,
                     "until": at(r["review_after"]) if stage in ("waiting_for_answer", "awaiting_confirmation") else at(r["confirm_after"]) if stage == "appeal_open" else None,
-                    "closed": at(r["decided_at"]) if stage in ("counted", "dropped") else None})
+                    "closed": at(r["decided_at"]) if stage in ("counted", "dropped", "withdrawn") else None})
     return out
 

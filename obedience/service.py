@@ -600,7 +600,7 @@ def get_training_verified_since(core: CoreDatabase, user_id: str, since: str) ->
 
 
 _STATE_WORDS = {"planned": "planned for later today", "asking": "asked whether he is alone", "assigned": "in Chaster, photo not sent yet",
-                "submitted": "photo sent, the community vote is running", "passed": "verified", "failed": "not done or rejected",
+                "submitted": "photo sent, the community vote is running", "passed": "verified", "failed": "failed (the deadline passed or the photo was rejected): decided, nothing can be sent for it any more",
                 "cancelled": "cancelled, no consequence", "skipped": "skipped, no consequence"}
 
 

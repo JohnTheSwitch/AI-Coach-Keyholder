@@ -229,6 +229,7 @@ _QUESTION_STAGES = {
     "appeal_open": "judged as not explained; the user can still appeal under that message until {until}",
     "counted": "counted as an incident on {closed}; the time to explain or appeal is over",
     "dropped": "closed without consequence on {closed}",
+    "withdrawn": "withdrawn afterwards: it no longer counts at all, nothing is owed for it",
     "awaiting_confirmation": "the user's own words read as owning up to this; the system asked them to confirm under its message (until {until})",
 }
 

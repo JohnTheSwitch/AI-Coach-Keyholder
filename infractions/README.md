@@ -124,3 +124,12 @@ left as it is, by the owner's choice.
 **Excused before judging (live, 2026-11-25).** When he answers, `_judge_now` first asks `Excuses.reason` for the finding's window (an approved
 exemption, a vacation, an emergency): an excused window is closed by code ("covered"), before any model. Before, the excuse was looked at only
 by the deadline and before counting, so an answer could wait on a model that was down.
+
+## Coming while locked (owner, 2026-11-29: "Token and incident"; migration 103)
+
+Live: "I just made myself cum in the cage." got small talk and nothing else. Now `is_caged_orgasm_confession` (first person, done, never a
+question) puts a card under the reply while he is locked (not during an exemption, a hygiene or partner opening, or with no lock:
+`system/self_report_wiring.py`). Only his "Yes, I did" decides: a `caged_orgasm` signal, self-disclosed, rule group `CAGED_ORGASM` (MINOR,
+not warning-only: a second within 30 days can open a Penalty Window; lines "I do not cum without my keyholder's permission."). When its
+incident is confirmed, `release_engine/caged.py` charges 1 token in that event's transaction, whatever the balance; a withdrawal gives it
+back. His message of 29 Nov 22:41 got the card once (`offer_tonight_once`).

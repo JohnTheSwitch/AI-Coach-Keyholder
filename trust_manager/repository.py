@@ -75,6 +75,16 @@ from infrastructure.time_format import iso as _iso
 from infrastructure.time_format import parse_iso as _parse_iso
 
 
+def get_withdrawn_incidents(core: CoreDatabase, incident_ids) -> set[str]:
+    """Read-only (owner, 2026-11-29): which of these incidents were withdrawn (`withdraw_incident`)."""
+    ids = [i for i in incident_ids if i]
+    if not ids:
+        return set()
+    with core.transaction() as tx:
+        rows = tx.fetch_all(f"SELECT incident_id FROM incident_withdrawals WHERE incident_id IN ({','.join('?' for _ in ids)})", tuple(ids))
+    return {r["incident_id"] for r in rows}
+
+
 class TrustManager:
     def __init__(self, db_path: str | Path, *, core: CoreDatabase | None = None) -> None:
         self.db_path = Path(db_path)
