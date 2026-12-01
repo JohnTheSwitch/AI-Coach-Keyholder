@@ -14,8 +14,12 @@ from training.service import DELOAD_EVERY_WEEKS, TrainingPlan
 SATURDAY, SUNDAY, MONDAY, THURSDAY, FRIDAY = date(2026, 11, 21), date(2026, 11, 22), date(2026, 11, 16), date(2026, 11, 19), date(2026, 11, 20)
 
 
-def plan(tmp_path, free=lambda at: 8 <= at.hour < 22):
-    return TrainingPlan(core(tmp_path), user_id=U, free_time=free, today=lambda now: now.date())
+def plan(tmp_path, free=lambda at: 8 <= at.hour < 22, busy=()):
+    """`busy`: the plan's busy weekdays (the owner's plan has Tuesday since 2026-12-01; most tests here predate it)."""
+    from dataclasses import replace
+
+    from training.plan import OWNER_PLAN
+    return TrainingPlan(core(tmp_path), user_id=U, free_time=free, today=lambda now: now.date(), plan=replace(OWNER_PLAN, legs_day=5, upper_day=6, short_days=(0, 3), busy_days=busy))   # the week these tests were written for
 
 
 def test_the_week(tmp_path) -> None:
@@ -76,13 +80,13 @@ def test_the_session_is_the_days_obedience_task_and_the_short_one_is_optional(tm
     w = World(tmp_path)
     tp = TrainingPlan(w.core, user_id=U, free_time=lambda at: 8 <= at.hour < 22, today=lambda now: now.date())
     w.tasks._ports = dataclasses.replace(w.tasks._ports, training=tp.day_task, training_tick=tp.tick)
-    sat = datetime(2026, 11, 21, 9, 0, tzinfo=timezone.utc)
+    sat = datetime(2026, 11, 20, 9, 0, tzinfo=timezone.utc)                                 # Friday: his leg day since 2026-12-01
     w.tasks.tick(sat)
     row = w.row()
     assert row["catalog_key"] == "training:legs_a" and row["details"] and w.due() == sat + timedelta(minutes=15)
     w.tasks.tick(w.due())
     row = w.row()
-    assert row["status"] == "assigned" and row["deadline"] >= "2026-11-21T21:"            # due by the end of free time
+    assert row["status"] == "assigned" and row["deadline"] >= "2026-11-20T21:"            # due by the end of free time
     with w.core.transaction() as tx:
         note = tx.fetch_one("SELECT text FROM notifications WHERE kind = 'obedience_task'")
     assert note["text"].startswith("Today's training:") and "Back squat" in note["text"]
@@ -256,4 +260,55 @@ def test_a_make_up_without_free_time_tries_the_next_day_and_legs_keep_their_dist
     outcomes[monday.isoformat()] = {"status": "skipped", "outcome": "no_free_slot"}
     assert "Make-up" in p.day_task(monday + timedelta(days=1)).details          # Tuesday: the next try, still within 3 days
     outcomes[(monday + timedelta(days=1)).isoformat()] = {"status": "skipped", "outcome": "no_free_slot"}
-    assert p.day_task(monday + timedelta(days=2)) is None                       # Wednesday: past 3 days, it lapses
+    # Owner, 2026-12-01 ("Count usable days"): excused tries do not use up the limit, so Wednesday is still the make-up...
+    assert "Make-up" in p.day_task(monday + timedelta(days=2)).details
+    outcomes[(monday + timedelta(days=2)).isoformat()] = {"status": "failed", "outcome": "missed"}
+    thursday = p.day_task(monday + timedelta(days=3))                           # ...and once tried for real, it is never made up again
+    assert thursday is None or "Make-up" not in thursday.details
+
+
+def test_tuesday_never_gets_a_make_up_or_an_extra_and_the_limit_counts_usable_days(tmp_path) -> None:
+    """Owner, 2026-12-01: "I don't have time in Tuesdays"; "Never on Tuesday"; "Count usable days". Live: Saturday 28 Nov's leg day was
+    cancelled for plans, Sunday had its own session, Monday 30 Nov could have held it, Tuesday 1 Dec is busy: Wednesday 2 Dec is the make-up."""
+    p = plan(tmp_path, busy=(1,))
+    outcomes = {}
+    p.outcome_on = lambda d: outcomes.get(d)
+    p.done_on = lambda d: False
+    saturday = date(2026, 11, 28)
+    p.day_task(saturday)
+    outcomes[saturday.isoformat()] = {"status": "cancelled", "outcome": "plans"}
+    p.day_task(saturday + timedelta(days=1))
+    outcomes["2026-11-29"] = {"status": "passed", "outcome": "verified"}
+    assert p.day_task(date(2026, 12, 1)) is None                                 # Tuesday: never
+    wednesday = p.day_task(date(2026, 12, 2))
+    assert wednesday is not None and "Make-up" in wednesday.details
+    assert "no time" in p.extra(U, "extra training", datetime(2026, 12, 8, 9, 0, tzinfo=timezone.utc)).text   # a Tuesday
+
+
+
+def test_his_week_since_2026_12_01(tmp_path) -> None:
+    """Owner, 2026-12-01 ("the sessions built rn are good, I just need to change when to do them"): legs Friday, upper Saturday, short Monday
+    or Thursday (upper on the Thursday before Friday's legs), never Tuesday, Wednesday or Sunday; a make-up lapses at the next session of its kind."""
+    from training.plan import OWNER_PLAN
+    assert (OWNER_PLAN.legs_day, OWNER_PLAN.upper_day, OWNER_PLAN.short_days, OWNER_PLAN.busy_days) == (4, 5, (0, 3), (1, 2, 6))
+    p = TrainingPlan(core(tmp_path), user_id=U, free_time=lambda at: 8 <= at.hour < 22, today=lambda now: now.date())
+    outcomes = {}
+    p.outcome_on = lambda d: outcomes.get(d)
+    p.done_on = lambda d: False
+    fri, sat = date(2026, 12, 4), date(2026, 12, 5)
+    assert p.day_task(fri).key.startswith("training:legs") and p.day_task(sat).key == "training:upper"
+    for d in (date(2026, 12, 1), date(2026, 12, 2), date(2026, 12, 6)):
+        assert p.day_task(d) is None
+    thursday = p.day_task(date(2026, 12, 10))
+    assert thursday is None or "legs" not in thursday.key                  # never legs the day before the leg day
+    outcomes[fri.isoformat()] = {"status": "cancelled", "outcome": "plans"}
+    outcomes[sat.isoformat()] = {"status": "passed", "outcome": "verified"}
+    monday = p.day_task(date(2026, 12, 7))
+    assert monday is not None and "Make-up" in monday.details               # Friday's legs, made up on Monday
+    p2 = TrainingPlan(core(tmp_path / "b"), user_id=U, free_time=lambda at: 8 <= at.hour < 22, today=lambda now: now.date())
+    p2.outcome_on, p2.done_on = (lambda d: {"status": "cancelled", "outcome": "plans"} if d == "2026-12-04" else None), (lambda d: False)
+    p2.day_task(fri)
+    p2.day_task(sat)
+    p2.day_task(date(2026, 12, 11))                                          # the next Friday's own leg day
+    later = p2.day_task(date(2026, 12, 14))
+    assert later is None or "Make-up" not in later.details                  # no catching up a week later

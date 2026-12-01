@@ -1,0 +1,109 @@
+"""Owner, 2026-12-01 ("Could we connect it to apple health?"; Apple Watch; "Workout proof", "Sleep-aware days"; Tailscale)."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import date, datetime, timedelta, timezone
+
+import pytest
+
+from health_data.receiver import HealthReceiver, tailscale_ipv4
+from health_data.service import HealthData, is_training_proof, parse_hae_date
+from tests.notifications.test_queue import core  # noqa: F401  (fixture)
+
+NOW = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+PRAGUE = timezone(timedelta(hours=1))
+
+
+def _local(dt: datetime) -> date:
+    return dt.astimezone(PRAGUE).date()
+
+
+def _payload(**over):
+    workout = {"id": "w1", "name": "Traditional Strength Training", "start": "2026-12-04 17:05:00 +0100", "end": "2026-12-04 18:02:00 +0100",
+               "duration": 3420, "source": {"name": "Jirka's Apple Watch", "identifier": "com.apple.health"},
+               "heartRate": {"min": {"qty": 70}, "avg": {"qty": 112}, "max": {"qty": 160}}, "activeEnergyBurned": {"qty": 380, "units": "kcal"}}
+    workout.update(over)
+    return {"data": {"metrics": [{"name": "sleep_analysis", "units": "hr", "data": [
+        {"date": "2026-12-04 00:00:00 +0100", "totalSleep": 5.2, "core": 3.0, "deep": 0.8, "rem": 1.4, "awake": 0.3,
+         "sleepStart": "2026-12-04 01:40:00 +0100", "sleepEnd": "2026-12-04 07:10:00 +0100", "inBed": 5.6, "source": "Apple Watch"},
+        {"date": "broken"}]}, {"name": "step_count", "data": [{"qty": 5000}]}], "workouts": [workout, {"name": "x"}]}}
+
+
+def test_parsing_keeps_sleep_and_workouts_and_skips_the_broken(core) -> None:  # noqa: F811
+    h = HealthData(core, user_id="u", local_date=_local)
+    assert h.ingest(_payload(), NOW) == {"nights": 1, "workouts": 1, "skipped": 2}
+    assert h.ingest(_payload(), NOW) == {"nights": 1, "workouts": 1, "skipped": 2}            # idempotent
+    assert h.get_sleep_hours(date(2026, 12, 4)) == 5.2 and h.short_night(date(2026, 12, 4)) and not h.short_night(date(2026, 12, 3))
+    proof = h.get_training_proof("2026-12-04")
+    assert proof["duration_min"] == 57.0 and proof["avg_hr"] == 112
+    assert h.ingest({"nope": 1}, NOW)["skipped"] == 1
+    assert parse_hae_date("2026-12-04 07:10:00 +0100").utcoffset() == timedelta(hours=1) and parse_hae_date("x") is None
+
+
+@pytest.mark.parametrize("over, counts", [
+    ({}, True),
+    ({"source": {"name": "Health"}}, False),                         # typed into the Health app: never proof
+    ({"heartRate": {"avg": {"qty": 72}}}, False),                    # a watch on the desk
+    ({"duration": 900, "end": "2026-12-04 17:20:00 +0100"}, False),  # too short
+    ({"name": "Walking"}, False),
+])
+def test_only_a_real_watch_strength_session_is_proof(core, over, counts) -> None:  # noqa: F811
+    h = HealthData(core, user_id="u", local_date=_local)
+    h.ingest(_payload(**over), NOW)
+    assert (h.get_training_proof("2026-12-04") is not None) is counts
+
+
+def test_the_receiver_wants_the_token_and_binds_only_to_the_tailnet() -> None:
+    from aiohttp.test_utils import TestClient, TestServer
+    got = []
+
+    async def store(payload):
+        got.append(payload)
+        return {"nights": 0, "workouts": 0, "skipped": 0}
+
+    with pytest.raises(ValueError):
+        HealthReceiver(bind_host="192.168.1.10", token="t" * 40, on_payload=store)
+    receiver = HealthReceiver(bind_host="127.0.0.1", token="t" * 40, on_payload=store)
+
+    async def run():
+        async with TestClient(TestServer(receiver.build_app())) as client:
+            assert (await client.post("/health", json={"data": {}})).status == 401
+            assert (await client.post("/health", json={"data": {}}, headers={"Authorization": "Bearer wrong"})).status == 401
+            ok = await client.post("/health", json={"data": {}}, headers={"Authorization": "Bearer " + "t" * 40})
+            assert ok.status == 200
+            assert (await client.post("/health", data="nope", headers={"Authorization": "Bearer " + "t" * 40})).status == 400
+    asyncio.run(run())
+    assert got == [{"data": {}}]
+
+
+def test_the_tailscale_address_is_read_only_from_the_tailnet_range() -> None:
+    class Out:
+        def __init__(self, s):
+            self.stdout = s
+    assert tailscale_ipv4(run=lambda *a, **k: Out("100.101.5.7\n")) == "100.101.5.7"
+    assert tailscale_ipv4(run=lambda *a, **k: Out("192.168.1.4\n")) is None
+
+    def missing(*a, **k):
+        raise FileNotFoundError
+    assert tailscale_ipv4(run=missing) is None
+
+
+def test_a_watch_workout_passes_the_training_session_and_a_short_night_drops_the_optional_one(tmp_path) -> None:
+    from tests.obedience.test_obedience import World
+    from tests.training.test_training import plan
+    w = World(tmp_path)
+    tp = plan(tmp_path / "t")
+    import dataclasses
+    w.tasks._ports = dataclasses.replace(w.tasks._ports, training=tp.day_task, training_tick=tp.tick)
+    fri = datetime(2026, 11, 21, 9, 0, tzinfo=timezone.utc)              # the test helper keeps the old week: legs on Saturday
+    w.tasks.tick(fri)
+    w.tasks.tick(w.due())
+    row = w.row()
+    assert row["status"] == "assigned" and row["details"]
+    w.tasks.training_proof = lambda d: {"name": "Traditional Strength Training", "duration_min": 55.0, "avg_hr": 110.0,
+                                        "end_at": "2026-11-21T11:00:00Z"} if d == row["local_date"] else None
+    w.tasks.tick(datetime(2026, 11, 21, 11, 5, tzinfo=timezone.utc))
+    assert (w.row()["status"], w.row()["outcome"]) == ("passed", "verified") and w.chaster.unassigned == 1
+    tp.short_night = lambda d: d == date(2026, 11, 19)
+    assert tp.day_task(date(2026, 11, 19)) is None                       # Thursday's optional session, after a short night

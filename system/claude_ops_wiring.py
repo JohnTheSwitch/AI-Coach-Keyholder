@@ -1,0 +1,102 @@
+"""
+system/claude_ops_wiring.py
+
+Owner, 2026-12-01 ("something like an api"): the handlers behind Claude's commands (claude_ops/service.py), each one module's own public
+method. Built in the composition root from whatever services this bot has; a command whose service is missing is refused.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+
+from claude_ops.service import ClaudeOps, CommandRefused
+
+__all__ = ["build_claude_ops"]
+
+
+def _day(value: str) -> date:
+    try:
+        return date.fromisoformat(str(value).strip())
+    except ValueError as exc:
+        raise CommandRefused(f"not a date (YYYY-MM-DD): {value!r}") from exc
+
+
+def build_claude_ops(core, *, owner_user_id: str, obedience=None, signals=None, trust_manager=None, penalty_engine=None,
+                     honesty_domain: str = "honesty") -> ClaudeOps:
+    handlers = {}
+
+    def note(args: dict, reason: str, now: datetime) -> str:
+        from infrastructure.database import apply_transition
+        from notifications.queue import enqueue_in_transaction
+        text = str(args["text"]).strip()
+        apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=owner_user_id, kind="claude_coach",
+                                                                           dedupe_key=f"claude:cmd:{now.isoformat()}:{hash(text)}", text=text, now=now))
+        return "queued"
+    handlers["note"] = note
+
+    if obedience is not None:
+        def task_excuse(args, reason, now):
+            if args["outcome"] not in obedience.EXCUSES:
+                raise CommandRefused(f"outcome must be one of {', '.join(obedience.EXCUSES)}")
+            if not obedience.excuse(str(args["task_id"]), args["outcome"], reason=reason, now=now):
+                raise CommandRefused("no open task with that id")
+            return f"task {args['task_id']} cancelled ({args['outcome']})"
+
+        def task_to_plans(args, reason, now):
+            day = _day(args["date"]).isoformat()
+            if not obedience.correct_to_plans(day, reason=reason, now=now):
+                raise CommandRefused("no task failed as missed on that day")
+            return f"{day}: the missed task is now 'I have plans'"
+        handlers["task-excuse"], handlers["task-to-plans"] = task_excuse, task_to_plans
+        training = getattr(obedience, "training", None)
+        if training is not None:
+            def training_makeup(args, reason, now):
+                origin = _day(args["origin"]).isoformat()
+                if not training.set_makeup(_day(args["date"]), str(args["session"]), origin, reason=reason, now=now):
+                    raise CommandRefused("not set: a full session only, on a day without one of its own and not a busy day")
+                return f"make-up of {origin} on {args['date']} ({args['session']})"
+
+            def training_correct(args, reason, now):
+                if not training.correct_session(_day(args["date"]), str(args["session"]), reason=reason, now=now):
+                    raise CommandRefused("not changed: only a leg day to the other leg session")
+                return f"{args['date']} recorded as {args['session']}"
+            handlers["training-makeup"], handlers["training-correct"] = training_makeup, training_correct
+
+    if signals is not None:
+        def finding_clear(args, reason, now):
+            if not signals.clear_by_claude(str(args["signal_id"]), reason=reason, now=now):
+                raise CommandRefused("no open finding with that id")
+            return f"finding {args['signal_id']} cleared"
+
+        def finding_count(args, reason, now):
+            if not signals.count_by_claude(str(args["signal_id"]), reason=reason, now=now):
+                raise CommandRefused("no undecided finding with that id")
+            return f"finding {args['signal_id']} counts"
+        handlers["finding-clear"], handlers["finding-count"] = finding_clear, finding_count
+
+    if trust_manager is not None:
+        def incident_withdraw(args, reason, now):
+            if not trust_manager.withdraw_incident(str(args["incident_id"]), reason=reason, now=now):
+                raise CommandRefused("no confirmed incident with that id")
+            return f"incident {args['incident_id']} withdrawn"
+        handlers["incident-withdraw"] = incident_withdraw
+
+    if penalty_engine is not None:
+        def penalty_window_end(args, reason, now):
+            window_id = penalty_engine.terminate(reason=reason, now=now)
+            if window_id is None:
+                raise CommandRefused("no Penalty Window is running")
+            return f"Penalty Window {window_id} ended"
+        handlers["penalty-window-end"] = penalty_window_end
+
+    review = None
+    if signals is not None:
+        def review(command: str, detail: str, now: datetime) -> None:
+            import uuid
+
+            from infractions.signals import SignalKind
+            signals.raise_signal(user_id=owner_user_id, kind=SignalKind.TAMPERING, subject_id=f"claude:{command}:{uuid.uuid4()}",
+                                 trust_domain=honesty_domain, now=now, detail=f"A Claude command cleared a consequence: {detail}",
+                                 wearer_text="", facts=f"claude_ops `{command}`: {detail}")
+
+    return ClaudeOps(core, handlers=handlers, review=review)

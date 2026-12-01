@@ -208,6 +208,8 @@ class CoachKeyholderBot(discord.Client):
         self.protocol_loop = None                # protocol.service.ProtocolLadder via system/protocol_wiring.py (owner, 2026-11-16)
         self.task_board_loop = None              # task_board.service.TaskBoard.loop: the weekly task board (P1, owner 2026-11-15)
         self.obedience_loop = None               # obedience.service.ObedienceTasks.loop coroutine: daily obedience tasks (Q4b)
+        self.claude_ops_loop = None              # claude_ops.service.ClaudeOps.loop: Claude's queued commands (owner, 2026-12-01)
+        self.health_receiver = None              # health_data.receiver.HealthReceiver: Apple Health over Tailscale (owner, 2026-12-01)
         self._extension_guard_task: asyncio.Task | None = None
         self.dm_actions: dict = {}               # scope -> facade behind bot.action_buttons.DmActionButton
         self.exemptions = None                   # exemptions.service.ExemptionService, ticked by the periodic cycle
@@ -274,6 +276,13 @@ class CoachKeyholderBot(discord.Client):
             self._lines_paper_task = asyncio.create_task(self.lines_paper_loop, name="lines-paper")
         if self.obedience_loop is not None:
             self._obedience_task = asyncio.create_task(self.obedience_loop, name="obedience")
+        if self.claude_ops_loop is not None:
+            self._claude_ops_task = asyncio.create_task(self.claude_ops_loop, name="claude-ops")
+        if self.health_receiver is not None:
+            try:
+                await self.health_receiver.start()
+            except Exception:
+                logger.exception("The Apple Health receiver could not start; NOT active this run.")
         if self.task_board_loop is not None:
             self._task_board_task = asyncio.create_task(self.task_board_loop, name="task-board")
         if self.protocol_loop is not None:
@@ -1641,6 +1650,39 @@ def main() -> None:
     def is_quiet(now):
         return quiet_windows is not None and classify(quiet_windows, now) is WindowKind.QUIET
 
+    # Owner, 2026-12-01 ("Could we connect it to apple health?"): sleep and Watch workouts from Health Auto Export, over Tailscale only.
+    if obedience is not None:
+        try:
+            from pathlib import Path as _P
+
+            from health_data.receiver import HealthReceiver, ensure_token, tailscale_ipv4
+            from health_data.service import HealthData
+            health = HealthData(core, user_id=obedience.user_id, local_date=obedience._ports.today)
+            obedience.training_proof = health.get_training_proof
+            if getattr(obedience, "training", None) is not None:
+                obedience.training.short_night = health.short_night
+            host = tailscale_ipv4()
+            if host is None:
+                logger.warning("Apple Health: NOT active: no Tailscale address on this PC (install Tailscale and log in).")
+            else:
+                token = ensure_token(_P(config.db_path).parent / "health_token.txt")
+
+                async def _store(payload, h=health):
+                    return await asyncio.to_thread(h.ingest, payload, clock.now())
+                bot.health_receiver = HealthReceiver(bind_host=host, token=token, on_payload=_store)
+        except Exception:
+            logger.exception("Apple Health could not be set up; NOT active.")
+    # Owner, 2026-12-01 ("Make yourself tools to control and correct things ... something like an api"): Claude's queued commands.
+    try:
+        from system.claude_ops_wiring import build_claude_ops
+        from system.penalty_policy import make_penalty_engine as _mpe
+        bot.claude_ops_loop = build_claude_ops(
+            core, owner_user_id=config.owner_user_id, obedience=obedience, signals=detectors.signals,
+            trust_manager=TrustManager(config.db_path, core=core), penalty_engine=_mpe(core),
+            honesty_domain=getattr(config, "honesty_trust_domain", None) or "honesty").loop(clock)
+        logger.info("Claude commands are active: `cli claude run` queues them, the bot carries them out every 30 s.")
+    except Exception:
+        logger.exception("Claude commands could not be set up; NOT active.")
     bot.notifications = notification_loop(
         NotificationDispatcher(notification_queue, is_quiet=is_quiet, settle=SETTLE, label_for=_heading_for, deliver=_styled_delivery(
             discord=discord_adapter, discord_id_for=message_routes.discord_id_for, router=bot.messaging_router,

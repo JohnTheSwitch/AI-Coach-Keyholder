@@ -531,6 +531,28 @@ class InfractionSignals:
         self._tell(signal_id, "claude", OutgoingMessage(text=f"Claude reviewed it and did not confirm it: {reason} It counts as an incident in two hours."), now)
         return "counts"
 
+    def clear_by_claude(self, signal_id: str, *, reason: str, now: datetime) -> bool:
+        """Owner, 2026-12-01 (claude_ops `finding-clear`): any open finding closes without consequence, and he is told why."""
+        row = self._row(signal_id)
+        if row is None or row["status"] not in ("waiting", "judging", "decided", "open", "offered"):
+            return False
+        reason = (reason or "").strip()[:300]
+        if not self._clear(signal_id, "claude_cleared", now, note=f"Claude: {reason}"):
+            return False
+        self._tell(signal_id, "claude", OutgoingMessage(text=f"Claude reviewed it: {reason} It doesn't count."), now)
+        return True
+
+    def count_by_claude(self, signal_id: str, *, reason: str, now: datetime) -> bool:
+        """Owner, 2026-12-01 (claude_ops `finding-count`): an open finding not yet decided counts (not explained), after the usual delay."""
+        row = self._row(signal_id)
+        if row is None or row["status"] not in ("waiting", "judging", "open"):
+            return False
+        reason = (reason or "").strip()[:300]
+        if not self._decide(signal_id, "not_explained", f"Claude: {reason}", _signal(row).rule_group, now):
+            return False
+        self._tell(signal_id, "claude", OutgoingMessage(text=f"Claude reviewed it: {reason} It counts as an incident in two hours."), now)
+        return True
+
     def _hold_unseen(self, now: datetime) -> int:
         """Owner, 2026-11-30 ("Clock starts on delivery"): while a question or verdict notice is held for quiet hours, its signal's deadline
         stays a full GRACE (an open question) or APPEAL_WINDOW (a decision) away, so his time starts when it reaches him."""

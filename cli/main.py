@@ -646,6 +646,100 @@ def run_claude_note(args, *, out, now) -> int:
 CLAUDE_NOTE_KIND = "claude_coach"
 
 
+def run_health_token(args, *, out, now) -> int:
+    """Owner, 2026-12-01 (Apple Health): shows the token to paste into Health Auto Export (header `Authorization`, value `Bearer <token>`)
+    and the address to post to. For the owner's own eyes: it is a secret."""
+    config, core = _owner_core(args, out)
+    if core is None:
+        return 3
+    from pathlib import Path
+
+    from health_data.receiver import PATH, PORT, ensure_token, tailscale_ipv4
+    token = ensure_token(Path(config.db_path).parent / "health_token.txt")
+    host = tailscale_ipv4()
+    print(f"URL: http://{host or '<this PC has no Tailscale address yet>'}:{PORT}{PATH}", file=out)
+    print("Header key: Authorization", file=out)
+    print(f"Header value: Bearer {token}", file=out)
+    return 0
+
+
+def run_claude(args, *, out, now) -> int:
+    """Owner, 2026-12-01 ("something like an api"): Claude's tools. `status` and `commands` are read-only; `run` queues one command for the
+    running bot (claude_ops/service.py), owner id, a reason and --yes."""
+    config, core = _owner_core(args, out)
+    if core is None:
+        return 3
+    from claude_ops.service import COMMANDS, enqueue, get_recent_commands
+    if args.claude_command == "help" or args.claude_command is None:
+        for c in COMMANDS.values():
+            print(f"{c.name} {' '.join(f'--arg {a}=...' for a in c.args)}\n  {c.help}" + ("  [raises a Claude review]" if c.clears else ""), file=out)
+        return 0
+    if args.claude_command == "commands":
+        for r in get_recent_commands(core, args.limit):
+            print(f"{r['created_at']}  {r['command']}  {r['status']}  {r['args_json']}\n  why: {r['reason']}\n  result: {r['result'] or '-'}", file=out)
+        return 0
+    if args.claude_command == "status":
+        print(_claude_status(core, config, now()), file=out)
+        return 0
+    pairs = {}
+    for item in args.arg or []:
+        key, sep, value = item.partition("=")
+        if not sep:
+            print(f"Refused: --arg must be key=value, got {item!r}.", file=out)
+            return 3
+        pairs[key.strip()] = value
+    if not args.yes:
+        print("Refused: add --yes to queue it.", file=out)
+        return 3
+    try:
+        cid = enqueue(core, command=args.name, args=pairs, reason=args.reason or "", now=now())
+    except ValueError as exc:
+        print(f"Refused: {exc}.", file=out)
+        return 3
+    print(f"Queued {args.name} ({cid}); the bot carries it out within a minute. See `claude commands`.", file=out)
+    return 0
+
+
+def _claude_status(core, config, at) -> str:
+    """Read-only: what is open right now, with the ids the commands take. Never the release time, never a secret."""
+    lines = []
+    with core.transaction() as tx:
+        def q(sql, params=()):
+            return [dict(r) for r in tx.fetch_all(sql, params)]
+        for w in q("SELECT id, status, base_duration_hours, extensions_hours, accumulated_active_hours, active_period_started_at, created_at, "
+                   "recovery_credits_earned_hours FROM penalty_windows WHERE status IN ('active', 'frozen')"):
+            running = 0.0
+            if w["status"] == "active" and w["active_period_started_at"]:
+                from infrastructure.time_format import parse_iso
+                running = (at - parse_iso(w["active_period_started_at"])).total_seconds() / 3600
+            lines.append(f"Penalty Window {w['id']} {w['status']} since {w['created_at']}: about {w['accumulated_active_hours'] + running:.1f} of "
+                         f"{w['base_duration_hours'] + w['extensions_hours']:.1f} active h, {w['recovery_credits_earned_hours']:.1f} h earned off")
+        lines.append("Open tasks:")
+        for t in q("SELECT id, local_date, catalog_key, status, deadline FROM obedience_tasks WHERE status IN ('planned', 'asking', 'assigned', 'submitted') "
+                   "ORDER BY local_date"):
+            lines.append(f"  {t['id']}  {t['local_date']}  {t['catalog_key']}  {t['status']}  due {t['deadline'] or '-'}")
+        lines.append("Open findings:")
+        for s in q("SELECT id, kind, status, created_at, review_after, confirm_after, explanation FROM infraction_signals "
+                   "WHERE status IN ('waiting', 'judging', 'decided', 'open', 'offered') ORDER BY created_at"):
+            lines.append(f"  {s['id']}  {s['kind']}  {s['status']}  raised {s['created_at']}  "
+                         f"{'counts at ' + str(s['confirm_after']) if s['status'] == 'decided' else 'answer by ' + str(s['review_after'])}"
+                         + (f"\n    his answer: {s['explanation']}" if s['explanation'] else ""))
+        lines.append("Open lines:")
+        for l in q("SELECT id, required, done, status, task_id, created_at FROM line_assignments WHERE status = 'open'"):
+            lines.append(f"  {l['id']}  {l['required']} lines  {'in Chaster' if l['task_id'] else 'not in Chaster'}  since {l['created_at']}")
+        lines.append("Training (last 10 days and planned):")
+        for t in q("SELECT local_date, session_key, makeup_of FROM training_sessions WHERE local_date >= date('now', '-10 days') ORDER BY local_date"):
+            lines.append(f"  {t['local_date']}  {t['session_key']}" + (f"  (make-up of {t['makeup_of']})" if t['makeup_of'] else ""))
+        lines.append("Apple Health (last 7 nights / workouts):")
+        for n in q("SELECT night_date, asleep_hours FROM health_sleep WHERE night_date >= date('now', '-7 days') ORDER BY night_date"):
+            lines.append(f"  night to {n['night_date']}: {n['asleep_hours']:.1f} h asleep")
+        for w in q("SELECT local_date, name, duration_min, avg_hr, source FROM health_workouts WHERE local_date >= date('now', '-7 days') ORDER BY start_at"):
+            lines.append(f"  {w['local_date']}  {w['name']}  {w['duration_min']:.0f} min  avg HR {w['avg_hr'] or '-'}  ({w['source']})")
+        bal = tx.fetch_one("SELECT COALESCE(SUM(delta), 0) AS b FROM token_ledger")
+        lines.append(f"Token balance: {bal['b']}")
+    return "\n".join(lines)
+
+
 def run_penalty_window_end(args, *, out, now) -> int:
     """Owner, 2026-11-29: ends the running Penalty Window now (manual termination). Owner only, --yes, a reason; never a DM or a model."""
     config, core = _owner_core(args, out)
@@ -1321,6 +1415,20 @@ def main(argv: list[str], *, out: TextIO | None = None,
     ox.add_argument("--at", required=True, help="local time HH:MM")
     ox.add_argument("--anytime", action="store_true", help="one-time exception: it may run outside free time (quiet hours)")
     ox.add_argument("--yes", action="store_true", help="confirm")
+    cl = sub.add_parser("claude", help="Owner, 2026-12-01: Claude's tools: `status` / `commands` (read-only), `run <command>` (queued for the bot), `help`.")
+    cl.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
+    clsub = cl.add_subparsers(dest="claude_command")
+    clsub.add_parser("help", help="The command list.")
+    clsub.add_parser("status", help="READ-ONLY: what is open now, with ids.")
+    cc = clsub.add_parser("commands", help="READ-ONLY: recent commands and their results.")
+    cc.add_argument("--limit", type=int, default=20)
+    cr = clsub.add_parser("run", help="Queue one command for the running bot.")
+    cr.add_argument("name")
+    cr.add_argument("--arg", action="append", help="key=value (repeat)")
+    cr.add_argument("--reason", required=True)
+    cr.add_argument("--yes", action="store_true", help="confirm")
+    ht = sub.add_parser("health-token", help="Owner, 2026-12-01: the URL and secret header to paste into Health Auto Export (prints a secret).")
+    ht.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
     cn = sub.add_parser("claude-note", help="LIVE, owner only (2026-12-01): queue a message from Claude's evening review to the wearer (a message only).")
     cn.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
     cn.add_argument("--text", required=True)
@@ -1593,6 +1701,10 @@ def main(argv: list[str], *, out: TextIO | None = None,
         return run_penalty_window_end(args, out=out, now=now)
     if args.command == "claude-note":
         return run_claude_note(args, out=out, now=now)
+    if args.command == "claude":
+        return run_claude(args, out=out, now=now)
+    if args.command == "health-token":
+        return run_health_token(args, out=out, now=now)
     if args.command == "incident-withdraw":
         return run_incident_withdraw(args, out=out, now=now)
     if args.command == "tamper-review":

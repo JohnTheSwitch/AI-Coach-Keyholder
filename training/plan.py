@@ -105,9 +105,15 @@ class Plan:
     legs_day: int = 5                                    # weekday (Monday 0): the full leg day
     upper_day: int = 6                                   # the full upper-body day
     short_days: tuple = (0, 3)                           # the optional short session's candidate days, in week order (one or two)
+    busy_days: tuple = ()                                # owner, 2026-12-01: weekdays with no time; never a make-up or an extra session
 
 
-OWNER_PLAN = Plan(EXERCISES, SESSIONS, WARM_UP, ALIASES, return_squat=95.0, harder_bw="slower, or the vest")
+# Owner, 2026-12-01 ("I think the sessions built rn are good, I just need to change when to do them"): Tuesday and Wednesday are his
+# longest days, Monday to Thursday he is short of sleep, Sunday is dance school, Saturday is his first free day (and often a date in the
+# evening). The sessions stay; the days move: legs on Friday, upper body on Saturday (it comes at the start of his free time, so it is done
+# before an evening out), the optional short session Monday or Thursday, never a session on Tuesday, Wednesday or Sunday.
+OWNER_PLAN = Plan(EXERCISES, SESSIONS, WARM_UP, ALIASES, return_squat=95.0, harder_bw="slower, or the vest",
+                  legs_day=4, upper_day=5, short_days=(0, 3), busy_days=(1, 2, 6))
 
 
 def plan_from_json(data: dict) -> Plan:
@@ -154,7 +160,8 @@ def plan_from_json(data: dict) -> Plan:
         raise ValueError("schedule.short must name one or two different days")
     if len({legs, upper, *short}) != 2 + len(short):
         raise ValueError("schedule: the leg day, the upper-body day and the short-session days must all be different")
-    return Plan(exercises, sessions, warm_up, aliases, proof=proof, legs_day=legs, upper_day=upper, short_days=short)
+    busy = tuple(sorted({_day(d) for d in (schedule.get("busy") or [])}))
+    return Plan(exercises, sessions, warm_up, aliases, proof=proof, legs_day=legs, upper_day=upper, short_days=short, busy_days=busy)
 
 
 def _day(name) -> int:

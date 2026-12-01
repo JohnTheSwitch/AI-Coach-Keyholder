@@ -926,3 +926,23 @@ class TestAReleaseNeverOpened:
         self._explain(w, signal, "I was never unlocked", NOW + timedelta(hours=1))
         w.advance(NOW + timedelta(hours=1) + APPEAL_WINDOW + timedelta(minutes=1))
         assert w.status() == [("release_window_overrun", "confirmed")]
+
+
+class TestClaudeCommands:
+    """Owner, 2026-12-01 (claude_ops `finding-clear` / `finding-count`): Claude decides any open finding on the records."""
+
+    def test_clear_closes_an_open_finding_and_tells_him(self, tmp_path) -> None:
+        w = World(tmp_path)
+        signal = TestTheSystemDecides()._signal(w)
+        assert w.signals.clear_by_claude(signal["id"], reason="The bot delivered it late.", now=NOW + timedelta(minutes=5))
+        assert w.status() == [("hygiene_duration", "cleared")]
+        assert not w.signals.clear_by_claude(signal["id"], reason="again", now=NOW + timedelta(minutes=6))
+        w.advance(NOW + GRACE * 3)
+        assert w.incidents() == []
+
+    def test_count_decides_an_open_finding_as_not_explained(self, tmp_path) -> None:
+        w = World(tmp_path)
+        signal = TestTheSystemDecides()._signal(w)
+        assert w.signals.count_by_claude(signal["id"], reason="The records show no outage.", now=NOW + timedelta(minutes=5))
+        assert w.status() == [("hygiene_duration", "decided")]
+        assert not w.signals.count_by_claude(signal["id"], reason="again", now=NOW + timedelta(minutes=6))

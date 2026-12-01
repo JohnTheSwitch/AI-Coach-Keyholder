@@ -1259,3 +1259,15 @@ def test_a_daily_task_that_still_waits_is_announced(tmp_path) -> None:
     with w.core.transaction() as tx:
         note = tx.fetch_one("SELECT text FROM notifications WHERE dedupe_key LIKE 'obedience:waiting:%'")
     assert w.row()["status"] == "planned" and note["text"].startswith("Today's task is waiting")
+
+
+def test_claude_can_excuse_an_open_task(tmp_path) -> None:
+    """Owner, 2026-12-01 (claude_ops `task-excuse`): it comes off in Chaster and closes with no consequence; a decided one stays."""
+    w = World(tmp_path)
+    w.tasks.tick(MORNING)
+    w.start()
+    rid = w.row()["id"]
+    assert not w.tasks.excuse(rid, "because", reason="r", now=w.due())
+    assert w.tasks.excuse(rid, "plans", reason="delivered late", now=w.due() + timedelta(minutes=5))
+    assert (w.row()["status"], w.row()["outcome"]) == ("cancelled", "plans") and w.chaster.unassigned == 1 and w.failures == []
+    assert not w.tasks.excuse(rid, "plans", reason="again", now=w.due() + timedelta(minutes=6))

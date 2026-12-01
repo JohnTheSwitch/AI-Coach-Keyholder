@@ -1,0 +1,186 @@
+"""
+health_data/service.py
+
+Owner, 2026-12-01 ("Could we connect it to apple health?"; Apple Watch; "Workout proof", "Sleep-aware days"): his iPhone's Health Auto Export
+(REST API automation, JSON, export version 2) posts sleep and workouts here. Only two things are kept: a night's sleep (summarized per day) and
+workouts. Everything is provider-reported; a workout counts as proof only when the Apple Watch recorded it (never one typed into the Health app)
+and it looks like real training (`is_training_proof`).
+
+The JSON shape (help.healthyapps.dev, export format v2): {"data": {"metrics": [{"name": "sleep_analysis", "units": "hr", "data": [{"date",
+"totalSleep", "asleep", "core", "deep", "rem", "awake", "sleepStart", "sleepEnd", "inBed", "source"}]}], "workouts": [{"id", "name", "start",
+"end", "duration" (seconds), "source": {"name", "identifier"}, "heartRate": {"avg": {"qty"}}, "avgHeartRate": {"qty"},
+"activeEnergyBurned": {"qty", "units"}}]}}; dates "yyyy-MM-dd HH:mm:ss Z". Unknown or malformed parts are skipped, never guessed.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import date, datetime
+from typing import Callable
+
+from infrastructure.database import Database as CoreDatabase
+from infrastructure.database import Transaction, apply_transition
+from infrastructure.decision_log import decision
+from infrastructure.time_format import iso as _iso
+
+logger = logging.getLogger("ai_coach_keyholder.health_data")
+
+__all__ = ["HealthData", "parse_hae_date", "is_training_proof", "SHORT_NIGHT_HOURS", "STRENGTH_NAMES", "MIN_PROOF_MINUTES", "MIN_PROOF_AVG_HR"]
+
+SHORT_NIGHT_HOURS = 6.0          # owner, 2026-12-01 ("Sleep-aware days"): a night under this is a short night
+STRENGTH_NAMES = ("strength", "core training", "high intensity interval", "cross training", "mixed cardio")
+MIN_PROOF_MINUTES = 30.0         # a session is at least this long
+MIN_PROOF_AVG_HR = 85.0          # and the heart worked (a watch left running on the desk sits near resting)
+MAX_WORKOUTS_PER_POST = 500
+
+
+def parse_hae_date(value) -> datetime | None:
+    """'2024-02-06 14:30:00 -0800' (also tolerates ISO 8601); None when unreadable."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    for fmt in ("%Y-%m-%d %H:%M:%S %z", "%Y-%m-%dT%H:%M:%S%z"):
+        try:
+            return datetime.strptime(value.strip(), fmt)
+        except ValueError:
+            continue
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+        return parsed if parsed.tzinfo is not None else None
+    except ValueError:
+        return None
+
+
+def _num(value) -> float | None:
+    if isinstance(value, dict):
+        value = value.get("qty")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _source_name(value) -> str:
+    if isinstance(value, dict):
+        return str(value.get("name") or value.get("identifier") or "")[:80]
+    return str(value or "")[:80]
+
+
+def is_training_proof(workout: dict) -> bool:
+    """A strength-type workout recorded by the Apple Watch, long enough and with a working heart rate."""
+    name = str(workout.get("name") or "").lower()
+    source = str(workout.get("source") or "").lower()
+    avg = workout.get("avg_hr")
+    return (any(k in name for k in STRENGTH_NAMES) and "watch" in source and float(workout.get("duration_min") or 0) >= MIN_PROOF_MINUTES
+            and avg is not None and float(avg) >= MIN_PROOF_AVG_HR)
+
+
+class HealthData:
+    def __init__(self, core: CoreDatabase, *, user_id: str, local_date: Callable[[datetime], date]) -> None:
+        self._core = core
+        self.user_id = user_id
+        self._local_date = local_date
+
+    # ------------------------------------------------------------------ ingest
+
+    def ingest(self, payload: dict, now: datetime) -> dict:
+        """Stores what it can read; returns counts. Never raises on a malformed payload (it reports what was skipped)."""
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(data, dict):
+            return {"nights": 0, "workouts": 0, "skipped": 1}
+        nights, workouts, skipped = [], [], 0
+        for metric in data.get("metrics") or []:
+            if not isinstance(metric, dict) or metric.get("name") != "sleep_analysis":
+                continue
+            for entry in metric.get("data") or []:
+                night = self._night(entry)
+                if night is None:
+                    skipped += 1
+                else:
+                    nights.append(night)
+        for w in (data.get("workouts") or [])[:MAX_WORKOUTS_PER_POST]:
+            row = self._workout(w)
+            if row is None:
+                skipped += 1
+            else:
+                workouts.append(row)
+
+        def write(tx: Transaction, _s: object) -> None:
+            for n in nights:
+                tx.execute("INSERT INTO health_sleep (user_id, night_date, asleep_hours, in_bed_hours, sleep_start, sleep_end, source, received_at) "
+                           "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, night_date) DO UPDATE SET asleep_hours = excluded.asleep_hours, "
+                           "in_bed_hours = excluded.in_bed_hours, sleep_start = excluded.sleep_start, sleep_end = excluded.sleep_end, "
+                           "source = excluded.source, received_at = excluded.received_at",
+                           (self.user_id, n["night_date"], n["asleep"], n["in_bed"], n["start"], n["end"], n["source"], _iso(now)))
+            for w in workouts:
+                tx.execute("INSERT OR IGNORE INTO health_workouts (id, user_id, name, start_at, end_at, local_date, duration_min, avg_hr, active_kcal, "
+                           "source, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                           (w["id"], self.user_id, w["name"], w["start"], w["end"], w["local_date"], w["duration_min"], w["avg_hr"], w["kcal"],
+                            w["source"], _iso(now)))
+
+        if nights or workouts:
+            apply_transition(self._core, write=write)
+        decision("health_data", "Health data received.", nights=len(nights), workouts=len(workouts), skipped=skipped)
+        return {"nights": len(nights), "workouts": len(workouts), "skipped": skipped}
+
+    def _night(self, entry) -> dict | None:
+        if not isinstance(entry, dict):
+            return None
+        end = parse_hae_date(entry.get("sleepEnd")) or parse_hae_date(entry.get("inBedEnd"))
+        if end is None:
+            return None
+        total = _num(entry.get("totalSleep"))
+        if total is None:
+            parts = [_num(entry.get(k)) for k in ("asleep", "core", "deep", "rem")]
+            total = sum(p for p in parts if p is not None) if any(p is not None for p in parts) else None
+        if total is None or not 0 <= total <= 24:
+            return None
+        start = parse_hae_date(entry.get("sleepStart")) or parse_hae_date(entry.get("inBedStart"))
+        in_bed = _num(entry.get("inBed"))
+        return {"night_date": self._local_date(end).isoformat(), "asleep": round(total, 2), "in_bed": in_bed,
+                "start": _iso(start) if start else None, "end": _iso(end), "source": _source_name(entry.get("source"))}
+
+    def _workout(self, w) -> dict | None:
+        if not isinstance(w, dict):
+            return None
+        start, end = parse_hae_date(w.get("start")), parse_hae_date(w.get("end"))
+        if start is None or end is None or end <= start:
+            return None
+        seconds = _num(w.get("duration"))
+        minutes = seconds / 60 if seconds is not None else (end - start).total_seconds() / 60
+        hr = w.get("heartRate") if isinstance(w.get("heartRate"), dict) else {}
+        avg = _num(hr.get("avg")) if hr else None
+        if avg is None:
+            avg = _num(w.get("avgHeartRate"))
+        wid = str(w.get("id") or f"{w.get('name')}:{_iso(start)}")[:120]
+        return {"id": wid, "name": str(w.get("name") or "Workout")[:80], "start": _iso(start), "end": _iso(end),
+                "local_date": self._local_date(start).isoformat(), "duration_min": round(minutes, 1), "avg_hr": avg,
+                "kcal": _num(w.get("activeEnergyBurned")) or _num(w.get("activeEnergy")), "source": _source_name(w.get("source"))}
+
+    # ------------------------------------------------------------------ reads
+
+    def get_sleep_hours(self, night_date: date) -> float | None:
+        """Read-only: hours asleep in the night that ended on `night_date` (local), or None when nothing arrived."""
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT asleep_hours FROM health_sleep WHERE user_id = ? AND night_date = ?", (self.user_id, night_date.isoformat()))
+        return None if row is None or row["asleep_hours"] is None else float(row["asleep_hours"])
+
+    def short_night(self, day: date) -> bool:
+        hours = self.get_sleep_hours(day)
+        return hours is not None and hours < SHORT_NIGHT_HOURS
+
+    def get_training_proof(self, local_date: str) -> dict | None:
+        """Read-only: the day's Watch-recorded training workout that counts as proof (the longest), or None."""
+        with self._core.transaction() as tx:
+            rows = [dict(r) for r in tx.fetch_all("SELECT * FROM health_workouts WHERE user_id = ? AND local_date = ? ORDER BY duration_min DESC",
+                                                  (self.user_id, local_date))]
+        return next((r for r in rows if is_training_proof(r)), None)
+
+    def recent(self, days: int, today: date) -> dict:
+        """Read-only, for Claude's status: the last nights and workouts."""
+        from datetime import timedelta
+        lo = (today - timedelta(days=days)).isoformat()
+        with self._core.transaction() as tx:
+            nights = [dict(r) for r in tx.fetch_all("SELECT night_date, asleep_hours FROM health_sleep WHERE user_id = ? AND night_date >= ? "
+                                                    "ORDER BY night_date", (self.user_id, lo))]
+            workouts = [dict(r) for r in tx.fetch_all("SELECT local_date, name, duration_min, avg_hr, source FROM health_workouts WHERE user_id = ? "
+                                                      "AND local_date >= ? ORDER BY start_at", (self.user_id, lo))]
+        return {"nights": nights, "workouts": workouts}

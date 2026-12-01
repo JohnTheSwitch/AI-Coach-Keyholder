@@ -38,6 +38,9 @@ from notifications.queue import enqueue_in_transaction
 from training.plan import DAY_NAMES, OWNER_PLAN, Exercise, Plan, _load
 
 MAKEUP_DAYS = 3                            # owner, 2026-11-30: an excused full session is owed within this many days
+# Owner, 2026-12-01 ("Count usable days"): the limit counts only days that could have held the make-up (not a busy weekday, no session of
+# its own, legs allowed that day, not a make-up try that was excused). MAKEUP_LOOKBACK bounds how far back an origin may lie.
+MAKEUP_LOOKBACK = 14
 _EXCUSED = {("skipped", "no_free_slot"), ("cancelled", "plans"), ("cancelled", "exemption")}   # never health or safety: that cancels it
 SHORT_BY_DONE_FROM = date(2026, 12, 7)     # owner, 2026-11-30: the first week whose short session follows what he did
 logger = logging.getLogger("ai_coach_keyholder.training")
@@ -95,6 +98,8 @@ class TrainingPlan:
         self.done_on: Callable[[str], bool] | None = None
         # Owner, 2026-11-30 (make-ups): `outcome_on(local_date)` -> {"status", "outcome"} of that day's training task, or None.
         self.outcome_on: Callable[[str], dict | None] | None = None
+        # Owner, 2026-12-01 ("Sleep-aware days", Apple Health): `short_night(day)` -> True after a night under 6 h asleep (health_data).
+        self.short_night: Callable[[date], bool] | None = None
         self._today = today
 
     @property
@@ -156,9 +161,13 @@ class TrainingPlan:
             return "upper"
         if weekday in plan.short_days and (len(plan.short_days) == 1
                                            or self._short_day(day) == ("mon" if weekday == plan.short_days[0] else "thu")):
-            legs_week = self._short_kind(day) == "legs"
+            # Owner, 2026-12-01: with legs on Friday, a short leg session on the Thursday before would be legs two days running; it is
+            # upper body then (the same spacing rule as make-ups and extra sessions).
+            if self._slept_badly(day):
+                return None             # owner, 2026-12-01 ("Sleep-aware days"): no optional session after a short night
+            legs_week = self._short_kind(day) == "legs" and weekday != (plan.legs_day - 1) % 7
             return f"{self._next_legs(day)}_short" if legs_week else "upper_short"
-        kind = self._moved_on(day) or self._extra_on(day)
+        kind = self._moved_on(day) or (None if weekday in plan.busy_days else self._extra_on(day))
         if kind is not None:
             return f"{self._next_legs(day)}_short" if kind == "legs" else "upper_short"
         made_up = self._makeup_for(day)
@@ -172,7 +181,7 @@ class TrainingPlan:
         own; never legs within 2 days of a leg day or before the full leg day. A make-up skipped for an excused reason tries the next day.
         Missing it counts like any missed task (it is not optional). Short sessions are optional and are never made up."""
         plan = self.plan
-        if plan is None or self.outcome_on is None:
+        if plan is None or self.outcome_on is None or day.weekday() in plan.busy_days:
             return None
         with self._core.transaction() as tx:
             same = tx.fetch_one("SELECT session_key, makeup_of FROM training_sessions WHERE user_id = ? AND local_date = ? AND makeup_of IS NOT NULL",
@@ -183,7 +192,11 @@ class TrainingPlan:
                 return None                                     # the day already has its own session
             origins = tx.fetch_all("SELECT local_date, session_key FROM training_sessions WHERE user_id = ? AND local_date >= ? AND local_date < ? "
                                    "AND makeup_of IS NULL AND session_key NOT LIKE '%_short' ORDER BY local_date",
-                                   (self.user_id, (day - timedelta(days=MAKEUP_DAYS)).isoformat(), day.isoformat()))
+                                   (self.user_id, (day - timedelta(days=MAKEUP_LOOKBACK)).isoformat(), day.isoformat()))
+            regular = {r["local_date"]: r["session_key"] for r in tx.fetch_all(
+                "SELECT local_date, session_key FROM training_sessions WHERE user_id = ? AND local_date >= ? AND local_date < ? AND makeup_of IS NULL",
+                (self.user_id, (day - timedelta(days=MAKEUP_LOOKBACK)).isoformat(), day.isoformat()))}
+            own = set(regular)
             tries = {r["makeup_of"]: [t["local_date"] for t in tx.fetch_all(
                 "SELECT local_date FROM training_sessions WHERE user_id = ? AND makeup_of = ? AND local_date < ?", (self.user_id, r["makeup_of"], day.isoformat()))]
                 for r in tx.fetch_all("SELECT DISTINCT makeup_of FROM training_sessions WHERE user_id = ? AND makeup_of IS NOT NULL", (self.user_id,))}
@@ -193,10 +206,35 @@ class TrainingPlan:
             if any(not self._excused(d) for d in tries.get(origin["local_date"], [])):
                 continue                                        # already made up (done, failed or missed): once only
             legs = origin["session_key"].startswith("legs")
+            # Owner, 2026-12-01: once the next regular full session of the same kind has come, the make-up is no longer owed (no catching
+            # up a leg day a week later on top of the new one).
+            if any(origin["local_date"] < d and not k.endswith("_short") and k.startswith("legs") == legs for d, k in regular.items()):
+                continue
+            if self._usable_days_between(origin["local_date"], day, legs=legs, own=own,
+                                         tried=tries.get(origin["local_date"], [])) >= MAKEUP_DAYS:
+                continue                                        # its usable days ran out
             if legs and not self._legs_ok(day):
                 continue
             return (self._next_legs(day) if legs else origin["session_key"]), origin["local_date"]
         return None
+
+    def _usable_days_between(self, origin: str, day: date, *, legs: bool, own: set[str], tried: list[str]) -> int:
+        """Owner, 2026-12-01: the days after `origin` and before `day` that could have held its make-up."""
+        n, d = 0, date.fromisoformat(origin) + timedelta(days=1)
+        while d < day:
+            iso = d.isoformat()
+            if not (d.weekday() in self.plan.busy_days or iso in own or (iso in tried and self._excused(iso))
+                    or (legs and not self._legs_ok(d))):
+                n += 1
+            d += timedelta(days=1)
+        return n
+
+    def _slept_badly(self, day: date) -> bool:
+        try:
+            return bool(self.short_night is not None and self.short_night(day))
+        except Exception:
+            logger.exception("Last night's sleep could not be read; the day goes as planned.")
+            return False
 
     def _excused(self, local_date: str) -> bool:
         try:
@@ -239,6 +277,8 @@ class TrainingPlan:
         day = self._today(now)
         if self._session_for(day) is not None:
             return OutgoingMessage(text="You already have a session today. Ask for an extra one on a day without one.")
+        if day.weekday() in self.plan.busy_days:
+            return OutgoingMessage(text="Not today: you told me this day has no time for training. Ask on another day.")
         if self.today_open is not None and not self.today_open(now):
             return OutgoingMessage(text="Today's task is already out, so the extra session can't take its place. Ask earlier in the day next time.")
         week = f"{day.isocalendar()[0]}-W{day.isocalendar()[1]:02d}"
@@ -319,6 +359,24 @@ class TrainingPlan:
                                             payload={"local_date": day.isoformat(), "session": session, "makeup_of": makeup_of}))
 
         apply_transition(self._core, write=write)
+
+    def set_makeup(self, day: date, session: str, origin: str, *, reason: str, now: datetime) -> bool:
+        """Owner, 2026-12-01 (claude_ops `training-makeup`): the session missed on `origin` is made up on `day`. Only a full session, only on
+        a day without one of its own, never on a busy weekday. True when it was set."""
+        plan = self.plan
+        if plan is None or session not in plan.sessions or session.endswith("_short") or day.weekday() in plan.busy_days:
+            return False
+
+        def write(tx: Transaction, _s: object) -> bool:
+            if tx.fetch_one("SELECT 1 FROM training_sessions WHERE user_id = ? AND local_date = ?", (self.user_id, day.isoformat())):
+                return False
+            tx.execute("INSERT INTO training_sessions (user_id, local_date, session_key, created_at, makeup_of) VALUES (?, ?, ?, ?, ?)",
+                       (self.user_id, day.isoformat(), session, _iso(now), origin))
+            write_event(tx, DomainEvent(event_type="training.session_planned", source_module="training", occurred_at=now,
+                                        payload={"local_date": day.isoformat(), "session": session, "makeup_of": origin, "reason": reason}))
+            return True
+
+        return bool(apply_transition(self._core, write=write))
 
     def correct_session(self, day: date, session: str, *, reason: str, now: datetime) -> bool:
         """Owner, 2026-11-28: a day's session recorded as one thing but done as another (the task had already gone out as "Leg day A", he

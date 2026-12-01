@@ -27,7 +27,11 @@ context (dates, school, illness, a hard week), not only "not done today".
 5. **One message at most** when it adds something: `py -m cli claude-note --owner-id <OWNER_USER_ID> --text "..." --yes` (arrives as
    "From Claude"; a message only, no state change). Strict, attentive, specific; sets an expectation for tomorrow, especially training;
    no Trust numbers; 2-5 sentences, English.
-6. **Adapt the system**: bugs, brat gaps and tuning inside approved rules are built (tests, full suite green, commit, restart, verify
+6. **Correct things with the tools, not with code** (D88): `py -m cli claude --owner-id <OWNER_USER_ID> status` shows what is open with ids;
+   `... run <command> --arg k=v --reason "..." --yes` queues a correction the bot carries out (`... help` lists them, `... commands` shows
+   results). A clearing command raises a Claude review: confirm your own with `tamper-review` and note it in the journal; one you did not
+   give is the wearer's and is decided on evidence.
+7. **Adapt the system**: bugs, brat gaps and tuning inside approved rules are built (tests, full suite green, commit, restart, verify
    "System started" with the new commit and dirty false, "Logged in", push, a roadmap row). New rules, punishments, rewards or changed
    amounts are only proposed to the owner. Nothing may make the bot depend on this routine.
-7. **Summary** for the owner: reviews decided, his day, the pattern watched, the message sent, changes committed or proposed.
+8. **Summary** for the owner: reviews decided, his day, the pattern watched, the message sent, changes committed or proposed.
