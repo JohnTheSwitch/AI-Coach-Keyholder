@@ -958,8 +958,10 @@ def main() -> None:
                 return exemption_dm.service.start_partner(user_id, now)
             if not is_exemption_request(text):
                 return None
+            from exemptions.service import gives_own_reason
             try:                                        # owner, 2026-11-15: the reason he already gave counts (this message and the last 15 minutes)
-                earlier = [t for t in db.get_user_texts_since(now - timedelta(minutes=15)) if t != text][-3:]
+                # Live, 2026-12-01: only when this message has no reason of its own (a confession 8 minutes earlier became the "reason").
+                earlier = [] if gives_own_reason(text) else [t for t in db.get_user_texts_since(now - timedelta(minutes=15)) if t != text][-3:]
             except Exception:
                 earlier = []
             return exemption_dm.service.start(user_id, now, said="\n".join([*earlier, text]))

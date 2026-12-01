@@ -43,3 +43,15 @@ def test_a_removed_audit_row_is_noticed(tmp_path) -> None:
         conn.commit()
     found = watch._findings(NOW + timedelta(hours=1))
     assert found and "owner command log" in found[0].facts
+
+
+def test_claude_reads_are_not_actions_but_its_commands_are(tmp_path) -> None:
+    """Owner, 2026-12-01: `claude status|commands|help` and a tamper-review listing are reads; `claude run` and a decided review are recorded."""
+    core = make_core(tmp_path)
+    assert not record_operator_action(core, argv=["claude", "--owner-id", "o", "status"], exit_code=0, now=NOW)
+    assert not record_operator_action(core, argv=["claude", "--owner-id", "o", "commands", "--limit", "2"], exit_code=0, now=NOW)
+    assert not record_operator_action(core, argv=["tamper-review", "--owner-id", "o"], exit_code=0, now=NOW)
+    assert record_operator_action(core, argv=["claude", "--owner-id", "o", "run", "note", "--arg", "text=status", "--reason", "r", "--yes"],
+                                  exit_code=0, now=NOW)
+    assert record_operator_action(core, argv=["tamper-review", "--owner-id", "o", "--signal-id", "s", "--confirm", "--reason", "r", "--yes"],
+                                  exit_code=0, now=NOW)

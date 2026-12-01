@@ -19,8 +19,15 @@ DIGEST = "digest"          # visuals/style.py gives it its own heading
 MAX_ACTIONS = 10            # Discord takes 25 buttons; ten keeps a merged card readable
 
 
+# Live, 2026-12-01: a finding's card is headed "What happened?", which reads wrong over a verdict ("It now counts as an incident.") in a
+# merged message. A part that asks nothing gets a neutral heading.
+STATEMENT_LABELS = {"infraction_wearer": "⚖️ Your finding"}
+
+
 def _part(n: Notification, label_for: Callable[[str], str | None] | None, labelled: bool) -> str:
     label = label_for(n.kind) if (labelled and label_for is not None) else None
+    if label and label.rstrip().endswith("?") and "?" not in n.text:
+        label = STATEMENT_LABELS.get(n.kind, label.rstrip(" ?"))
     return f"**{label}**\n{n.text}" if label else n.text
 
 

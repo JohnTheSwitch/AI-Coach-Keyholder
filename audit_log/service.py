@@ -47,10 +47,20 @@ def _clean_argv(argv: list[str]) -> list[str]:
     return out
 
 
+def _read_only(command: str, argv: list[str]) -> bool:
+    """Owner, 2026-12-01: reads are not actions. `claude status|commands|help` and a `tamper-review` listing (no --signal-id) change nothing;
+    anything with `run` or a --signal-id is recorded."""
+    if command in READ_ONLY_COMMANDS:
+        return True
+    if command == "claude":
+        return "run" not in argv and any(a in ("status", "commands", "help") for a in argv)
+    return command == "tamper-review" and not any(a.startswith("--signal-id") for a in argv)
+
+
 def record_operator_action(core: CoreDatabase, *, argv: list[str], exit_code: int, now: datetime) -> bool:
     """Never raises: the command already ran; a failure to record is only logged."""
     command = next((a for a in argv if not a.startswith("-")), "")
-    if not command or command in READ_ONLY_COMMANDS:
+    if not command or _read_only(command, argv):
         return False
     ident = str(uuid.uuid4())
 

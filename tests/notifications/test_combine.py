@@ -81,3 +81,14 @@ def test_without_settle_the_dispatcher_sends_each_notice_as_before(queue) -> Non
     _put(queue, "a", "lines", "one")
     _put(queue, "b", "lines", "two")
     assert asyncio.run(NotificationDispatcher(queue, deliver=deliver).run_once(NOW)) == 2 and len(sent) == 2
+
+
+def test_a_verdict_is_not_headed_with_a_question() -> None:
+    """Live, 2026-12-01: "What happened?" over "It now counts as an incident." in a merged message."""
+    from notifications.queue import Notification
+    def n(i, kind, text):
+        return Notification(id=i, user_id=USER, kind=kind, text=text, embed=None, actions=(), immediate=False, attempts=0)
+    sent = combine([n("1", "infraction_wearer", "It now counts as an incident."), n("2", "lines", "Lines: write this.")], label_for=heading_for)[0][0]
+    assert "What happened?" not in sent.text and "Your finding" in sent.text
+    asked = combine([n("3", "infraction_wearer", "What happened?"), n("4", "lines", "x")], label_for=heading_for)[0][0]
+    assert heading_for("infraction_wearer") in asked.text

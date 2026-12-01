@@ -95,6 +95,16 @@ def get_partner_releases(core: CoreDatabase, user_id: str, lo: str, hi: str) -> 
                                               "ORDER BY created_at", (user_id, lo, hi))]
 
 
+def gives_own_reason(message: str) -> bool:
+    """Live, 2026-12-01: "Can I get a wear exemption for tomorrow? I have a PE class" carries its own reason; what he wrote before it (there,
+    an unrelated confession) must not be read as the reason. True when a sentence besides the request itself has at least 3 words."""
+    import re
+    if not isinstance(message, str):
+        return False
+    sentences = [s for s in re.split(r"(?<=[.!?])\s+|\n+", message.strip()) if s.strip()]
+    return any(len(s.split()) >= 3 and _REQUEST.search(s) is None for s in sentences)
+
+
 def is_exemption_request(message: str) -> bool:
     """Deterministic, never a model's reading: the word itself opens the buttons, and a button is what commits to anything."""
     return isinstance(message, str) and len(message) <= 300 and _REQUEST.search(message) is not None
