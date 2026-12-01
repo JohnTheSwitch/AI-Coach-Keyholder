@@ -50,7 +50,7 @@ from trust_manager.models import BreachDirectness, EvidenceConfidenceLevel, Impa
 
 logger = logging.getLogger("ai_coach_keyholder.infractions")
 
-__all__ = ["get_overrun_minutes_in_transaction", "get_admitted_in_transaction", "get_open_tamper_findings", "CLAUDE_REVIEW", "get_confirmed_subjects", "SignalKind", "InfractionSignals", "GRACE", "APPEAL_WINDOW", "CAPTURE_WINDOW", "JUDGE_GIVE_UP", "RULE_GROUPS", "EVIDENCE", "Signal",
+__all__ = ["get_reported_at_in_transaction", "get_overrun_minutes_in_transaction", "get_admitted_in_transaction", "get_open_tamper_findings", "CLAUDE_REVIEW", "get_confirmed_subjects", "SignalKind", "InfractionSignals", "GRACE", "APPEAL_WINDOW", "CAPTURE_WINDOW", "JUDGE_GIVE_UP", "RULE_GROUPS", "EVIDENCE", "Signal",
            "UNANSWERED_RULE_GROUP", "ADOPTED_RULE_GROUPS", "ASK_TEXT"]
 
 _EXCUSED = "That time was covered (an approved exemption, a vacation or an emergency), so this is closed without consequence."
@@ -166,9 +166,9 @@ _DISOWNED = "Okay, I misread you. Nothing is recorded."
 # Owner, 2026-11-29 ("Token and incident"): coming while locked costs 1 token (an advance if there is none) and counts as an incident, softened
 # because he owned up. Not warning-only: a second one within 30 days can open a Penalty Window.
 CAGED_ORGASM_DETAIL = "The wearer said they came while locked."
-CAGED_ORGASM_QUESTION = ("**Owning up?** Did you just tell me you came while locked? If you did, say so: it costs a token and counts as an incident, "
+CAGED_ORGASM_QUESTION = ("**Owning up?** Did you just tell me you came while locked? If you did, say so: it costs a token (two during a Penalty Window) and counts as an incident, "
                          "but it weighs less because you told me yourself.")
-_OWNED_CAGED = ("Thank you for owning it. In two hours it counts as an incident and costs a token, softened because you told me yourself. "
+_OWNED_CAGED = ("Thank you for owning it. In two hours it counts as an incident and costs a token (two during a Penalty Window), softened because you told me yourself. "
                 "If I misread you, you can appeal once.")
 
 
@@ -179,6 +179,12 @@ def get_overrun_minutes_in_transaction(tx, incident_id: str) -> float | None:
     if row is None or not row["window_start"] or not row["window_end"]:
         return None
     return (parse_iso(row["window_end"]) - parse_iso(row["window_start"])).total_seconds() / 60
+
+
+def get_reported_at_in_transaction(tx, incident_id: str) -> datetime | None:
+    """Read-only, inside a consumer's transaction (owner, 2026-12-01): when the finding behind this incident was raised."""
+    row = tx.fetch_one("SELECT created_at FROM infraction_signals WHERE incident_id = ?", (incident_id,))
+    return parse_iso(row["created_at"]) if row is not None and row["created_at"] else None
 
 
 def get_admitted_in_transaction(tx, incident_id: str) -> bool:

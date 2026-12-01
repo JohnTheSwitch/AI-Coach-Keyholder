@@ -80,3 +80,17 @@ def test_the_owned_card_counts_after_two_hours(tmp_path) -> None:
     w.signals.press(user_id=USER, signal_id=sid, action="own", now=NOW)
     w.advance(NOW + timedelta(hours=3))
     assert rows(w.core, "SELECT status FROM infraction_signals WHERE id = ?", sid) == [{"status": "confirmed"}]
+
+
+def test_two_tokens_when_a_penalty_window_was_already_running(tmp_path) -> None:
+    """Owner, 2026-12-01: "it should take two tokens when it is in penalty window, same as partner release taking two in pw"."""
+    from release_engine.caged import caged_cost
+    assert caged_cost(None, NOW) == 1
+    assert caged_cost(NOW - timedelta(hours=3), NOW) == 2
+    assert caged_cost(NOW + timedelta(hours=2), NOW) == 1                 # the window his own incident opened does not count
+    core = make_core(tmp_path)
+    with core.transaction() as tx:
+        charge_in_transaction(tx, user_id="u", incident_id="i2", now=NOW, cost=2)
+        assert balance(tx, "u") == -2
+        refund_in_transaction(tx, incident_id="i2", now=NOW + timedelta(hours=1))
+        assert balance(tx, "u") == 0

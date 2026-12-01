@@ -1232,3 +1232,30 @@ def test_track_gear_counts_for_never_two_days_running() -> None:
     assert gear_of("track:riding:3") >= ANAL and gear_of("track:prostate:1") >= ANAL and gear_of("track:deepthroat:2") == {"throat"}
     from toy_control.session import profile_for
     assert profile_for("track:prostate:2", "alone", 30) == "prostate"
+
+
+def test_a_daily_task_goes_ahead_of_an_unwritten_lines_sheet(tmp_path) -> None:
+    """Live, 2026-12-01: the training make-up waited silently behind a lines sheet with no photo; every daily task now goes ahead of it."""
+    w = World(tmp_path)
+    w.chaster.current = {"id": "lines-sheet"}
+    yielded = []
+
+    def step_aside(lock, current, now):
+        yielded.append(current["id"])
+        w.chaster.unassign(lock)
+        return True
+    w.tasks.yield_slot = step_aside
+    w.tasks.tick(MORNING)
+    w.start()
+    assert yielded == ["lines-sheet"] and w.row()["status"] == "assigned"
+
+
+def test_a_daily_task_that_still_waits_is_announced(tmp_path) -> None:
+    w = World(tmp_path)
+    w.chaster.current = {"id": "photographed-sheet"}
+    w.tasks.yield_slot = lambda lock, current, now: False
+    w.tasks.tick(MORNING)
+    w.tasks.tick(w.due())
+    with w.core.transaction() as tx:
+        note = tx.fetch_one("SELECT text FROM notifications WHERE dedupe_key LIKE 'obedience:waiting:%'")
+    assert w.row()["status"] == "planned" and note["text"].startswith("Today's task is waiting")

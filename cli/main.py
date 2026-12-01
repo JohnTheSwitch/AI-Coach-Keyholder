@@ -619,6 +619,33 @@ def _cli_review(config, core, *, command: str, detail: str, now) -> None:
         pass
 
 
+def run_claude_note(args, *, out, now) -> int:
+    """Owner, 2026-12-01 ("I want you to do those things (planning, judging, pattern analysis) ... I want you to do this on your own whenever
+    you can"): Claude's evening review speaks to him through the bot. A message only: it changes no state and decides nothing. Owner id, --yes."""
+    config, core = _owner_core(args, out)
+    if core is None:
+        return 3
+    text = (args.text or "").strip()
+    if not text:
+        print("Refused: --text is empty.", file=out)
+        return 3
+    if not args.yes:
+        print("Refused: add --yes to send it.", file=out)
+        return 3
+    import uuid as _uuid
+
+    from infrastructure.database import apply_transition
+    from notifications.queue import enqueue_in_transaction
+    at = now()
+    apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=config.owner_user_id, kind=CLAUDE_NOTE_KIND,
+                                                                       dedupe_key=f"claude:note:{_uuid.uuid4()}", text=text, now=at))
+    print("Queued: the bot sends it on its next pass.", file=out)
+    return 0
+
+
+CLAUDE_NOTE_KIND = "claude_coach"
+
+
 def run_penalty_window_end(args, *, out, now) -> int:
     """Owner, 2026-11-29: ends the running Penalty Window now (manual termination). Owner only, --yes, a reason; never a DM or a model."""
     config, core = _owner_core(args, out)
@@ -1294,6 +1321,10 @@ def main(argv: list[str], *, out: TextIO | None = None,
     ox.add_argument("--at", required=True, help="local time HH:MM")
     ox.add_argument("--anytime", action="store_true", help="one-time exception: it may run outside free time (quiet hours)")
     ox.add_argument("--yes", action="store_true", help="confirm")
+    cn = sub.add_parser("claude-note", help="LIVE, owner only (2026-12-01): queue a message from Claude's evening review to the wearer (a message only).")
+    cn.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
+    cn.add_argument("--text", required=True)
+    cn.add_argument("--yes", action="store_true", help="confirm")
     pe = sub.add_parser("penalty-window-end", help="LIVE, owner only (2026-11-29): end the running Penalty Window now (manual termination).")
     pe.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
     pe.add_argument("--reason", required=True, help="why it ends early (stored with the event)")
@@ -1560,6 +1591,8 @@ def main(argv: list[str], *, out: TextIO | None = None,
         return run_obedience_credit(args, out=out, now=now)
     if args.command == "penalty-window-end":
         return run_penalty_window_end(args, out=out, now=now)
+    if args.command == "claude-note":
+        return run_claude_note(args, out=out, now=now)
     if args.command == "incident-withdraw":
         return run_incident_withdraw(args, out=out, now=now)
     if args.command == "tamper-review":

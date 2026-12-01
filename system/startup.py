@@ -114,10 +114,14 @@ def build_consumer_registry(
 
     # Owner, 2026-11-29 ("Token and incident"): coming while locked costs 1 token when its incident is confirmed; withdrawn = given back.
     def on_caged_orgasm_confirmed(tx, event) -> None:
-        from release_engine.caged import RULE_GROUP, charge_in_transaction
+        from release_engine.caged import RULE_GROUP, caged_cost, charge_in_transaction
         p = event.payload
         if p.get("new_confirmation") == "confirmed" and p.get("rule_group_id") == RULE_GROUP and release_user_id:
-            charge_in_transaction(tx, user_id=release_user_id, incident_id=p["incident_id"], now=event.occurred_at)
+            # Owner, 2026-12-01: 2 tokens when a Penalty Window was already running when he owned up.
+            from infractions.signals import get_reported_at_in_transaction
+            window = penalty_engine.get_active_or_frozen_penalty_window_in_transaction(tx)
+            cost = caged_cost(window.created_at if window is not None else None, get_reported_at_in_transaction(tx, p["incident_id"]))
+            charge_in_transaction(tx, user_id=release_user_id, incident_id=p["incident_id"], now=event.occurred_at, cost=cost)
 
     def on_caged_orgasm_withdrawn(tx, event) -> None:
         from release_engine.caged import RULE_GROUP, refund_in_transaction

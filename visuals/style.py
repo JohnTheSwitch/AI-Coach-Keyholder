@@ -43,6 +43,7 @@ KIND_STYLE: dict[str, Style] = {
     "protocol": Style("rose", "\U0001F4DC", "Protocol"),
     # owner, 2026-12-01: several notices of different kinds sent as one message (notifications/combine.py)
     "digest": Style("lilac", "📬", "From your keyholder"),
+    "claude_coach": Style("purple", "🧭", "From Claude"),     # owner, 2026-12-01: Claude's evening review (cli claude-note)
     # tasks and training
     "task_board": Style("gold", "\U0001F4CB", "Task board"),
     "training": Style("orange", "\U0001F3CB️", "Training"),

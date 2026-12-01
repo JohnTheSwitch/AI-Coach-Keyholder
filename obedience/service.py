@@ -1134,15 +1134,19 @@ class ObedienceTasks:
             return False
         lock_id = self._ports.lock_id(now)
         current = self._chaster.current_task(lock_id) if lock_id is not None and not self._ports.halted() else None
-        if (current is not None and row.get("slot") == 2 and not self._ports.slot_taken() and self.yield_slot is not None
+        if (current is not None and not self._ports.slot_taken() and self.yield_slot is not None
                 and self.yield_slot(lock_id, current, now)):
-            current = None              # owner, 2026-11-30 ("make it go ahead of the lines"): a waiting lines sheet stepped aside for it
+            # Owner, 2026-11-30 ("make it go ahead of the lines"): a waiting lines sheet stepped aside for a board task. Live, 2026-12-01: a
+            # daily task (a training make-up) waited behind an unwritten sheet until it would have been skipped, so undone lines quietly
+            # cancelled a mandatory task. Every daily task goes ahead of a sheet with no photo yet.
+            current = None
         if lock_id is None or self._ports.halted() or self._ports.slot_taken() or current is not None:
-            if row.get("slot") == 2 and lock_id is not None and not self._ports.halted():
-                # Live, 2026-11-30: a board task he started waited silently. Chaster holds one task at a time.
+            if lock_id is not None and not self._ports.halted():
+                # Live, 2026-11-30: a board task he started waited silently (2026-12-01: any daily task). Chaster holds one task at a time.
+                what = "Your board task" if row.get("slot") == 2 else "Today's task"
                 def tell(tx: Transaction, _s: object) -> None:
                     enqueue_in_transaction(tx, user_id=self.user_id, kind="obedience_task", dedupe_key=f"obedience:waiting:{row['id']}", now=now,
-                                           immediate=True, text=("Your board task is waiting: Chaster holds one task at a time, and another one "
+                                           immediate=True, text=(f"{what} is waiting: Chaster holds one task at a time, and another one "
                                                                  "(a check, or a sheet whose photo is already sent) is in it now. It goes in as soon "
                                                                  "as that one is done, and its time starts then."))
                 apply_transition(self._core, write=tell)

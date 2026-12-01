@@ -447,7 +447,7 @@ class LineService:
             write_event(tx, DomainEvent(event_type="lines.sheet_yielded", source_module="lines", occurred_at=now,
                                         payload={"line_assignment_id": row["id"]}))
             enqueue_in_transaction(tx, user_id=self.user_id, kind="lines", dedupe_key=f"lines:yielded:{row['id']}:{task_id}", now=now, immediate=True,
-                                   text=("Your lines sheet stepped aside in Chaster for the task you started. Keep writing: it comes back to "
+                                   text=("Your lines sheet stepped aside in Chaster for another task. Keep writing: it comes back to "
                                          "Chaster when that task is done, and then you send the photo of the sheet."))
 
         apply_transition(self._core, write=write)
