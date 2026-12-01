@@ -81,7 +81,8 @@ from infractions.hygiene import policy_for
 from infractions.wiring import build_detectors, detector_loop, overrun_signal
 from trust_manager.repository import TrustManager
 from notifications.delivery import NotificationDelivery
-from notifications.dispatcher import NotificationDispatcher, notification_loop
+from notifications.dispatcher import SETTLE, NotificationDispatcher, notification_loop
+from visuals.style import heading_for as _heading_for
 from notifications.queue import NotificationQueue
 from schedule_windows.windows import WindowKind, classify
 from system.composition import build_exemption_opening, build_extension_guard, build_rules_and_execution, extension_guard_loop, research_export_loop_for
@@ -1641,7 +1642,7 @@ def main() -> None:
         return quiet_windows is not None and classify(quiet_windows, now) is WindowKind.QUIET
 
     bot.notifications = notification_loop(
-        NotificationDispatcher(notification_queue, is_quiet=is_quiet, deliver=_styled_delivery(
+        NotificationDispatcher(notification_queue, is_quiet=is_quiet, settle=SETTLE, label_for=_heading_for, deliver=_styled_delivery(
             discord=discord_adapter, discord_id_for=message_routes.discord_id_for, router=bot.messaging_router,
             typed=typed_actions if chat_ready else None, now=clock.now)),
         clock)

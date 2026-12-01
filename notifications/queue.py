@@ -106,7 +106,14 @@ class NotificationQueue:
 
         return apply_transition(self._core, write=write)
 
-    def claim_due(self, now: datetime, *, quiet: bool, limit: int = 20) -> list[Notification]:
+    def peek_due(self, now: datetime, *, quiet: bool) -> list[tuple[str, str, bool]]:
+        """(id, user_id, immediate) of what `claim_due` would take now, without claiming it (owner, 2026-12-01: the dispatcher lets a burst settle)."""
+        with self._core.transaction() as tx:
+            gate = "AND immediate = 1" if quiet else ""
+            return [(r["id"], r["user_id"], bool(r["immediate"])) for r in tx.fetch_all(
+                f"SELECT id, user_id, immediate FROM notifications WHERE status = 'pending' AND next_attempt_at <= ? {gate}", (_iso(now),))]
+
+    def claim_due(self, now: datetime, *, quiet: bool, limit: int = 20, user_ids: set[str] | None = None) -> list[Notification]:
         """Oldest first. During quiet hours only `immediate` rows leave the queue; the others simply wait, which costs them no attempt."""
         def write(tx: Transaction, _s: object) -> list:
             tx.execute("UPDATE notifications SET status = 'pending', claimed_at = NULL WHERE status = 'sending' AND claimed_at <= ?", (_iso(now - STALE_CLAIM),))
@@ -114,8 +121,12 @@ class NotificationQueue:
             if quiet:                                # owner, 2026-11-30: a notice held for quiet hours says since when (`get_held_keys`)
                 tx.execute("UPDATE notifications SET held_since = ? WHERE status = 'pending' AND immediate = 0 AND next_attempt_at <= ? "
                            "AND held_since IS NULL", (_iso(now), _iso(now)))
+            if user_ids is not None:
+                if not user_ids:
+                    return []
+                gate += f" AND user_id IN ({','.join('?' * len(user_ids))})"
             rows = tx.fetch_all(f"SELECT * FROM notifications WHERE status = 'pending' AND next_attempt_at <= ? {gate} ORDER BY created_at, rowid LIMIT ?",
-                                (_iso(now), limit))
+                                (_iso(now), *(sorted(user_ids) if user_ids else ()), limit))
             for row in rows:
                 tx.execute("UPDATE notifications SET status = 'sending', claimed_at = ? WHERE id = ?", (_iso(now), row["id"]))
             return rows

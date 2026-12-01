@@ -894,8 +894,10 @@ class TenantFactory:
             from messaging.router import MessageRouter
             routes, typed, adapter = chaster_parts
             extra = {"chaster_router": MessageRouter(routes=routes, adapters=[adapter]), "typed": typed, "now": self._shared.clock.now}
+        from notifications.dispatcher import SETTLE
+        from visuals.style import heading_for
         return queue, NotificationDispatcher(queue, deliver=self._shared.notification_delivery_factory(wearer_id, discord_id, **extra),
-                                             is_quiet=is_quiet)
+                                             is_quiet=is_quiet, settle=SETTLE, label_for=heading_for)
 
     # ------------------------------------------------------------------ Phase E5: per-tenant Chaster chat
 

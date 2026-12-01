@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Awaitable, Callable
+
+from notifications.combine import combine
 
 from infrastructure.clock import Clock
 from notifications.queue import DeliveryResult, Notification, NotificationQueue
@@ -20,14 +22,36 @@ logger = logging.getLogger("ai_coach_keyholder.notifications")
 __all__ = ["NotificationDispatcher", "notification_loop", "DEFAULT_INTERVAL_SECONDS"]
 
 DEFAULT_INTERVAL_SECONDS = 20
+# Owner, 2026-12-01 ("so many notifications from discord at the same time"): one confirmed incident sends five notices within a minute and a half.
+# A routine notice waits until the user's queue has been quiet for SETTLE (never longer than MAX_HOLD after it was first seen), then all of it
+# goes out as one message. Something he is waiting for (`immediate`) goes at once and takes what is pending along.
+SETTLE = timedelta(seconds=45)
+MAX_HOLD = timedelta(minutes=3)
 
 
 class NotificationDispatcher:
     def __init__(self, queue: NotificationQueue, *, deliver: Callable[[Notification], Awaitable[DeliveryResult]],
-                 is_quiet: Callable[[datetime], bool] = lambda _now: False) -> None:
+                 is_quiet: Callable[[datetime], bool] = lambda _now: False, settle: timedelta | None = None,
+                 label_for: Callable[[str], str | None] | None = None, merge: bool = False) -> None:
         self._queue = queue
         self._deliver = deliver
         self._is_quiet = is_quiet
+        self._settle = settle                     # None: deliver as soon as due (tests, and anything wired without it)
+        self._label_for = label_for
+        self._merge = merge or settle is not None
+        self._seen: dict[str, datetime] = {}      # notice id -> first pass that saw it due (memory only: a restart just starts over)
+
+    def _ready_users(self, due: list[tuple[str, str, bool]], now: datetime) -> set[str]:
+        for nid, _user, _imm in due:
+            self._seen.setdefault(nid, now)
+        live = {nid for nid, _u, _i in due}
+        self._seen = {k: v for k, v in self._seen.items() if k in live}
+        ready = set()
+        for user in {u for _n, u, _i in due}:
+            mine = [(self._seen[n], imm) for n, u, imm in due if u == user]
+            if any(imm for _s, imm in mine) or now - max(s for s, _i in mine) >= self._settle or now - min(s for s, _i in mine) >= MAX_HOLD:
+                ready.add(user)
+        return ready
 
     async def run_once(self, now: datetime) -> int:
         """Returns how many notices went out in this pass."""
@@ -37,17 +61,26 @@ class NotificationDispatcher:
             logger.exception("Could not read quiet hours; holding routine notices back for now.")
             quiet = True
         delivered = 0
-        for notification in await asyncio.to_thread(self._queue.claim_due, now, quiet=quiet):
+        users = None
+        if self._settle is not None:
+            users = self._ready_users(await asyncio.to_thread(self._queue.peek_due, now, quiet=quiet), now)
+            if not users:
+                return 0
+        claimed = await asyncio.to_thread(self._queue.claim_due, now, quiet=quiet, user_ids=users)
+        groups = combine(claimed, label_for=self._label_for) if self._merge else [(n, [n]) for n in claimed]
+        for sent, rows in groups:
             try:
-                result = await self._deliver(notification)
+                result = await self._deliver(sent)
             except Exception:
-                logger.exception("Delivering a %s notice failed; it stays queued.", notification.kind)
+                logger.exception("Delivering a %s notice failed; it stays queued.", sent.kind)
                 result = DeliveryResult.UNKNOWN
-            await asyncio.to_thread(self._queue.record, notification, result, now)
+            for notification in rows:
+                await asyncio.to_thread(self._queue.record, notification, result, now)
+                self._seen.pop(notification.id, None)
             if result is DeliveryResult.DELIVERED:
-                delivered += 1
+                delivered += len(rows)
             else:
-                logger.warning("A %s notice was not delivered (%s); retrying later.", notification.kind, result.value)
+                logger.warning("A %s notice was not delivered (%s); retrying later.", sent.kind, result.value)
         return delivered
 
 

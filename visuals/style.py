@@ -41,6 +41,8 @@ KIND_STYLE: dict[str, Style] = {
     "obedience_task": Style("rose", "\U0001F5DD️", "Obedience task"),          # owner, 2026-11-23: her colours (rose, lilac, blush)
     "temptation": Style("rose", "\U0001F48B", "Temptation"),
     "protocol": Style("rose", "\U0001F4DC", "Protocol"),
+    # owner, 2026-12-01: several notices of different kinds sent as one message (notifications/combine.py)
+    "digest": Style("lilac", "📬", "From your keyholder"),
     # tasks and training
     "task_board": Style("gold", "\U0001F4CB", "Task board"),
     "training": Style("orange", "\U0001F3CB️", "Training"),
