@@ -25,13 +25,20 @@ from infrastructure.time_format import iso as _iso
 
 logger = logging.getLogger("ai_coach_keyholder.health_data")
 
-__all__ = ["HealthData", "parse_hae_date", "is_training_proof", "SHORT_NIGHT_HOURS", "STRENGTH_NAMES", "MIN_PROOF_MINUTES", "MIN_PROOF_AVG_HR"]
+__all__ = ["HealthData", "get_sleep_hours", "parse_hae_date", "is_training_proof", "SHORT_NIGHT_HOURS", "STRENGTH_NAMES", "MIN_PROOF_MINUTES", "MIN_PROOF_AVG_HR"]
 
 SHORT_NIGHT_HOURS = 6.0          # owner, 2026-12-01 ("Sleep-aware days"): a night under this is a short night
 STRENGTH_NAMES = ("strength", "core training", "high intensity interval", "cross training", "mixed cardio")
 MIN_PROOF_MINUTES = 30.0         # a session is at least this long
 MIN_PROOF_AVG_HR = 85.0          # and the heart worked (a watch left running on the desk sits near resting)
 MAX_WORKOUTS_PER_POST = 500
+
+
+def get_sleep_hours(core: CoreDatabase, user_id: str, night_date: str) -> float | None:
+    """Read-only (owner, 2026-12-02, the sleep bonus): hours asleep in the night that ended on `night_date` (local), or None."""
+    with core.transaction() as tx:
+        row = tx.fetch_one("SELECT asleep_hours FROM health_sleep WHERE user_id = ? AND night_date = ?", (user_id, night_date))
+    return None if row is None or row["asleep_hours"] is None else float(row["asleep_hours"])
 
 
 def parse_hae_date(value) -> datetime | None:

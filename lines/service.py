@@ -25,6 +25,7 @@ import re
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Callable
 
 from application.models import OutgoingMessage
@@ -142,12 +143,31 @@ class LineService:
                                immediate=True, text="The incident was withdrawn, so those lines are dropped. Nothing to write.")
         decision("lines", "Lines dropped: their incident was withdrawn.", line_assignment_id=row["id"], incident_id=incident_id)
 
+    def drop_withdrawn(self, assignment_id: str, *, now: datetime) -> bool:
+        """Claude's `lines-drop-withdrawn` (live, 2026-12-02): an open assignment whose incident IS withdrawn is dropped the way `_withdraw`
+        drops it. False when there is no such assignment, or its incident still counts."""
+        from trust_manager.repository import get_withdrawn_incidents_in_transaction
+
+        def write(tx: Transaction, _s: object) -> bool:
+            row = tx.fetch_one("SELECT incident_id FROM line_assignments WHERE id = ? AND user_id = ? AND status = 'open'", (assignment_id, self.user_id))
+            if row is None or not row["incident_id"] or not get_withdrawn_incidents_in_transaction(tx, [row["incident_id"]]):
+                return False
+            self._withdraw(tx, SimpleNamespace(payload={"incident_id": row["incident_id"]}, occurred_at=now))
+            return True
+
+        return bool(apply_transition(self._core, write=write))
+
     # Owner, 2026-11-16 (features/): `enabled(tx)` is the wearer's "lines" switch, read in the consumer's transaction.
     enabled: Callable[[Transaction], bool] = staticmethod(lambda tx: True)
 
     def _assign(self, tx: Transaction, event, required: int) -> None:
         incident_id = event.payload.get("incident_id")
         if not incident_id or not self.enabled(tx):
+            return
+        # Live, 2026-12-02 06:25: the withdrawal was consumed before the warning it withdrew, and 20 lines were assigned for nothing.
+        from trust_manager.repository import get_withdrawn_incidents_in_transaction
+        if get_withdrawn_incidents_in_transaction(tx, [incident_id]):
+            decision("lines", "No lines: the incident was already withdrawn.", incident_id=incident_id)
             return
         if _beginner(tx):
             required = BEGINNER_LINES["warning"] if required == LINES_WARNING else BEGINNER_LINES["window"]

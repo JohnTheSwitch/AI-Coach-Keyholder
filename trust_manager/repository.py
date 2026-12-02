@@ -81,7 +81,15 @@ def get_withdrawn_incidents(core: CoreDatabase, incident_ids) -> set[str]:
     if not ids:
         return set()
     with core.transaction() as tx:
-        rows = tx.fetch_all(f"SELECT incident_id FROM incident_withdrawals WHERE incident_id IN ({','.join('?' for _ in ids)})", tuple(ids))
+        return get_withdrawn_incidents_in_transaction(tx, ids)
+
+
+def get_withdrawn_incidents_in_transaction(tx, incident_ids) -> set[str]:
+    """The same read inside a consumer's transaction (live, 2026-12-02: lines were assigned two seconds after their incident was withdrawn)."""
+    ids = [i for i in incident_ids if i]
+    if not ids:
+        return set()
+    rows = tx.fetch_all(f"SELECT incident_id FROM incident_withdrawals WHERE incident_id IN ({','.join('?' for _ in ids)})", tuple(ids))
     return {r["incident_id"] for r in rows}
 
 

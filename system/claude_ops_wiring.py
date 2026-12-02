@@ -22,8 +22,15 @@ def _day(value: str) -> date:
 
 
 def build_claude_ops(core, *, owner_user_id: str, obedience=None, signals=None, trust_manager=None, penalty_engine=None,
-                     honesty_domain: str = "honesty", exemptions=None) -> ClaudeOps:
+                     honesty_domain: str = "honesty", exemptions=None, lines=None) -> ClaudeOps:
     handlers = {}
+
+    if lines is not None:
+        def lines_drop_withdrawn(args, reason, now):
+            if not lines.drop_withdrawn(str(args["assignment_id"]), now=now):
+                raise CommandRefused("no open lines with that id whose incident was withdrawn")
+            return f"lines {args['assignment_id']} dropped"
+        handlers["lines-drop-withdrawn"] = lines_drop_withdrawn
 
     if exemptions is not None:
         def exemption_void(args, reason, now):

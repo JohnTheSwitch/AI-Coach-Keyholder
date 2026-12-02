@@ -91,6 +91,10 @@ MORNING_ASK_SPAN_MINUTES = 120
 MORNING_ASK = ("Good morning. Your morning report: tell me your plan for today, in your own words. Any answer counts. "
                "Due by {due}; none by then counts as a missed check-in.")
 DUTY_SLOTS = (91, 92, 93, 94, 95)                # protocol duties (owner, 2026-11-16; protocol/): thank-yous and the weekly reflection
+# Owner, 2026-12-02 ("Check-in rescue"; 12 of 27 missed in November): one reminder for an unanswered check-in, at the later of 20 minutes after
+# it was sent and 30 minutes before its deadline. Answered in time, it counts fully. Never for the release check-in (it costs nothing).
+REMIND_AFTER = timedelta(minutes=20)
+REMIND_BEFORE_DEADLINE = timedelta(minutes=30)
 RELEASE_SLOT = 100                           # above any scheduled slot index: one release check-in per local day
 RELEASE_CHECK_IN_VALIDITY = timedelta(hours=12)
 _MAX_RESPONSE_CHARS = 4000
@@ -241,6 +245,10 @@ class CheckInService:
                 self._morning(now)
             except Exception:
                 logger.exception("The morning report pass failed; it continues.")
+        try:
+            self._remind(now)
+        except Exception:
+            logger.exception("The check-in reminder pass failed; it continues.")
         self._apply_deadlines(now)
         self._schedule_today(now)
         self._send_due(now)
@@ -766,6 +774,27 @@ class CheckInService:
                                   "what you actually did and how it's going. Otherwise it counts against you."), **common)
             else:     # UNCERTAIN / NOT_EVALUATED: zero consequence (fail closed towards no penalty)
                 self._cas(row["id"], ("responded",), "answered_uncertain", now, **common)
+
+    def _remind(self, now: datetime) -> None:
+        """Owner, 2026-12-02: one reminder per open text check-in (see REMIND_AFTER); the notification's dedupe key makes it once only."""
+        with self._core.transaction() as tx:
+            rows = tx.fetch_all("SELECT id, slot_index, sent_at, deadline_at FROM check_ins WHERE user_id = ? AND status = 'sent' AND kind IS NULL "
+                                "AND slot_index != ? AND sent_at IS NOT NULL AND deadline_at > ?", (self._user, RELEASE_SLOT, _iso(now)))
+        for r in rows:
+            sent, deadline = _parse_iso(r["sent_at"]), _parse_iso(r["deadline_at"])
+            if now < max(sent + REMIND_AFTER, deadline - REMIND_BEFORE_DEADLINE):
+                continue
+            if r["slot_index"] in (MORNING_SLOT, *DUTY_SLOTS) and self._morning_held(now):
+                continue
+            text = (f"Your check-in is still waiting for an answer: reply by {self._cfg.local(deadline).strftime('%H:%M')}. "
+                    "Answered in time, it counts fully.")
+
+            def write(tx: Transaction, _s: object, cid=r["id"], text=text) -> bool:
+                return enqueue_in_transaction(tx, user_id=self._user, kind="check_in", dedupe_key=f"check_in:remind:{cid}", text=text,
+                                              now=now, immediate=True)
+
+            if apply_transition(self._core, write=write):
+                decision("check_ins", "Check-in reminder queued.", check_in_id=r["id"], deadline=r["deadline_at"])
 
     def _apply_deadlines(self, now: datetime) -> None:
         with self._core.transaction() as tx:

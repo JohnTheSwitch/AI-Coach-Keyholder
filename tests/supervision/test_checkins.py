@@ -627,3 +627,27 @@ def test_check_in_questions_vary_and_fit_the_time_of_day() -> None:
     for i in range(30):
         assert pick_prompt(TrustLevel.LEVEL_2, noon, [r + " And a suffix." for r in recent], str(i)) not in recent
     assert pick_prompt(TrustLevel.LEVEL_4, noon, [], "x") is None
+
+
+class TestCheckInRescue:
+    """Owner, 2026-12-02 ("Check-in rescue"): one reminder for an unanswered check-in, 30 minutes before a 60-minute deadline."""
+
+    def _reminders(self, e):
+        with e.core.transaction() as tx:
+            return [r["text"] for r in tx.fetch_all("SELECT text FROM notifications WHERE dedupe_key LIKE 'check_in:remind:%'")]
+
+    def test_one_reminder_then_an_answer_still_counts(self, tmp_path) -> None:
+        e = sent_env(tmp_path)
+        e.svc.tick(e.due + timedelta(minutes=29))
+        assert self._reminders(e) == []
+        e.svc.tick(e.due + timedelta(minutes=30))
+        e.svc.tick(e.due + timedelta(minutes=40))
+        assert len(self._reminders(e)) == 1 and "counts fully" in self._reminders(e)[0]
+        assert e.svc.on_user_message(U, "I trained and finished my chores", e.due + timedelta(minutes=45))
+        assert not e.events("check_in.missed")
+
+    def test_an_answered_check_in_gets_no_reminder(self, tmp_path) -> None:
+        e = sent_env(tmp_path)
+        e.svc.on_user_message(U, "I trained and finished my chores", e.due + timedelta(minutes=5))
+        e.svc.tick(e.due + timedelta(minutes=35))
+        assert self._reminders(e) == []

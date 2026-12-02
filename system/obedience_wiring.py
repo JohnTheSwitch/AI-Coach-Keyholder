@@ -8,11 +8,14 @@ task (OBEDIENCE_TASK_MISSED, warning only). None, with a note, when the spot che
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, time, timedelta
 
 from infractions.signals import SignalKind
 from obedience.service import ObedienceTasks, Ports
 from schedule_windows.windows import WindowKind, classify
+
+logger = logging.getLogger("ai_coach_keyholder.obedience")
 
 __all__ = ["build_obedience", "build_task_board"]
 
@@ -83,7 +86,8 @@ def build_obedience(config, core, *, proof_checks, signals, window_cfg, notes: l
                                        in_exemption=(lambda: False) if exemptions is None else (lambda: exemptions.wear_exemption_in_force(user_id)),
                                        training=plan.day_task, training_tick=plan.tick,
                                        feature_on=(lambda f: True) if features is None else (lambda f: features.is_on(user_id, f)),
-                                       midnight=lambda d: window_cfg.to_utc(d + timedelta(days=1), time(0, 0))))
+                                       midnight=lambda d: window_cfg.to_utc(d + timedelta(days=1), time(0, 0)),
+                                       window_started=_window_started(core)))
     tasks.training = plan                                     # work queue Q4c: the bot wires its `log` and its Monday buttons
     from obedience.service import get_verified_training
     plan.done_on = lambda d, u=user_id: bool(get_verified_training(core, u, d))   # live, 2026-11-28: only leg days he did count
@@ -94,3 +98,18 @@ def build_obedience(config, core, *, proof_checks, signals, window_cfg, notes: l
     plan.today_open = tasks.today_open                        # `extra training` only while today's task is not out yet
     notes.append("Daily obedience tasks are active: one a day at a random moment in free time, shown in Chaster.")
     return tasks
+
+
+def _window_started(core):
+    """Owner, 2026-12-02: when the running (or paused) Penalty Window started, or None; a read failure never holds a task back."""
+    from system.penalty_policy import make_penalty_engine
+    penalties = make_penalty_engine(core)
+
+    def started():
+        try:
+            window = penalties.get_active_or_frozen_penalty_window()
+        except Exception:
+            logger.exception("The Penalty Window could not be read; the extra task is not held.")
+            return None
+        return None if window is None else window.created_at
+    return started

@@ -95,6 +95,10 @@ SAFETY = ("Stop at once if anything hurts, bleeds, goes numb or feels wrong; tha
 ALONE, DISCREET = "alone", "discreet"
 SURPRISE_SHARE = 0.2                     # owner, 2026-11-15 (research a): about 1 in 5 verified tasks...
 SURPRISE_REWARD = "0.05"                 # ...adds this to the token pool, unannounced until it happens
+# Owner, 2026-12-02 ("Can we invent anything else to help me?" -> "Earn task on request"): the extra task he asks for (`extra task`, slot 1)
+# pays this when it is verified (instead of a surprise draw). Never in a Penalty Window's first 24 hours.
+EXTRA_REWARD = "0.10"
+EXTRA_WINDOW_WAIT = timedelta(hours=24)
 PREP_AHEAD = timedelta(minutes=30)      # owner, 2026-11-15: the clean-up heads-up comes this long before an erotic task
 # Owner, 2026-11-16 (queue A0): the heads-up goes out only when the task (chosen at the heads-up) goes in your ass; "may" when only one of
 # its two versions (alone / not alone) does.
@@ -581,6 +585,7 @@ class Ports:
     training_tick: Callable[[datetime], None] | None = None  # Q4c: the Monday question about the short session
     feature_on: Callable[[str], bool] = lambda feature: True   # owner, 2026-11-16 (features/): "workouts", "erotic_tasks"
     midnight: Callable[[date], datetime] | None = None     # the end of a local day (owner, 2026-11-23: a toy pause moves a deadline up to it)
+    window_started: Callable[[], datetime | None] = lambda: None   # the running Penalty Window's start (owner, 2026-12-02: no extra task in its first day)
 
 
 def get_verified_training(core: CoreDatabase, user_id: str, local_date: str) -> list[str]:
@@ -1378,6 +1383,9 @@ class ObedienceTasks:
             return "Erotic tasks are switched off for you."
         if self._ports.in_exemption() or self._ports.paused(now):
             return "Not now: tasks are paused (an exemption or a vacation)."
+        started = self._ports.window_started()
+        if started is not None and now - started < EXTRA_WINDOW_WAIT:
+            return f"Not in a Penalty Window's first day. Ask again after {self._ports.local_clock(started + EXTRA_WINDOW_WAIT)}."
         day = self._ports.today(now)
         at = now + timedelta(minutes=5)
         if match.group("at"):
@@ -1393,7 +1401,8 @@ class ObedienceTasks:
         if plan_extra_task(self._core, self.user_id, day, at, now) is None:
             return "You've already had your extra task today. One a day."
         return (f"Good. An extra task at {self._ports.local_clock(at)}: I'll ask whether you're alone, then it goes to Chaster. "
-                "It counts like any task: a photo, the vote, and the usual consequences if it isn't done.")
+                f"It counts like any task: a photo, the vote, and the usual consequences if it isn't done. Verified, it earns +{EXTRA_REWARD} "
+                "toward your next token.")
 
     def toy_command(self, user_id: str, text: str, now: datetime):
         """`run toy [minutes]`: the bot runs the Deep Diver for his assigned Deep Diver task. None when the message is not this request."""
@@ -1517,7 +1526,13 @@ class ObedienceTasks:
             self._update(row["id"], status="submitted", submitted_at=_iso(submitted) if submitted else None, review_status=status)
         if status == "verified":
             # Training and board tasks pay their own rewards, so they never draw a surprise.
-            surprise = (not row["catalog_key"].startswith(("training:", "board:", "kneel:"))) and self._rng.random() < SURPRISE_SHARE
+            own = not row["catalog_key"].startswith(("training:", "board:", "kneel:"))
+            if own and row.get("slot") == 1:              # the extra task he asked for (owner, 2026-12-02): a fixed reward
+                if self._close(row, "passed", "verified", now, text=f"Your extra task was verified. Good: +{EXTRA_REWARD} toward your next token.",
+                               surprise=EXTRA_REWARD):
+                    decision("obedience", "Extra task reward.", task=row["catalog_key"], reward=EXTRA_REWARD)
+                return 1
+            surprise = own and self._rng.random() < SURPRISE_SHARE
             text = ("Your task was verified. Good. And a surprise: +" + SURPRISE_REWARD + " toward your next token."
                     if surprise else "Your task was verified. Good.")
             if self._close(row, "passed", "verified", now, text=text, surprise=SURPRISE_REWARD if surprise else None) and surprise:

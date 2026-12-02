@@ -1271,3 +1271,35 @@ def test_claude_can_excuse_an_open_task(tmp_path) -> None:
     assert w.tasks.excuse(rid, "plans", reason="delivered late", now=w.due() + timedelta(minutes=5))
     assert (w.row()["status"], w.row()["outcome"]) == ("cancelled", "plans") and w.chaster.unassigned == 1 and w.failures == []
     assert not w.tasks.excuse(rid, "plans", reason="again", now=w.due() + timedelta(minutes=6))
+
+
+def test_the_extra_task_pays_a_fixed_reward(tmp_path) -> None:
+    """Owner, 2026-12-02 ("Earn task on request"): a verified extra task (slot 1) earns +0.10, never a surprise draw."""
+    from decimal import Decimal
+    from obedience.service import EXTRA_REWARD, get_surprise_rewards
+    w = World(tmp_path)
+    assert "+0.10 toward your next token" in World(tmp_path / "b").tasks.extra_task_command(U, "extra task at 18:30", MORNING)
+    w.tasks.tick(MORNING)
+    due = w.due()
+    w.start(due)
+    row = w.row()
+    with w.core.transaction() as tx:
+        tx.execute("UPDATE obedience_tasks SET slot = 1 WHERE id = ?", (row["id"],))
+    w.chaster.entries[row["task_id"]] = {"createdAt": (due + timedelta(minutes=20)).isoformat(), "peerVerification": {"status": "verified"}}
+    w.tasks.tick(due + timedelta(minutes=25))
+    with w.core.transaction() as tx:
+        done = dict(tx.fetch_one("SELECT status, surprise FROM obedience_tasks WHERE id = ?", (row["id"],)))
+    assert done == {"status": "passed", "surprise": EXTRA_REWARD}
+    with w.core.transaction() as tx:
+        note = tx.fetch_one("SELECT text FROM notifications WHERE dedupe_key LIKE 'obedience:decided:%'")
+    assert "extra task was verified" in note["text"] and "+0.10" in note["text"]
+    assert get_surprise_rewards(w.core, U, "2026-11-15T00:00", "2026-11-16T00:00") == Decimal("0.10")
+
+
+def test_no_extra_task_in_a_penalty_windows_first_day(tmp_path) -> None:
+    from dataclasses import replace
+    w = World(tmp_path)
+    w.tasks._ports = replace(w.tasks._ports, window_started=lambda: MORNING - timedelta(hours=3))
+    assert "first day" in w.tasks.extra_task_command(U, "extra task at 18:30", MORNING)
+    w.tasks._ports = replace(w.tasks._ports, window_started=lambda: MORNING - timedelta(hours=25))
+    assert w.tasks.extra_task_command(U, "extra task at 18:30", MORNING).startswith("Good.")

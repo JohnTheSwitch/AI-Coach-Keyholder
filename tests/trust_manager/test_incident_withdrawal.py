@@ -88,3 +88,32 @@ def test_the_conversation_is_told_a_withdrawn_incident_no_longer_counts(tmp_path
     assert get_recent_questions(core, "u", FIXED_TIME, local=local)[0]["stage"] == "counted"
     tm.withdraw_incident(incident.id, reason="test", now=FIXED_TIME)
     assert get_recent_questions(core, "u", FIXED_TIME, local=local)[0]["stage"] == "withdrawn"
+
+
+def test_no_lines_for_an_incident_withdrawn_before_its_warning_was_consumed(tmp_path) -> None:
+    """Live, 2026-12-02 06:25: incident.withdrawn was consumed before penalty_warning.recorded, and 20 lines were assigned for nothing."""
+    from lines.service import LineService
+    from tests.lines.test_lines import core as make_core
+    core = make_core(tmp_path)
+    lines = LineService(core, user_id="wearer")
+    with core.raw_connection() as conn:
+        conn.execute("INSERT INTO incident_withdrawals (incident_id, reason, withdrawn_at) VALUES ('inc-1', 'r', '2026-12-02T05:25:54Z')")
+        conn.commit()
+    assign(lines, core, "penalty_warning.recorded", incident="inc-1")
+    assert rows(core, "SELECT * FROM line_assignments") == [] and lines.open_lines("wearer") == 0
+
+
+def test_claude_can_drop_lines_of_a_withdrawn_incident_only(tmp_path) -> None:
+    """Live, 2026-12-02: `lines-drop-withdrawn` for the 20 lines assigned after their incident was withdrawn."""
+    from lines.service import LineService
+    from tests.lines.test_lines import core as make_core
+    core = make_core(tmp_path)
+    lines = LineService(core, user_id="wearer")
+    assign(lines, core, "penalty_warning.recorded", incident="inc-1")
+    line_id = rows(core, "SELECT id FROM line_assignments")[0]["id"]
+    assert lines.drop_withdrawn(line_id, now=NOW) is False                    # the incident still counts
+    with core.raw_connection() as conn:
+        conn.execute("INSERT INTO incident_withdrawals (incident_id, reason, withdrawn_at) VALUES ('inc-1', 'r', '2026-12-02T05:25:54Z')")
+        conn.commit()
+    assert lines.drop_withdrawn(line_id, now=NOW) is True and lines.open_lines("wearer") == 0
+    assert lines.drop_withdrawn(line_id, now=NOW) is False

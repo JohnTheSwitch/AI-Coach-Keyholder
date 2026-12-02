@@ -469,3 +469,36 @@ class TestTrainingStreakAndRaises:
         TestVerifiedTraining()._session(next_day, MON, "training:legs_a")
         logs(next_day, [("squat", 100, 18)])
         assert self._progress(next_day, TUE) == without_logs + Decimal("0.05")
+
+
+class TestCleanWeek:
+    """Owner, 2026-12-02 ("Clean-week bonus"): every 7th day in a row without an incident adds +0.30, repeating each clean week."""
+
+    def test_the_seventh_clean_day_pays_and_it_repeats(self, w) -> None:
+        from system.daily_evaluation import CLEAN_WEEK_BONUS, CLEAN_WEEK_FROM, DayFacts
+        days = {n: CLEAN_WEEK_FROM + timedelta(days=n - 1) for n in (6, 7, 8, 14)}
+        assert [w.task._facts(days[n]).clean_week for n in (6, 7, 8, 14)] == [False, True, False, True]
+        assert DayFacts(goals_assigned=0, goals_met=0, check_ins_due=0, check_ins_ok=0, violations=0, clean_week=True).training_bonus == CLEAN_WEEK_BONUS
+
+    def test_an_incident_restarts_the_run(self, w) -> None:
+        from system.daily_evaluation import CLEAN_WEEK_FROM
+        TestOwnerRules20261113()._incident(w, at=local(CLEAN_WEEK_FROM + timedelta(days=2), 12))      # day 3 of the run
+        assert w.task._facts(CLEAN_WEEK_FROM + timedelta(days=2)).clean_week is False
+        assert w.task._facts(CLEAN_WEEK_FROM + timedelta(days=6)).clean_week is False                # would have been the 7th
+        assert w.task._facts(CLEAN_WEEK_FROM + timedelta(days=9)).clean_week is True                 # 7 days after the incident's day
+
+    def test_days_before_the_decision_never_pay(self, w) -> None:
+        assert w.task._facts(MON).clean_week is False
+
+
+class TestSleepBonus:
+    """Owner, 2026-12-02 ("how good the sleep was"): 7 h asleep +0.08, 6 h +0.04, less or no data nothing."""
+
+    def test_the_night_before_the_day_counts(self, w) -> None:
+        from system.daily_evaluation import GOOD_SLEEP_BONUS
+        for d, hours in ((MON, 7.4), (TUE, 6.2), (WED, 5.1)):
+            with w.core.transaction() as tx:
+                tx.execute("INSERT INTO health_sleep (user_id, night_date, asleep_hours, received_at) VALUES (?, ?, ?, ?)",
+                           (U, d.isoformat(), hours, iso(local(d, 8))))
+        assert [w.task._facts(d).sleep for d in (MON, TUE, WED)] == [GOOD_SLEEP_BONUS, GOOD_SLEEP_BONUS / 2, Decimal(0)]
+        assert w.task._facts(WED + timedelta(days=1)).sleep == Decimal(0)              # no data, no bonus

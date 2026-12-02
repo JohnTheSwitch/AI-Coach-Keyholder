@@ -53,6 +53,14 @@ TRAINING_BONUS = {"full": Decimal("0.15"), "short": Decimal("0.08")}     # owner
 WEEK_BONUS = Decimal("0.10")            # owner, 2026-11-15: every planned session of the week verified (paid on Sunday)
 RAISE_BONUS = Decimal("0.05")           # owner, 2026-11-15: each weight increase earned through `log`
 RAISE_BONUS_MAX = Decimal("0.10")       # a day's cap for raises
+# Owner, 2026-12-02 ("Clean-week bonus"): every 7th day in a row without a confirmed incident (any domain) adds this, and it repeats each
+# clean week. Runs count from CLEAN_WEEK_FROM at the earliest (nothing before the decision pays).
+CLEAN_WEEK_BONUS = Decimal("0.30")
+CLEAN_WEEK_FROM = date(2026, 12, 2)
+# Owner, 2026-12-02 ("With the bedtime we could do how good the sleep was"): the night that ended on the day, from the Apple Watch (health_data),
+# scored by hours asleep: at least 7 h adds GOOD_SLEEP_BONUS, at least 6 h half of it, less (or no data) nothing.
+GOOD_SLEEP_HOURS, OK_SLEEP_HOURS = 7.0, 6.0
+GOOD_SLEEP_BONUS = Decimal("0.08")
 _CHECK_IN_CONCLUDED = ("answered", "answered_uncertain", "insufficient", "missed")
 # Its misses already spoil their own day; the incident itself is created the next morning (owner, 2026-11-13: no double count).
 _NOT_A_DAY_VIOLATION = frozenset({"CHECKIN_REPEATED_NONCOMPLIANCE"})
@@ -74,11 +82,14 @@ class DayFacts:
     cost: Decimal = Decimal(0)    # B7 (owner, 2026-11-16): accepted temptations that day, taken off the pool (never below 0)
     board: Decimal = Decimal(0)   # P1 (owner, 2026-11-15): rewards of task-board tasks verified that day
     edge: Decimal = Decimal(0)    # owner, 2026-11-28: edging during a release session that day (+0.05, the bot ran the toy)
+    clean_week: bool = False      # owner, 2026-12-02: this day completes 7 (14, 21 ...) days in a row without an incident
+    sleep: Decimal = Decimal(0)   # owner, 2026-12-02: the night's sleep bonus
 
     @property
     def training_bonus(self) -> Decimal:
         return (TRAINING_BONUS["full"] * self.training_full + TRAINING_BONUS["short"] * self.training_short
-                + (WEEK_BONUS if self.week_complete else Decimal(0)) + min(RAISE_BONUS * self.raises, RAISE_BONUS_MAX) + self.board + self.surprise + self.edge)
+                + (WEEK_BONUS if self.week_complete else Decimal(0)) + min(RAISE_BONUS * self.raises, RAISE_BONUS_MAX) + self.board + self.surprise + self.edge
+                + (CLEAN_WEEK_BONUS if self.clean_week else Decimal(0)) + self.sleep)
 
 
 def get_daily_evaluations(core: CoreDatabase, user_id: str, start: date, end: date) -> list[dict]:
@@ -165,7 +176,31 @@ class DailyEvaluationTask:
             week_complete=self._week_complete(day), raises=self._raises(lo, hi) if training or self._trained_before(day) else 0,
             # raises only with a verified session that day, or the day before (bug fix 2026-11-16: sets are often logged the next day)
             board=self._board(lo, hi), surprise=self._surprise(lo, hi), cost=self._cost(lo, hi), edge=self._edge(lo, hi),
+            clean_week=not day_incidents and self._clean_week(day, end), sleep=self._sleep(day),
         )
+
+    def _sleep(self, day: date) -> Decimal:
+        try:
+            from health_data.service import get_sleep_hours
+            hours = get_sleep_hours(self._core, self._user, day.isoformat())
+        except Exception:
+            logger.exception("Sleep could not be read; the day counts without it.")
+            return Decimal(0)
+        if hours is None:
+            return Decimal(0)
+        return GOOD_SLEEP_BONUS if hours >= GOOD_SLEEP_HOURS else (GOOD_SLEEP_BONUS / 2 if hours >= OK_SLEEP_HOURS else Decimal(0))
+
+    def _clean_week(self, day: date, end: datetime) -> bool:
+        """Owner, 2026-12-02: `day` is the 7th, 14th, ... day of a run without a confirmed incident (any domain; the repeated-misses one aside,
+        as for the day itself). The run starts the day after the latest incident, and never before CLEAN_WEEK_FROM."""
+        if day < CLEAN_WEEK_FROM:
+            return False
+        start = self._cfg.to_utc(CLEAN_WEEK_FROM, time(0, 0))
+        last = max((self._cfg.local(c.created_at).date() for c in self._trust.get_confirmed_incidents_since(start)
+                    if c.created_at < end and c.rule_group_id not in _NOT_A_DAY_VIOLATION), default=None)
+        run_start = CLEAN_WEEK_FROM if last is None else max(CLEAN_WEEK_FROM, last + timedelta(days=1))
+        length = (day - run_start).days + 1
+        return length > 0 and length % 7 == 0
 
     def _edge(self, lo: str, hi: str) -> Decimal:
         try:
