@@ -1681,7 +1681,8 @@ def main() -> None:
         bot.claude_ops_loop = build_claude_ops(
             core, owner_user_id=config.owner_user_id, obedience=obedience, signals=detectors.signals,
             trust_manager=TrustManager(config.db_path, core=core), penalty_engine=_mpe(core),
-            honesty_domain=getattr(config, "honesty_trust_domain", None) or "honesty").loop(clock)
+            honesty_domain=getattr(config, "honesty_trust_domain", None) or "honesty",
+            exemptions=getattr(bot, "exemptions", None)).loop(clock)
         logger.info("Claude commands are active: `cli claude run` queues them, the bot carries them out every 30 s.")
     except Exception:
         logger.exception("Claude commands could not be set up; NOT active.")

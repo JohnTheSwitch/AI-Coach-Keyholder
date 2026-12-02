@@ -506,6 +506,22 @@ class ExemptionService:
         text_out, actions = self._rule(ident, now)
         return OutgoingMessage(text=text_out, actions=actions)
 
+    def void_decline(self, exemption_id: str, *, reason: str, now: datetime) -> bool:
+        """Owner, 2026-12-01 (claude_ops `exemption-void`): a judge's decline that rested on a system error (live: a confession glued onto the
+        request as its reason) stops counting as an earlier decline, so the next request is judged fresh, not as an appeal. The row stays,
+        marked; nothing is approved by this."""
+        note = f" [voided by Claude: {(reason or '').strip()[:200]}]"
+
+        def write(tx: Transaction, _s: object) -> bool:
+            done = tx.execute("UPDATE wear_exemptions SET decided_by = 'judge_voided', verdict_reason = COALESCE(verdict_reason, '') || ? "
+                              "WHERE id = ? AND status = 'declined' AND decided_by = 'judge'", (note, exemption_id)).rowcount == 1
+            if done:
+                write_event(tx, DomainEvent(event_type="exemptions.decline_voided", source_module="exemptions", occurred_at=now,
+                                            payload={"exemption_id": exemption_id, "reason": reason}))
+            return done
+
+        return bool(apply_transition(self._core, write=write))
+
     def _declined_lately(self, row, now: datetime) -> list[str]:
         """The reasons of this wearer's requests the judge declined in the last day, oldest first: each new request is an appeal against them."""
         with self._core.transaction() as tx:

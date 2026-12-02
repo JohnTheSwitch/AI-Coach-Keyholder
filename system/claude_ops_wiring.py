@@ -22,8 +22,15 @@ def _day(value: str) -> date:
 
 
 def build_claude_ops(core, *, owner_user_id: str, obedience=None, signals=None, trust_manager=None, penalty_engine=None,
-                     honesty_domain: str = "honesty") -> ClaudeOps:
+                     honesty_domain: str = "honesty", exemptions=None) -> ClaudeOps:
     handlers = {}
+
+    if exemptions is not None:
+        def exemption_void(args, reason, now):
+            if not exemptions.void_decline(str(args["exemption_id"]), reason=reason, now=now):
+                raise CommandRefused("no judge's decline with that id")
+            return f"decline {args['exemption_id']} voided"
+        handlers["exemption-void"] = exemption_void
 
     def note(args: dict, reason: str, now: datetime) -> str:
         from infrastructure.database import apply_transition

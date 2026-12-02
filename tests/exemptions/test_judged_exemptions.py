@@ -310,3 +310,16 @@ class TestTheReasonHeAlreadyGave:
         ident = card.actions[0].action_id.split(":")[2]
         reply = w.dm.press(discord_user_id=WEARER_DISCORD, action=card.actions[0].action_id.split(":")[1], ident=ident)
         assert "approved" in reply.text.lower() and not w.service.awaiting_reason(WEARER)
+
+
+def test_a_voided_decline_no_longer_makes_the_next_request_an_appeal(tmp_path) -> None:
+    """Owner, 2026-12-01 (claude_ops `exemption-void`): live, a decline that rested on a glued-on confession made the clean request an
+    appeal with "nothing new". Voided, the next request is judged fresh by the model."""
+    w = world(tmp_path, DECLINE)
+    first, _ = ask(w)
+    w.service.give_reason(WEARER, "I want a break.", w.at)
+    assert w.service.void_decline(first, reason="system error", now=w.at)
+    assert not w.service.void_decline(first, reason="again", now=w.at)
+    ask(w)
+    w.service.give_reason(WEARER, "Please, I really want a break.", w.at)
+    assert len(w.model.prompts) == 2                                     # judged by the model, not refused as an appeal by code
