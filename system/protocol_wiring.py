@@ -19,8 +19,10 @@ def window_left_hours_for(core):
     penalties = make_penalty_engine(core)
 
     def left(now):
+        # Live, 2026-12-02 06:25: an exemption's pause read as "no window" and sent "Window's over. Good boy" mid-window. A paused
+        # (frozen) window is still the window: the praise, temptations and the address all wait for its real end.
         window = penalties.get_active_or_frozen_penalty_window()
-        if window is None or window.status is not PenaltyWindowStatus.ACTIVE:
+        if window is None or window.status not in (PenaltyWindowStatus.ACTIVE, PenaltyWindowStatus.FROZEN):
             return None
         return remaining_active_hours(window, now)
 

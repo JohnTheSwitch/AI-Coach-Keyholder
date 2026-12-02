@@ -187,6 +187,14 @@ class TestExemption:
         w.cycle(at + timedelta(hours=2))
         assert w.transport.calls == calls and w.window().status.value == "active"
 
+    def test_a_paused_window_is_still_a_window_for_the_protocol(self, tmp_path) -> None:
+        """Live, 2026-12-02 06:25: the exemption's pause sent "Window's over. Good boy" mid-window."""
+        from system.protocol_wiring import window_left_hours_for
+        w = World(tmp_path)
+        window, at = self._exempt(w)
+        left = window_left_hours_for(w.core)(at + timedelta(hours=3))
+        assert w.window().status.value == "frozen" and left is not None and left > 0
+
     def test_an_emergency_override_queues_nothing(self, tmp_path) -> None:
         w = World(tmp_path)
         window = w.open_window()
