@@ -9,9 +9,13 @@ The Rules Engine's part in a Penalty Window (v0.39 Phase J2): it RECORDS STATE a
 - the barrier intents (`penalty_barrier_intents`): what SHOULD happen on Chaster. `chaster_execution/penalty_barrier.py` carries them out.
 
     penalty_window.started                      -> hold on, intent freeze
-    penalty_window.frozen (approved exemption)  -> intent unfreeze: an approved exemption takes precedence and releases the lock (philosophy 3.6)
-    penalty_window.resumed (after an exemption) -> intent freeze
+    penalty_window.frozen (approved exemption)  -> nothing: the lock stays frozen (owner, 2026-12-02, below)
+    penalty_window.resumed (after an exemption) -> intent freeze, only after an old-style `exemption_started` unfreeze
     penalty_window.completed                    -> hold off, intent unfreeze (executed only if this window raised the barrier)
+
+Owner, 2026-12-02 ("all it was needed for the wear exemption was trigger the hygiene opening that is in chaster, no unfreezing the lock"): an
+approved exemption opens the lock through Chaster's temporary opening (exemptions/service.py), which works on a frozen lock. Lifting the freeze
+as well only let the Chaster timer run while he was out, so an exemption no longer touches the barrier. The window's own pause is unchanged.
 
 A pause for an Emergency Override queues nothing: that path stays entirely outside this mechanism. The handlers run inside consume_event()'s
 transaction, read only their own event's payload and this module's tables, and are idempotent on the event id.
@@ -44,8 +48,7 @@ def on_window_started(tx: Transaction, event: ClaimedDomainEvent) -> None:
 
 
 def on_window_frozen(tx: Transaction, event: ClaimedDomainEvent) -> None:
-    if event.payload.get("reason") in EXEMPTION_REASONS:
-        _intent(tx, event, "unfreeze", "exemption_started")
+    """An exemption's pause leaves Chaster's freeze in place (owner, 2026-12-02): the temporary opening is the release."""
 
 
 def on_window_resumed(tx: Transaction, event: ClaimedDomainEvent) -> None:

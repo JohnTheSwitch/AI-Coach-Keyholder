@@ -211,7 +211,7 @@ class TestDecision:
 
 
 class TestEndToEnd:
-    def test_submission_pauses_the_window_and_unfreezes_the_lock(self, tmp_path) -> None:
+    def test_submission_pauses_the_window_and_leaves_the_lock_frozen(self, tmp_path) -> None:
         w = World(tmp_path)
         window = w.open_window()
         assert w.transport.calls == [(LOCK, True)]
@@ -221,8 +221,8 @@ class TestEndToEnd:
         assert w.approve(ident).text.startswith("Approved")
         assert w.window().status.value == "frozen"                                    # paused at once
         w.run(at)
-        assert w.transport.calls[-1] == (LOCK, False)
-        assert w.intents()[-1] == ("unfreeze", "exemption_started", "executed")
+        assert w.transport.calls == [(LOCK, True)]                                    # owner, 2026-12-02: no unfreeze, the opening releases
+        assert w.intents()[-1] == ("freeze", "window_started", "executed")
         assert PenaltyHold(w.core).is_active()                                        # redemption stays blocked: only the timer pauses
         assert window.id == w.window().id
 
@@ -252,7 +252,7 @@ class TestEndToEnd:
         window = w.window()
         assert window.status.value == "active" and window.accumulated_active_hours == before and window.active_period_started_at == later
 
-    def test_expiry_ends_it_and_raises_the_barrier_again(self, tmp_path) -> None:
+    def test_expiry_ends_it_and_the_barrier_stays(self, tmp_path) -> None:
         w = World(tmp_path)
         w.open_window()
         w.lock["isFrozen"] = True
@@ -262,7 +262,7 @@ class TestEndToEnd:
         w.lock["isFrozen"] = False
         w.run(at + timedelta(hours=6))
         assert w.exemption()["status"] == "ended" and w.exemption()["end_reason"] == "expired"
-        assert w.transport.calls[-1] == (LOCK, True) and w.intents()[-1] == ("freeze", "exemption_ended", "executed")
+        assert w.transport.calls == [(LOCK, True)] and w.intents()[-1] == ("freeze", "window_started", "executed")   # it never left
         assert len(w.notices("exemption_ended")) == 1
 
     def test_im_back_ends_it_early(self, tmp_path) -> None:
@@ -302,7 +302,7 @@ class TestEndToEnd:
         assert len(w.q("SELECT * FROM freeze_periods WHERE reason = 'temporary_wear_exemption'")) == 1
 
     def test_a_halt_keeps_the_intent_queued(self, tmp_path) -> None:
-        """The runtime halt still rules: nothing reaches Chaster, and the unfreeze waits."""
+        """The runtime halt still rules: nothing reaches Chaster (and since 2026-12-02 an exemption queues no unfreeze at all)."""
         w = World(tmp_path)
         w.open_window()
         calls = len(w.transport.calls)
@@ -311,7 +311,8 @@ class TestEndToEnd:
         at = NOW + timedelta(hours=1)
         w.approve(w.request(at=at))
         w.run(at)
-        assert len(w.transport.calls) == calls and w.intents()[-1][2] == "pending" and w.window().status.value == "frozen"
+        assert len(w.transport.calls) == calls and w.window().status.value == "frozen"
+        assert not [i for i in w.intents() if i[0] == "unfreeze"]
 
     def test_a_barrier_that_is_off_never_calls_chaster(self, tmp_path) -> None:
         w = World(tmp_path, enabled=False)

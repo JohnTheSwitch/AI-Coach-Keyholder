@@ -172,19 +172,20 @@ class TestExemption:
         w.cycle(at)
         return window, at
 
-    def test_an_approved_exemption_releases_the_lock_and_pauses_the_window(self, tmp_path) -> None:
+    def test_an_approved_exemption_pauses_the_window_and_leaves_the_lock_frozen(self, tmp_path) -> None:
+        """Owner, 2026-12-02: the temporary opening releases him; the freeze stays."""
         w = World(tmp_path)
         window, _ = self._exempt(w)
-        assert w.transport.calls[-1] == (LOCK, False) and w.intents()[-1] == ("unfreeze", "exemption_started", "executed")
+        assert (LOCK, False) not in w.transport.calls and w.intents()[-1][1] == "window_started"
         assert w.window().status.value == "frozen" and PenaltyHold(w.core).is_active()          # paused, redemption still blocked
 
-    def test_the_end_of_an_exemption_freezes_again(self, tmp_path) -> None:
+    def test_the_end_of_an_exemption_sends_nothing(self, tmp_path) -> None:
         w = World(tmp_path)
         window, at = self._exempt(w)
-        w.lock["isFrozen"] = False
+        calls = list(w.transport.calls)
         make_penalty_engine(w.core).resume(window.id, FreezeReason.TEMPORARY_WEAR_EXEMPTION, now=at + timedelta(hours=2))
         w.cycle(at + timedelta(hours=2))
-        assert w.transport.calls[-1] == (LOCK, True) and w.intents()[-1] == ("freeze", "exemption_ended", "executed")
+        assert w.transport.calls == calls and w.window().status.value == "active"
 
     def test_an_emergency_override_queues_nothing(self, tmp_path) -> None:
         w = World(tmp_path)
