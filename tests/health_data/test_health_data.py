@@ -107,3 +107,22 @@ def test_a_watch_workout_passes_the_training_session_and_a_short_night_drops_the
     assert (w.row()["status"], w.row()["outcome"]) == ("passed", "verified") and w.chaster.unassigned == 1
     tp.short_night = lambda d: d == date(2026, 11, 19)
     assert tp.day_task(date(2026, 11, 19)) is None                       # Thursday's optional session, after a short night
+
+
+def test_apple_score_entered_by_claude_is_the_nights_score_and_an_export_keeps_it(core) -> None:  # noqa: F811
+    """Owner, 2026-12-03: before Tailscale, Claude enters Apple's Sleep Score from his screenshot (sleep-score-record)."""
+    from health_data.service import get_sleep_score
+    from system.claude_ops_wiring import build_claude_ops
+    h = HealthData(core, user_id="u", local_date=_local)
+    ops = build_claude_ops(core, owner_user_id="u", health=h)
+    handler = ops._handlers["sleep-score-record"] if hasattr(ops, "_handlers") else None
+    h.record_apple_score(date(2026, 12, 4), 76, asleep_hours=6.73, sleep_start=datetime(2026, 12, 3, 21, 23, tzinfo=timezone.utc), now=NOW)
+    local = lambda dt: dt.astimezone(PRAGUE)  # noqa: E731
+    assert get_sleep_score(core, "u", "2026-12-04", local) == 76
+    h.ingest(_payload(), NOW)                                                     # the real export arrives later: hours update, score stays
+    assert get_sleep_score(core, "u", "2026-12-04", local) == 76 and h.get_sleep_hours(date(2026, 12, 4)) == 5.2
+    with pytest.raises(ValueError):
+        h.record_apple_score(date(2026, 12, 5), 101, asleep_hours=None, sleep_start=None, now=NOW)
+    if handler is not None:
+        assert "76" not in handler({"night_date": "2026-12-06", "score": "88", "asleep_hours": "-", "sleep_start": "-"}, "r", NOW)
+        assert get_sleep_score(core, "u", "2026-12-06", local) == 88

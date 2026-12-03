@@ -54,6 +54,9 @@ COMMANDS: dict[str, Command] = {c.name: c for c in (
     Command("training-correct", ("date", "session"), False, "Record a leg day as the other leg session (legs_a / legs_b)."),
     Command("penalty-window-end", (), True, "End the running Penalty Window now."),
     Command("lines-drop-withdrawn", ("assignment_id",), True, "Drop open lines whose incident was withdrawn (they should never have been assigned)."),
+    Command("sleep-score-record", ("night_date", "score", "asleep_hours", "sleep_start"), True,
+            "Apple's Sleep Score for the night that ended on night_date, read from his screenshot (asleep_hours e.g. 6.73; sleep_start ISO "
+            "with offset, e.g. 2026-12-02T22:23+01:00, or '-')."),
     Command("exemption-void", ("exemption_id",), True, "A judge's exemption decline that rested on a system error no longer counts: the next request is judged fresh."),
 )}
 

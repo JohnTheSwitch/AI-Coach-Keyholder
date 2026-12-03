@@ -22,8 +22,29 @@ def _day(value: str) -> date:
 
 
 def build_claude_ops(core, *, owner_user_id: str, obedience=None, signals=None, trust_manager=None, penalty_engine=None,
-                     honesty_domain: str = "honesty", exemptions=None, lines=None) -> ClaudeOps:
+                     honesty_domain: str = "honesty", exemptions=None, lines=None, health=None) -> ClaudeOps:
     handlers = {}
+
+    if health is not None:
+        def sleep_score_record(args, reason, now):
+            from datetime import timezone
+            night = _day(args["night_date"])
+            try:
+                score = int(str(args["score"]).strip())
+                hours = None if str(args["asleep_hours"]).strip() in ("", "-") else float(str(args["asleep_hours"]).strip())
+                raw = str(args["sleep_start"]).strip()
+                start = None if raw in ("", "-") else datetime.fromisoformat(raw)
+            except ValueError as exc:
+                raise CommandRefused(f"not understood: {exc}") from exc
+            if start is not None and start.tzinfo is None:
+                raise CommandRefused("sleep_start needs its UTC offset, e.g. +01:00")
+            try:
+                health.record_apple_score(night, score, asleep_hours=hours,
+                                          sleep_start=None if start is None else start.astimezone(timezone.utc), now=now)
+            except ValueError as exc:
+                raise CommandRefused(str(exc)) from exc
+            return f"sleep score {score} recorded for the night ending {night.isoformat()}"
+        handlers["sleep-score-record"] = sleep_score_record
 
     if lines is not None:
         def lines_drop_withdrawn(args, reason, now):

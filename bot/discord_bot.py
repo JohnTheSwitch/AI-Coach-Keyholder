@@ -209,6 +209,7 @@ class CoachKeyholderBot(discord.Client):
         self.task_board_loop = None              # task_board.service.TaskBoard.loop: the weekly task board (P1, owner 2026-11-15)
         self.obedience_loop = None               # obedience.service.ObedienceTasks.loop coroutine: daily obedience tasks (Q4b)
         self.claude_ops_loop = None              # claude_ops.service.ClaudeOps.loop: Claude's queued commands (owner, 2026-12-01)
+        self.health_data = None                  # health_data.service.HealthData (owner, 2026-12-03: Claude enters Apple's Sleep Score)
         self.health_receiver = None              # health_data.receiver.HealthReceiver: Apple Health over Tailscale (owner, 2026-12-01)
         self._extension_guard_task: asyncio.Task | None = None
         self.dm_actions: dict = {}               # scope -> facade behind bot.action_buttons.DmActionButton
@@ -1660,6 +1661,7 @@ def main() -> None:
             from health_data.receiver import HealthReceiver, ensure_token, tailscale_ipv4
             from health_data.service import HealthData
             health = HealthData(core, user_id=obedience.user_id, local_date=obedience._ports.today)
+            bot.health_data = health
             obedience.training_proof = health.get_training_proof
             if getattr(obedience, "training", None) is not None:
                 obedience.training.short_night = health.short_night
@@ -1682,7 +1684,8 @@ def main() -> None:
             core, owner_user_id=config.owner_user_id, obedience=obedience, signals=detectors.signals,
             trust_manager=TrustManager(config.db_path, core=core), penalty_engine=_mpe(core),
             honesty_domain=getattr(config, "honesty_trust_domain", None) or "honesty",
-            exemptions=getattr(bot, "exemptions", None), lines=getattr(application_service, "lines", None)).loop(clock)
+            exemptions=getattr(bot, "exemptions", None), lines=getattr(application_service, "lines", None),
+            health=getattr(bot, "health_data", None)).loop(clock)
         logger.info("Claude commands are active: `cli claude run` queues them, the bot carries them out every 30 s.")
     except Exception:
         logger.exception("Claude commands could not be set up; NOT active.")

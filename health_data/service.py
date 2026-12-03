@@ -69,7 +69,12 @@ def get_sleep_score(core: CoreDatabase, user_id: str, night_date: str, local: Ca
     from infrastructure.time_format import parse_iso
     with core.transaction() as tx:
         row = tx.fetch_one("SELECT * FROM health_sleep WHERE user_id = ? AND night_date = ?", (user_id, night_date))
-        if row is None or row["asleep_hours"] is None:
+        if row is None:
+            return None
+        # Owner, 2026-12-03: Apple's own score, entered by Claude from his screenshot, is the night's score when present.
+        if "apple_score" in row.keys() and row["apple_score"] is not None:
+            return int(row["apple_score"])
+        if row["asleep_hours"] is None:
             return None
         before = tx.fetch_all("SELECT sleep_start FROM health_sleep WHERE user_id = ? AND night_date < ? AND sleep_start IS NOT NULL "
                               "ORDER BY night_date DESC LIMIT ?", (user_id, night_date, BEDTIME_HISTORY_NIGHTS))
@@ -173,6 +178,26 @@ class HealthData:
             apply_transition(self._core, write=write)
         decision("health_data", "Health data received.", nights=len(nights), workouts=len(workouts), skipped=skipped)
         return {"nights": len(nights), "workouts": len(workouts), "skipped": skipped}
+
+    def record_apple_score(self, night_date: date, score: int, *, asleep_hours: float | None, sleep_start: datetime | None,
+                           now: datetime) -> None:
+        """Claude's `sleep-score-record` (owner, 2026-12-03, before Tailscale is set up): Apple's Sleep Score for the night that ended on
+        `night_date`, read from his screenshot. Hours and bedtime fill in only what no export sent; a later export keeps the score."""
+        if not 0 <= int(score) <= 100:
+            raise ValueError("a sleep score is 0..100")
+        if asleep_hours is not None and not 0 <= float(asleep_hours) <= 24:
+            raise ValueError("hours asleep are 0..24")
+
+        def write(tx: Transaction, _s: object) -> None:
+            tx.execute("INSERT INTO health_sleep (user_id, night_date, asleep_hours, sleep_start, source, received_at, apple_score) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, night_date) DO UPDATE SET apple_score = excluded.apple_score, "
+                       "asleep_hours = COALESCE(health_sleep.asleep_hours, excluded.asleep_hours), "
+                       "sleep_start = COALESCE(health_sleep.sleep_start, excluded.sleep_start)",
+                       (self.user_id, night_date.isoformat(), None if asleep_hours is None else round(float(asleep_hours), 2),
+                        _iso(sleep_start) if sleep_start else None, "Apple Sleep Score (screenshot, entered by Claude)", _iso(now), int(score)))
+
+        apply_transition(self._core, write=write)
+        decision("health_data", "Apple Sleep Score entered by Claude.", night_date=night_date.isoformat(), score=int(score))
 
     def _night(self, entry) -> dict | None:
         if not isinstance(entry, dict):
