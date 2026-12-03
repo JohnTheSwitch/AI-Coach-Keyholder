@@ -57,9 +57,10 @@ RAISE_BONUS_MAX = Decimal("0.10")       # a day's cap for raises
 # clean week. Runs count from CLEAN_WEEK_FROM at the earliest (nothing before the decision pays).
 CLEAN_WEEK_BONUS = Decimal("0.30")
 CLEAN_WEEK_FROM = date(2026, 12, 2)
-# Owner, 2026-12-02 ("With the bedtime we could do how good the sleep was"): the night that ended on the day, from the Apple Watch (health_data),
-# scored by hours asleep: at least 7 h adds GOOD_SLEEP_BONUS, at least 6 h half of it, less (or no data) nothing.
-GOOD_SLEEP_HOURS, OK_SLEEP_HOURS = 7.0, 6.0
+# Owner, 2026-12-02 ("With the bedtime we could do how good the sleep was"; then his Apple Watch "Sleep Score"): the night that ended on the
+# day, scored like Apple's (health_data.sleep_score: duration 50, bedtime 30, interruptions 20). "High" (85+) adds GOOD_SLEEP_BONUS, "OK" (70+)
+# half of it, lower (or no data) nothing.
+HIGH_SLEEP_SCORE, OK_SLEEP_SCORE = 85, 70
 GOOD_SLEEP_BONUS = Decimal("0.08")
 _CHECK_IN_CONCLUDED = ("answered", "answered_uncertain", "insufficient", "missed")
 # Its misses already spoil their own day; the incident itself is created the next morning (owner, 2026-11-13: no double count).
@@ -181,14 +182,14 @@ class DailyEvaluationTask:
 
     def _sleep(self, day: date) -> Decimal:
         try:
-            from health_data.service import get_sleep_hours
-            hours = get_sleep_hours(self._core, self._user, day.isoformat())
+            from health_data.service import get_sleep_score
+            score = get_sleep_score(self._core, self._user, day.isoformat(), self._cfg.local)
         except Exception:
             logger.exception("Sleep could not be read; the day counts without it.")
             return Decimal(0)
-        if hours is None:
+        if score is None:
             return Decimal(0)
-        return GOOD_SLEEP_BONUS if hours >= GOOD_SLEEP_HOURS else (GOOD_SLEEP_BONUS / 2 if hours >= OK_SLEEP_HOURS else Decimal(0))
+        return GOOD_SLEEP_BONUS if score >= HIGH_SLEEP_SCORE else (GOOD_SLEEP_BONUS / 2 if score >= OK_SLEEP_SCORE else Decimal(0))
 
     def _clean_week(self, day: date, end: datetime) -> bool:
         """Owner, 2026-12-02: `day` is the 7th, 14th, ... day of a run without a confirmed incident (any domain; the repeated-misses one aside,

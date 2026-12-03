@@ -492,13 +492,26 @@ class TestCleanWeek:
 
 
 class TestSleepBonus:
-    """Owner, 2026-12-02 ("how good the sleep was"): 7 h asleep +0.08, 6 h +0.04, less or no data nothing."""
+    """Owner, 2026-12-02 (his Apple Watch "Sleep Score"): scored like Apple's; High (85+) +0.08, OK (70+) +0.04, lower or no data nothing."""
+
+    def test_his_night_of_1_december_scores_about_like_apple(self) -> None:
+        from datetime import datetime as dt
+        from health_data.service import sleep_score
+        usual = [dt(2026, 11, d, 23, 45) for d in range(18, 30)]
+        assert 78 <= sleep_score(6 + 41 / 60, bedtime=dt(2026, 12, 1, 23, 29), usual=usual, awake_hours=0.25) <= 84   # Apple: 80
+        assert sleep_score(8.0, bedtime=dt(2026, 12, 1, 23, 40), usual=usual, awake_hours=0.1) == 100
+        assert sleep_score(8.0, bedtime=dt(2026, 12, 2, 1, 45), usual=usual, awake_hours=0.1) == 70          # 2 h late: no bedtime points
+        assert sleep_score(6.0) == 50                                                                        # only what is known counts
 
     def test_the_night_before_the_day_counts(self, w) -> None:
         from system.daily_evaluation import GOOD_SLEEP_BONUS
-        for d, hours in ((MON, 7.4), (TUE, 6.2), (WED, 5.1)):
+        for n, d in enumerate((date(2026, 10, 5) + timedelta(days=k) for k in range(5))):
             with w.core.transaction() as tx:
-                tx.execute("INSERT INTO health_sleep (user_id, night_date, asleep_hours, received_at) VALUES (?, ?, ?, ?)",
-                           (U, d.isoformat(), hours, iso(local(d, 8))))
+                tx.execute("INSERT INTO health_sleep (user_id, night_date, asleep_hours, sleep_start, received_at) VALUES (?, ?, 7.5, ?, ?)",
+                           (U, d.isoformat(), iso(local(d - timedelta(days=1), 23, 30)), iso(local(d, 8))))
+        for d, hours, awake in ((MON, 7.6, 0.1), (TUE, 6.7, 0.25), (WED, 5.1, 0.5)):
+            with w.core.transaction() as tx:
+                tx.execute("INSERT INTO health_sleep (user_id, night_date, asleep_hours, awake_hours, sleep_start, received_at) VALUES (?, ?, ?, ?, ?, ?)",
+                           (U, d.isoformat(), hours, awake, iso(local(d - timedelta(days=1), 23, 35)), iso(local(d, 8))))
         assert [w.task._facts(d).sleep for d in (MON, TUE, WED)] == [GOOD_SLEEP_BONUS, GOOD_SLEEP_BONUS / 2, Decimal(0)]
         assert w.task._facts(WED + timedelta(days=1)).sleep == Decimal(0)              # no data, no bonus

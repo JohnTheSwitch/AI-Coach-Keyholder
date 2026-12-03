@@ -25,13 +25,59 @@ from infrastructure.time_format import iso as _iso
 
 logger = logging.getLogger("ai_coach_keyholder.health_data")
 
-__all__ = ["HealthData", "get_sleep_hours", "parse_hae_date", "is_training_proof", "SHORT_NIGHT_HOURS", "STRENGTH_NAMES", "MIN_PROOF_MINUTES", "MIN_PROOF_AVG_HR"]
+__all__ = ["HealthData", "get_sleep_hours", "get_sleep_score", "sleep_score", "parse_hae_date", "is_training_proof", "SHORT_NIGHT_HOURS", "STRENGTH_NAMES", "MIN_PROOF_MINUTES", "MIN_PROOF_AVG_HR"]
 
 SHORT_NIGHT_HOURS = 6.0          # owner, 2026-12-01 ("Sleep-aware days"): a night under this is a short night
 STRENGTH_NAMES = ("strength", "core training", "high intensity interval", "cross training", "mixed cardio")
 MIN_PROOF_MINUTES = 30.0         # a session is at least this long
 MIN_PROOF_AVG_HR = 85.0          # and the heart worked (a watch left running on the desk sits near resting)
 MAX_WORKOUTS_PER_POST = 500
+
+
+# Owner, 2026-12-02 (his Apple Watch "Sleep Score": duration 50, bedtime 30, interruptions 20; "OK" 70+, "High" 85+): the same three parts from
+# what Health Auto Export sends. Close to Apple's number, not the same: Apple's own score is not in the export.
+SCORE_FULL_HOURS, SCORE_ZERO_HOURS = 8.0, 4.0        # duration: 0 points at 4 h asleep, all 50 at 8 h
+BEDTIME_FREE_MIN, BEDTIME_ZERO_MIN = 30.0, 120.0     # bedtime: all 30 within 30 min of his usual bedtime, 0 from 2 h off
+AWAKE_FREE_MIN, AWAKE_ZERO_MIN = 10.0, 70.0          # interruptions: all 20 up to 10 min awake, 0 from 70 min
+BEDTIME_HISTORY_NIGHTS, BEDTIME_MIN_NIGHTS = 14, 3
+
+
+def _scale(value: float, free: float, zero: float) -> float:
+    """1.0 up to `free`, 0.0 from `zero`, linear between."""
+    return 1.0 if value <= free else 0.0 if value >= zero else (zero - value) / (zero - free)
+
+
+def _minutes_from_noon(at: datetime) -> float:
+    """A bedtime as minutes after 12:00, so 23:45 and 00:30 sit next to each other."""
+    return ((at.hour - 12) % 24) * 60 + at.minute + at.second / 60
+
+
+def sleep_score(asleep_hours: float, *, bedtime: datetime | None = None, usual: list[datetime] = (), awake_hours: float | None = None) -> int:
+    """0..100. Parts without data (no bedtime history yet, no awake time) are left out and the rest scaled up, never guessed."""
+    parts = [(50.0, max(0.0, min(1.0, (asleep_hours - SCORE_ZERO_HOURS) / (SCORE_FULL_HOURS - SCORE_ZERO_HOURS))))]
+    if bedtime is not None and len(usual) >= BEDTIME_MIN_NIGHTS:
+        mean = sum(_minutes_from_noon(u) for u in usual) / len(usual)
+        parts.append((30.0, _scale(abs(_minutes_from_noon(bedtime) - mean), BEDTIME_FREE_MIN, BEDTIME_ZERO_MIN)))
+    if awake_hours is not None and awake_hours >= 0:
+        parts.append((20.0, _scale(awake_hours * 60, AWAKE_FREE_MIN, AWAKE_ZERO_MIN)))
+    return round(100 * sum(w * f for w, f in parts) / sum(w for w, _f in parts))
+
+
+def get_sleep_score(core: CoreDatabase, user_id: str, night_date: str, local: Callable[[datetime], datetime]) -> int | None:
+    """Read-only (owner, 2026-12-02, the sleep bonus): the score of the night that ended on `night_date`, or None when nothing arrived.
+    `local` turns a stored UTC time into his local time (bedtimes compare on the wall clock)."""
+    from infrastructure.time_format import parse_iso
+    with core.transaction() as tx:
+        row = tx.fetch_one("SELECT * FROM health_sleep WHERE user_id = ? AND night_date = ?", (user_id, night_date))
+        if row is None or row["asleep_hours"] is None:
+            return None
+        before = tx.fetch_all("SELECT sleep_start FROM health_sleep WHERE user_id = ? AND night_date < ? AND sleep_start IS NOT NULL "
+                              "ORDER BY night_date DESC LIMIT ?", (user_id, night_date, BEDTIME_HISTORY_NIGHTS))
+    keys = row.keys()
+    start = local(parse_iso(row["sleep_start"])) if row["sleep_start"] else None
+    awake = row["awake_hours"] if "awake_hours" in keys else None
+    return sleep_score(float(row["asleep_hours"]), bedtime=start, usual=[local(parse_iso(r["sleep_start"])) for r in before],
+                       awake_hours=None if awake is None else float(awake))
 
 
 def get_sleep_hours(core: CoreDatabase, user_id: str, night_date: str) -> float | None:
@@ -112,11 +158,11 @@ class HealthData:
 
         def write(tx: Transaction, _s: object) -> None:
             for n in nights:
-                tx.execute("INSERT INTO health_sleep (user_id, night_date, asleep_hours, in_bed_hours, sleep_start, sleep_end, source, received_at) "
-                           "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, night_date) DO UPDATE SET asleep_hours = excluded.asleep_hours, "
+                tx.execute("INSERT INTO health_sleep (user_id, night_date, asleep_hours, in_bed_hours, sleep_start, sleep_end, source, received_at, "
+                           "awake_hours) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, night_date) DO UPDATE SET asleep_hours = excluded.asleep_hours, "
                            "in_bed_hours = excluded.in_bed_hours, sleep_start = excluded.sleep_start, sleep_end = excluded.sleep_end, "
-                           "source = excluded.source, received_at = excluded.received_at",
-                           (self.user_id, n["night_date"], n["asleep"], n["in_bed"], n["start"], n["end"], n["source"], _iso(now)))
+                           "source = excluded.source, received_at = excluded.received_at, awake_hours = excluded.awake_hours",
+                           (self.user_id, n["night_date"], n["asleep"], n["in_bed"], n["start"], n["end"], n["source"], _iso(now), n["awake"]))
             for w in workouts:
                 tx.execute("INSERT OR IGNORE INTO health_workouts (id, user_id, name, start_at, end_at, local_date, duration_min, avg_hr, active_kcal, "
                            "source, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -142,7 +188,9 @@ class HealthData:
             return None
         start = parse_hae_date(entry.get("sleepStart")) or parse_hae_date(entry.get("inBedStart"))
         in_bed = _num(entry.get("inBed"))
+        awake = _num(entry.get("awake"))
         return {"night_date": self._local_date(end).isoformat(), "asleep": round(total, 2), "in_bed": in_bed,
+                "awake": awake if awake is not None and 0 <= awake <= 24 else None,
                 "start": _iso(start) if start else None, "end": _iso(end), "source": _source_name(entry.get("source"))}
 
     def _workout(self, w) -> dict | None:
