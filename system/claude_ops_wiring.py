@@ -13,6 +13,9 @@ from claude_ops.service import ClaudeOps, CommandRefused
 
 __all__ = ["build_claude_ops"]
 
+# Owner, 2026-12-03 (the "cleared a consequence" DM after a sleep score): commands that grant rather than clear say what they did.
+_REVIEW_LEADS = {"sleep-score-record": "Claude entered a sleep score from your screenshot"}
+
 
 def _day(value: str) -> date:
     try:
@@ -131,7 +134,7 @@ def build_claude_ops(core, *, owner_user_id: str, obedience=None, signals=None, 
 
             from infractions.signals import SignalKind
             signals.raise_signal(user_id=owner_user_id, kind=SignalKind.TAMPERING, subject_id=f"claude:{command}:{uuid.uuid4()}",
-                                 trust_domain=honesty_domain, now=now, detail=f"A Claude command cleared a consequence: {detail}",
+                                 trust_domain=honesty_domain, now=now, detail=f"{_REVIEW_LEADS.get(command, 'A Claude command cleared a consequence')}: {detail}",
                                  wearer_text="", facts=f"claude_ops `{command}`: {detail}")
 
     return ClaudeOps(core, handlers=handlers, review=review)

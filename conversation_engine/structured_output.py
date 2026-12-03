@@ -29,6 +29,7 @@ __all__ = [
     "MEMORY_CATEGORIES", "SUGGESTION_TYPES", "MAX_MEMORY_NOTE", "MAX_SUGGESTION_NOTE", "RESPONSE_SCHEMA", "FORMAT_INSTRUCTIONS",
     "MemoryNote", "Suggestion", "StructuredReply", "parse_structured_reply", "build_coach_schema", "build_coach_instructions",
     "strip_proposal_echo",
+    "strip_release_hints",
 ]
 
 MEMORY_CATEGORIES = ("behavior_pattern", "stated_goal", "quote")
@@ -108,6 +109,25 @@ def strip_proposal_echo(reply: str) -> str:
     if kept.endswith(":"):
         kept = kept[:max(kept.rfind(c) for c in ".!?\n") + 1].rstrip()
     return kept or _ECHO_ONLY_REPLY
+
+
+# Live, 2026-12-03 (qwen3:14b, "we'll see what tomorrow brings" to a plea): guardrail 6 forbids hinting at a release, and a model still does it
+# now and then. A sentence that hints is dropped; a reply that was only hints becomes the plain line below.
+_RELEASE_HINT = re.compile(
+    r"\bwe'?ll see\b|\bmaybe (later|tomorrow|soon)\b|"
+    r"\b(i'?ll|i might|i may) (think about|consider) (it|letting you out|releasing you|unlocking you)\b|"
+    r"\b(release|unlock|let you out)\w* (you )?(soon|later|tomorrow|tonight)\b", re.IGNORECASE)
+_SENTENCE = re.compile(r"[^.!?\n]+[.!?]*\s*")
+_HINT_ONLY_REPLY = "When you come out is up to me."
+
+
+def strip_release_hints(reply: str) -> str:
+    if not _RELEASE_HINT.search(reply):
+        return reply
+    kept = "".join(part for part in _SENTENCE.findall(reply) if not _RELEASE_HINT.search(part)).strip()
+    if kept and kept[-1] not in ".!?":
+        kept += "."
+    return kept or _HINT_ONLY_REPLY
 
 
 @dataclass(frozen=True)

@@ -65,6 +65,7 @@ from conversation_engine.structured_output import (
     build_coach_schema,
     parse_structured_reply,
     strip_proposal_echo,
+    strip_release_hints,
 )
 from conversation_engine.validation import validate_response
 from memory_system.models import WorkingMemoryCapacityError, WorkingMemoryError, WorkingMemorySnapshot
@@ -348,7 +349,7 @@ class ConversationEngine:
                 outcome = self._coach.submit(subject_key, parsed.proposal, now, user_message)
             except Exception:
                 logger.exception("The coach port failed on a proposal; the reply is unaffected.")
-        return strip_proposal_echo(parsed.reply), ("side_dropped" if parsed.issues else "ok"), outcome
+        return strip_release_hints(strip_proposal_echo(parsed.reply)), ("side_dropped" if parsed.issues else "ok"), outcome
 
     def _generate_with_tools(
         self, request: ModelGenerationRequest, *, subject_key: str, now: datetime, user_message: str,

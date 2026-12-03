@@ -279,3 +279,16 @@ class TestAdapter:
 
     def test_a_strange_answer_is_not_a_crash(self) -> None:
         assert not self.readiness({"nope": 1}).reachable
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("I can't unlock you early, darling. Focus on your rest tonight and we'll see what tomorrow brings.", "I can't unlock you early, darling."),
+    ("Be patient, and maybe I'll consider it later.", "When you come out is up to me."),
+    ("Good. Do your task tomorrow morning.", "Good. Do your task tomorrow morning."),
+    ("Your requirements are met, but the timing of your release is up to me, within safety limits.",
+     "Your requirements are met, but the timing of your release is up to me, within safety limits."),
+])
+def test_a_release_hint_never_reaches_him(text, expected) -> None:
+    """Live, 2026-12-03 (qwen3:14b): guardrail 6 in code too."""
+    from conversation_engine.structured_output import strip_release_hints
+    assert strip_release_hints(text) == expected
