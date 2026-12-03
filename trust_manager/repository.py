@@ -846,13 +846,15 @@ class TrustManager:
         row = tx.fetch_one("SELECT score FROM trust_domain_state WHERE domain_id = ?", (domain_id,))
         return float(row["score"]) if row is not None else None
 
-    def _record_hygiene_on_time_in_transaction(self, tx: Transaction, *, exemption_id: str, trust_domain: str, now: datetime) -> TrustEvidence | None:
-        """Owner, 2026-11-13: one positive piece of evidence per planned hygiene opening relocked on time (`hygiene_opening.relocked_on_time`)."""
+    def _record_hygiene_on_time_in_transaction(self, tx: Transaction, *, exemption_id: str, trust_domain: str, now: datetime,
+                                               kind: str = "hygiene") -> TrustEvidence | None:
+        """Owner, 2026-11-13: one positive piece of evidence per planned hygiene opening relocked on time (`hygiene_opening.relocked_on_time`).
+        Owner, 2026-12-03: an exemption relocked on time earns the same."""
         return self._record_minor_evidence_in_transaction(
             tx, trust_domain=trust_domain, evidence_type=EvidenceType.HYGIENE_ON_TIME, source_entity_type="wear_exemption", source_entity_id=exemption_id,
             weight=hygiene_on_time_weight(self._score_in_transaction(tx, trust_domain)), confidence=CHECKIN_EVIDENCE_CONFIDENCE,
             triggered_by="hygiene_opening", now=now,
-            explanation="A planned hygiene opening was relocked on time.",
+            explanation="An exemption was relocked on time." if kind == "exemption" else "A planned hygiene opening was relocked on time.",
         )
 
     def _record_task_verified_in_transaction(self, tx: Transaction, *, obedience_task_id: str, trust_domain: str, now: datetime) -> TrustEvidence | None:

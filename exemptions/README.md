@@ -73,3 +73,5 @@ From there it is an exemption: the lock opens, the relock is checked, a late rel
 "I would need longer hygiene opening to trim myself." While at least two of the week's planned breaks are left, the hygiene card also offers
 **Double: 2 x minutes (uses 2 breaks)** (`exemption:hdouble:<id>`): one opening twice as long, `decided_by` `allowance_double`, counted as two
 in `_planned_this_week`. One relock, one relock picture; a late relock is judged against the doubled time.
+
+**Exemptions earn like hygiene openings (owner, 2026-12-03).** An exemption relocked on time (by Chaster's relock time) emits `hygiene_opening.relocked_on_time` with `kind` `exemption` and earns the same hygiene Trust step as a planned hygiene opening. Partner releases and health exemptions count; a self-approved override (`wearer_override`, already an incident) does not; a late relock never does.

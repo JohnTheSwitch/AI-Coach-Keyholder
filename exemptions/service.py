@@ -177,6 +177,12 @@ def _health_like(row) -> bool:
     return row["kind"] == "hygiene_health" or (row["kind"] == "exemption" and (row["category"] == "health" or row["decided_by"] == "judge_health"))
 
 
+def _earns_on_time(row) -> bool:
+    """Owner, 2026-12-03 ("any completed exemption wear should have the same benefits as a completed hygiene opening"): an exemption relocked
+    on time earns the same hygiene Trust step. Not one he approved himself over a refusal (that is an incident, EXEMPTION_OVERRIDE)."""
+    return row["kind"] == "hygiene" or (row["kind"] == "exemption" and row["decided_by"] != "wearer_override")
+
+
 def _declined_in(tx: Transaction, user_id: str, lo: str, hi: str) -> list[str]:
     rows = tx.fetch_all("SELECT kind, category, decided_at FROM wear_exemptions WHERE user_id = ? AND status = 'declined' AND decided_by != 'unjudged' "
                         "AND decided_at >= ? AND decided_at < ? ORDER BY decided_at", (user_id, lo, hi))
@@ -920,9 +926,10 @@ class ExemptionService:
             filed = late and self._raise_overrun is not None and self._raise_overrun(tx, dict(row), relocked_at, now)
             if relocked_at is not None and self.raise_claim is not None and _health_like(row):
                 self._review_claim(tx, row, relocked_at, now)
-            if reason == "relocked_on_time" and row["kind"] == "hygiene" and self.hygiene_trust_domain:
+            if reason == "relocked_on_time" and _earns_on_time(row) and self.hygiene_trust_domain:
                 write_event(tx, DomainEvent(event_type="hygiene_opening.relocked_on_time", source_module="exemptions",
-                                            payload={"exemption_id": row["id"], "trust_domain": self.hygiene_trust_domain}, occurred_at=now))
+                                            payload={"exemption_id": row["id"], "trust_domain": self.hygiene_trust_domain, "kind": row["kind"]},
+                                            occurred_at=now))
             if self._owner and ((late and not filed) or relocked_at is None):
                 text = (f"An exemption's lock was relocked after the approved time ({_length(row)})." if late else
                         "An exemption's lock shows closed on Chaster, but its log has no relock entry, so I can't say when.")

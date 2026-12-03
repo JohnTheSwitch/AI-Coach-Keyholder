@@ -73,6 +73,39 @@ class TestHygiene:
         assert w.q("SELECT COUNT(*) AS n FROM domain_events WHERE event_type = 'hygiene_opening.relocked_on_time'")[0]["n"] == 0
 
 
+class TestAnExemptionEarnsLikeAHygieneOpening:
+    """Owner, 2026-12-03: "any completed exemption wear should have the same benefits as a completed hygiene opening"."""
+
+    def _settled(self, tmp_path, *, relock_hours, decided_by=None):
+        from chaster_execution.temporary_opening import OpeningStatus
+        from tests.exemptions.test_exemption_opening import NOW, World
+        w = World(tmp_path)
+        w.service.hygiene_trust_domain = "hyg"
+        ident = w.approved(hours=6)
+        if decided_by:
+            w.q("UPDATE wear_exemptions SET decided_by = ? WHERE id = ?", (decided_by, ident))
+        w.opening.state = OpeningStatus(is_open=False, relocked_at=NOW + timedelta(hours=relock_hours))
+        w.back(ident, NOW + timedelta(hours=relock_hours, minutes=1))
+        return w.q("SELECT payload_json FROM domain_events WHERE event_type = 'hygiene_opening.relocked_on_time'")
+
+    def test_relocked_on_time_earns_the_same_step(self, tmp_path) -> None:
+        import json
+        rows = self._settled(tmp_path, relock_hours=5)
+        assert len(rows) == 1 and json.loads(rows[0]["payload_json"])["kind"] == "exemption"
+
+    def test_late_or_self_approved_earns_nothing(self, tmp_path) -> None:
+        assert self._settled(tmp_path / "late", relock_hours=7) == []
+        assert self._settled(tmp_path / "override", relock_hours=5, decided_by="wearer_override") == []
+
+    def test_the_trust_evidence_says_exemption(self, tmp_path) -> None:
+        from tests.supervision.test_checkins import Env, local, MON
+        e = Env(tmp_path, score=0.6)
+        before = e.tm.get_domain_state("d").score
+        with e.core.transaction() as tx:
+            ev = e.tm._record_hygiene_on_time_in_transaction(tx, exemption_id="x-1", trust_domain="d", now=local(MON, 10), kind="exemption")
+        assert ev is not None and "exemption" in ev.explanation and e.tm.get_domain_state("d").score > before
+
+
 class TestAVerifiedTaskEarnsLikeACheckIn:
     """Owner, 2026-11-17: "should tasks and workouts verified in Chaster count toward ending supervision, the same as an answered check-in?
     - yes"."""
