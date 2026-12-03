@@ -179,6 +179,11 @@ class HealthData:
         decision("health_data", "Health data received.", nights=len(nights), workouts=len(workouts), skipped=skipped)
         return {"nights": len(nights), "workouts": len(workouts), "skipped": skipped}
 
+    def get_apple_score(self, night_date: date) -> int | None:
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT apple_score FROM health_sleep WHERE user_id = ? AND night_date = ?", (self.user_id, night_date.isoformat()))
+        return None if row is None or row["apple_score"] is None else int(row["apple_score"])
+
     def record_apple_score(self, night_date: date, score: int, *, asleep_hours: float | None, sleep_start: datetime | None,
                            now: datetime) -> None:
         """Claude's `sleep-score-record` (owner, 2026-12-03, before Tailscale is set up): Apple's Sleep Score for the night that ended on

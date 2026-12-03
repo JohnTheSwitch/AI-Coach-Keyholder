@@ -210,6 +210,7 @@ class CoachKeyholderBot(discord.Client):
         self.obedience_loop = None               # obedience.service.ObedienceTasks.loop coroutine: daily obedience tasks (Q4b)
         self.claude_ops_loop = None              # claude_ops.service.ClaudeOps.loop: Claude's queued commands (owner, 2026-12-01)
         self.health_data = None                  # health_data.service.HealthData (owner, 2026-12-03: Claude enters Apple's Sleep Score)
+        self.sleep_photo_loop = None             # health_data.sleep_photo.SleepPhoto.loop: the morning Sleep Score question (owner, 2026-12-03)
         self.health_receiver = None              # health_data.receiver.HealthReceiver: Apple Health over Tailscale (owner, 2026-12-01)
         self._extension_guard_task: asyncio.Task | None = None
         self.dm_actions: dict = {}               # scope -> facade behind bot.action_buttons.DmActionButton
@@ -300,6 +301,8 @@ class CoachKeyholderBot(discord.Client):
             self._tamper_watch_task = asyncio.create_task(self.tamper_watch_loop, name="tamper-watch")
         if self.health_pattern_loop is not None:
             self._health_pattern_task = asyncio.create_task(self.health_pattern_loop, name="health-pattern")
+        if self.sleep_photo_loop is not None:
+            self._sleep_photo_task = asyncio.create_task(self.sleep_photo_loop, name="sleep-photo")
         if self.dm_actions:
             from bot.action_buttons import DmActionButton
             self.add_dynamic_items(DmActionButton)
@@ -475,6 +478,7 @@ class CoachKeyholderBot(discord.Client):
             incoming = IncomingMessage(
                 channel="discord", external_user_id=str(message.author.id),
                 text=message.content, received_at=now, external_message_id=str(message.id),
+                images=await _dm_images(message) if getattr(self.application_service, "sleep_photo", None) is not None else (),
             )
             # ApplicationService.handle_message() itself never raises
             # (see its own docstring) -- this try/except is a second,
@@ -593,6 +597,22 @@ class CoachKeyholderBot(discord.Client):
             )
         except Exception:
             logger.exception("Failed to log a conversation message (role=%s) -- continuing anyway.", role.value)
+
+
+MAX_DM_IMAGES, MAX_DM_IMAGE_BYTES = 2, 10 * 1024 * 1024
+
+
+async def _dm_images(message) -> tuple[bytes, ...]:
+    """Owner, 2026-12-03 (the morning Sleep Score screenshot): up to two pictures from a DM, each at most 10 MB. A failure is no pictures."""
+    out = []
+    for attachment in list(getattr(message, "attachments", None) or [])[:MAX_DM_IMAGES]:
+        if not str(getattr(attachment, "content_type", "") or "").startswith("image/") or (attachment.size or 0) > MAX_DM_IMAGE_BYTES:
+            continue
+        try:
+            out.append(await attachment.read())
+        except Exception:
+            logger.exception("A DM picture could not be downloaded.")
+    return tuple(out)
 
 
 async def warm_model(model, *, attempts: int = WARMUP_ATTEMPTS, pause_seconds: float = WARMUP_PAUSE_SECONDS) -> bool:
@@ -1674,6 +1694,14 @@ def main() -> None:
                 async def _store(payload, h=health):
                     return await asyncio.to_thread(h.ingest, payload, clock.now())
                 bot.health_receiver = HealthReceiver(bind_host=host, token=token, on_payload=_store)
+            # Owner, 2026-12-03: until the export runs, the morning Sleep Score screenshot, read by the local vision model.
+            from health_data.sleep_photo import SleepPhoto
+            from system.sleep_photo_wiring import SLEEP_PHOTO_MODEL, ollama_reader
+            sleep_photo = SleepPhoto(core, health, read=ollama_reader(config.ollama_host, SLEEP_PHOTO_MODEL),
+                                     today=obedience._ports.today, active=lambda b=bot: b.health_receiver is None)
+            application_service.sleep_photo = sleep_photo
+            bot.sleep_photo_loop = sleep_photo.loop(clock)
+            logger.info("Sleep Score screenshots are read (%s); the bot asks each morning while Apple Health is not active.", SLEEP_PHOTO_MODEL)
         except Exception:
             logger.exception("Apple Health could not be set up; NOT active.")
     # Owner, 2026-12-01 ("Make yourself tools to control and correct things ... something like an api"): Claude's queued commands.

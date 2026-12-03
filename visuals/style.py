@@ -78,6 +78,7 @@ KIND_STYLE: dict[str, Style] = {
     "release_window": Style("green", "\U0001F511", "Release window"),
     "graduation": Style("green", "\U0001F393", "Supervision"),
     "proof_check": Style("lilac", "\U0001F4F7", "Spot check"),
+    "sleep_photo": Style("lilac", "\U0001F634", "Sleep Score"),
     "peer_review": Style("lilac", "\U0001F465", "Photo review"),
 }
 

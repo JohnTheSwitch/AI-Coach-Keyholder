@@ -10,6 +10,15 @@ Owner, 2026-12-01: Apple Health through the iPhone app **Health Auto Export** (R
   photo task off Chaster; after a night under 6 h asleep, the optional short session is not given. A workout typed into the Health app is
   never proof (its source is not the Watch).
 
+## Sleep Score (owner, 2026-12-02 / 2026-12-03)
+
+- The sleep bonus scores a night like the Apple Watch (duration 50, bedtime 30, interruptions 20): High (85+) +0.08, OK (70+) +0.04 on an
+  earning day. Apple's own score (`health_sleep.apple_score`, migration 112) wins when present.
+- Until the export runs: `sleep_photo.py`. Each morning the bot asks for the Sleep Score screenshot (queued, so quiet hours hold it); a
+  picture in a DM is read by the local vision model (`system/sleep_photo_wiring.py`, qwen3-vl:8b-instruct). Code decides: only the page
+  that shows a date, only today's date (the night that ended today), one score per night. Claude can also enter one with
+  `sleep-score-record` (each use goes to Claude's review).
+
 ## Phone setup
 
 1. Install Tailscale on the PC and the iPhone, same account, both logged in.

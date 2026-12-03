@@ -38,6 +38,9 @@ class IncomingMessage:
     actual message that triggered it, without a general-purpose
     consent module or table -- see application/service.py's own
     `_consent_id_for()`."""
+    images: tuple[bytes, ...] = ()
+    """Owner, 2026-12-03 (the morning Sleep Score screenshot): pictures attached to the message, already downloaded and size-capped by the
+    adapter. Only the Sleep Score reader looks at them."""
 
 
 @dataclass(frozen=True, kw_only=True)

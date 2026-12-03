@@ -189,6 +189,7 @@ class ApplicationService:
         self.weekly_review = None
         # Brat taming B2 (owner, 2026-11-14): lines.service.LineService; a DM holding the owed sentence is counted before any model.
         self.lines = None
+        self.sleep_photo = None         # health_data.sleep_photo.SleepPhoto (owner, 2026-12-03): a Sleep Score screenshot in a DM
         # Work queue Q4c (owner, 2026-11-15): training.service.TrainingPlan; `log squat 105 4x9` is recorded before any model.
         self.training_log = None
         self.training_extra = None      # `extra training` (owner, 2026-11-16)
@@ -306,6 +307,10 @@ class ApplicationService:
                 return result.reply
 
             context = RequestContext(user=user, now=incoming.received_at, external_message_id=incoming.external_message_id)
+            if incoming.images and self.sleep_photo is not None:
+                read = self.sleep_photo.handle(user.id, tuple(incoming.images), incoming.received_at)
+                if read is not None:
+                    return OutgoingMessage(text=read)
             confirmed = self._confirm_pending_forget(incoming.text, context)
             if confirmed is not None:
                 return confirmed
