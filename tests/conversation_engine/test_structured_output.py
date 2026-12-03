@@ -257,3 +257,12 @@ class TestInvariants:
         f = Config.__dataclass_fields__
         assert f["conversation_structured_output"].default is True and f["ollama_keep_alive"].default is None
         assert f["ollama_read_timeout_seconds"].default == 30.0
+
+
+def test_a_thinking_model_is_asked_not_to_think_and_leftover_reasoning_is_cut() -> None:
+    """Owner, 2026-12-03 (qwen3:14b): `think: false` in every request; a reply that still carries <think>...</think> keeps only the answer."""
+    OllamaAdapter = OllamaConversationModel
+    assert OllamaAdapter._extract_text({"message": {"content": "<think>hm</think>\n\nGood boy."}}, max_characters=100) == "Good boy."
+    assert OllamaAdapter._extract_text({"message": {"content": "Plain."}}, max_characters=100) == "Plain."
+    import inspect
+    assert '"think": False' in inspect.getsource(OllamaAdapter._post_chat_once)

@@ -247,6 +247,9 @@ class OllamaConversationModel:
             "model": self._model_name,
             "messages": [self._serialize_message(m) for m in request.messages],
             "stream": False,
+            # Owner, 2026-12-03 (qwen3:14b): a thinking model answers without its long hidden reasoning, so replies stay inside the
+            # timeouts. Models that cannot think ignore it.
+            "think": False,
         }
         if tools:
             body["tools"] = [self._serialize_tool(t) for t in tools]
@@ -319,6 +322,9 @@ class OllamaConversationModel:
         if not isinstance(text, str):
             raise LLMGenerationError("ollama_invalid_response_shape")
 
+        # A thinking model that still wrote its reasoning into the answer: only what follows it is the reply.
+        if "</think>" in text:
+            text = text.rsplit("</think>", 1)[1]
         text = text.strip()
         if not text:
             raise LLMGenerationError("ollama_empty_response")

@@ -259,7 +259,7 @@ class TestAdapter:
         assert self.body(num_ctx=8192)["options"] == {"num_ctx": 8192}
 
     def test_without_it_the_payload_is_unchanged(self) -> None:
-        assert set(self.body()) == {"model", "messages", "stream"}
+        assert set(self.body()) == {"model", "messages", "stream", "think"}   # think: False since 2026-12-03 (qwen3)
 
     def readiness(self, payload=None, error=None, name="llama3.1"):
         model = OllamaConversationModel(host="http://localhost:11434", model_name=name)
