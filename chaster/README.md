@@ -567,7 +567,7 @@ property of the lock, not of the account); `python -m cli list-locks` uses the c
 `CHASTER_EXECUTION_WEARER_USER_ID` names a separate wearer connection. `ChasterLockClient.get_lock()` (`GET /locks/{lockId}`, both roles) feeds
 `extension_config.py`: `parse_lock_configuration()` (role, `lock.extensions.edit` subjects, every extension with a deep copy of its config, the
 `peerVerification` settings `enabled` / `visibility` / `punishments`), `review_gaps()` against the Phase I target (`all_members`, no punishments)
-and `LockConfigurationReader` (per-lock problem codes, INFO logs with enum values only). `python -m cli extension-config` prints the report.
+and `LockConfigurationReader` (per-lock problem codes, INFO logs with enum values only, written when a lock is first read and again only when its settings change). `python -m cli extension-config` prints the report.
 Never copied: the combination, `offerToken`, `sharedLinkToken`, extension `userData`; task texts stay out of `repr` and logs. Specification and
 live result: `docs/architecture/phase_i_proposal.md`.
 

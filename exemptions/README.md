@@ -75,3 +75,7 @@ From there it is an exemption: the lock opens, the relock is checked, a late rel
 in `_planned_this_week`. One relock, one relock picture; a late relock is judged against the doubled time.
 
 **Exemptions earn like hygiene openings (owner, 2026-12-03).** An exemption relocked on time (by Chaster's relock time) emits `hygiene_opening.relocked_on_time` with `kind` `exemption` and earns the same hygiene Trust step as a planned hygiene opening. Partner releases count; health exemptions (category health or `judge_health`) do not (owner, same day); a self-approved override (`wearer_override`, already an incident) does not; a late relock never does.
+
+## A tap on a request that moved on (2026-12-05, D107)
+
+Live, 2026-12-04 05:30: "1 day" tapped twice; the second tap, a second after the approval, said "That request is no longer open. Just ask again". A button on his own request that is no longer a draft now says where it stands ("Already done: that exemption is approved.", "Already sent: that request is waiting for its decision.", "...already decided: declined."). A draft, and anyone else's card, keep the plain answer, so nothing about another person's request is told (`ExemptionService._no_longer_open`).

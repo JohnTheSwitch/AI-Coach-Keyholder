@@ -393,7 +393,7 @@ class ExemptionService:
         with self._core.transaction() as tx:
             row = tx.fetch_one("SELECT * FROM wear_exemptions WHERE id = ? AND user_id = ? AND status = 'draft' AND kind = 'hygiene'", (exemption_id, user_id))
         if row is None:
-            return OutgoingMessage(text="That request is no longer open. Just ask again if you still need it.")
+            return self._no_longer_open(user_id, exemption_id, it="it")
         if action == "hcancel":
             def drop(tx: Transaction, _s: object) -> None:
                 tx.execute("DELETE FROM wear_exemptions WHERE id = ? AND status = 'draft'", (exemption_id,))
@@ -435,6 +435,20 @@ class ExemptionService:
         return OutgoingMessage(text=text if health else f"Opening your lock now for {minutes} minutes: the combination appears in Chaster. When you're done, relock there and press the button.",
                                actions=self._back_button(exemption_id))
 
+    def _no_longer_open(self, user_id: str, exemption_id: str, *, it: str = "one") -> OutgoingMessage:
+        """Live, 2026-12-04 05:30: a second tap on "1 day", a second after the first had approved the exemption, was told "That request is
+        no longer open. Just ask again", as if nothing had happened. A request of his own that moved on says where it stands; anyone
+        else's card, and a draft, keep the plain answer (nothing about another person's request is told)."""
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT status, kind FROM wear_exemptions WHERE id = ? AND user_id = ?", (exemption_id, user_id))
+        what = "opening" if row is not None and str(row["kind"]).startswith("hygiene") else "exemption"
+        known = {"approved": f"Already done: that {what} is approved.",
+                 "ended": f"Already done: that {what} is over.",
+                 "requested": "Already sent: that request is waiting for its decision.",
+                 "declined": "That request was already decided: declined."}
+        text = known.get(row["status"]) if row is not None else None
+        return OutgoingMessage(text=text or f"That request is no longer open. Just ask again if you still need {it}.")
+
     def choose_category(self, user_id: str, exemption_id: str, code: str, now: datetime) -> OutgoingMessage:
         if code not in CATEGORIES:
             return OutgoingMessage(text="That isn't one of the options.")
@@ -443,7 +457,7 @@ class ExemptionService:
             return tx.execute("UPDATE wear_exemptions SET category = ? WHERE id = ? AND user_id = ? AND status = 'draft'", (code, exemption_id, user_id)).rowcount == 1
 
         if not apply_transition(self._core, write=write):
-            return OutgoingMessage(text="That request is no longer open. Just ask again if you still need one.")
+            return self._no_longer_open(user_id, exemption_id)
         return OutgoingMessage(text="How long do you need?",
                                actions=tuple(ActionSpec(action_id=f"exemption:h{hours}:{exemption_id}", label=_hours(hours)) for hours in DURATIONS))
 
@@ -474,7 +488,7 @@ class ExemptionService:
 
         outcome = apply_transition(self._core, write=write)
         if not outcome:
-            return OutgoingMessage(text="That request is no longer open. Just ask again if you still need one.")
+            return self._no_longer_open(user_id, exemption_id)
         if outcome == "judge":
             decision("exemptions", "Exemption asked for with the reason he already gave: judged now.", exemption_id=exemption_id, hours=hours)
             text_out, actions = self._rule(exemption_id, now)

@@ -68,6 +68,14 @@ class TestAQuestionOpensNothing:
         assert "no longer open" in w.dm.press(discord_user_id=OWNER_DISCORD, action="hopen", ident=ident).text
         assert w.opening.opens == []
 
+    def test_a_second_tap_on_open_it_says_it_is_already_open(self, tmp_path) -> None:
+        """Live, 2026-12-04 (an exemption's duration tapped twice): the second tap must not say "ask again" after it worked."""
+        w = World(tmp_path)
+        card = w.ask()
+        w.press(card, "Open it")
+        assert w.press(card, "Open it").text == "Already done: that opening is approved."
+        assert len(w.opening.opens) == 1
+
     def test_without_a_configured_lock_the_model_answers_as_before(self, tmp_path) -> None:
         w = World(tmp_path)
         w.service._opening = None

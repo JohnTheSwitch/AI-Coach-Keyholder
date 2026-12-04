@@ -157,6 +157,16 @@ class TestDecision:
         w.approve(ident)
         assert w.dm.press(discord_user_id=OWNER_DISCORD, action="decline", ident=ident).text == "This request was already decided."
 
+    def test_a_second_tap_on_a_request_that_moved_on_says_where_it_stands(self, tmp_path) -> None:
+        """Live, 2026-12-04 05:30: a second tap on "1 day", a second after the approval, was told to ask again."""
+        w = World(tmp_path)
+        ident = w.request()
+        assert w.dm.press(discord_user_id=WEARER_DISCORD, action="h24", ident=ident).text == "Already sent: that request is waiting for its decision."
+        w.approve(ident)
+        for action in ("h24", "cat_family"):
+            assert w.dm.press(discord_user_id=WEARER_DISCORD, action=action, ident=ident).text == "Already done: that exemption is approved."
+        assert "no longer open" in w.dm.press(discord_user_id=OWNER_DISCORD, action="h24", ident=ident).text   # nobody else's request is told
+
     def test_a_decline_tells_the_wearer_and_touches_nothing(self, tmp_path) -> None:
         w = World(tmp_path)
         window = w.open_window()

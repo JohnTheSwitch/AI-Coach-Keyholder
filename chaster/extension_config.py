@@ -208,6 +208,9 @@ class LockConfigurationReader:
     def __init__(self, *, token_manager: ChasterTokenManager, lock_client: ChasterLockClient) -> None:
         self._tokens = token_manager
         self._client = lock_client
+        # Logs, 2026-12-05: the live loop read the same settings every 15 minutes and wrote 3 identical INFO lines each time (a quarter of
+        # bot.log). A lock's settings are logged when first read and again only when they change.
+        self._logged: dict[str, tuple[str, ...]] = {}
 
     def read(self, *, user_id: str, lock_ids: Iterable[str], now: datetime) -> ConfigurationReport:
         report = ConfigurationReport()
@@ -235,8 +238,11 @@ class LockConfigurationReader:
         if config is None:
             return "unparseable"
         report.configurations.append(config)
-        logger.info("Lock %s (role %s, may edit extensions: %s).", lock_id, config.role.value if config.role else "unknown",
-                    "yes" if config.can_edit_extensions else "no")
-        for slug in REVIEW_EXTENSIONS:
-            logger.info("Lock %s %s: %s.", lock_id, slug, describe_review(config.extension(slug)))
+        lines = (f"Lock {lock_id} (role {config.role.value if config.role else 'unknown'}, may edit extensions: "
+                 f"{'yes' if config.can_edit_extensions else 'no'}).",
+                 *(f"Lock {lock_id} {slug}: {describe_review(config.extension(slug))}." for slug in REVIEW_EXTENSIONS))
+        if self._logged.get(lock_id) != lines:
+            self._logged[lock_id] = lines
+            for line in lines:
+                logger.info("%s", line)
         return None

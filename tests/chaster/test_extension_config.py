@@ -314,6 +314,17 @@ class TestReader:
         assert "role wearer, may edit extensions: yes" in text
         assert "SECRET" not in text and "token-" not in text
 
+    def test_unchanged_settings_are_logged_only_once(self, caplog) -> None:
+        reader, client = self._reader()
+        with caplog.at_level(logging.INFO, logger="ai_coach_keyholder.chaster.extension_config"):
+            reader.read(user_id="me", lock_ids=["6aca95cdc5ee0f6d4989cd25"], now=NOW)
+            first = len(caplog.records)
+            reader.read(user_id="me", lock_ids=["6aca95cdc5ee0f6d4989cd25"], now=NOW)
+            assert first > 0 and len(caplog.records) == first            # the same settings: nothing new in the log
+            client.locks["6aca95cdc5ee0f6d4989cd25"] = {**client.locks["6aca95cdc5ee0f6d4989cd25"], "extensions": []}   # a copy: the constant stays
+            reader.read(user_id="me", lock_ids=["6aca95cdc5ee0f6d4989cd25"], now=NOW)
+        assert len(caplog.records) == 2 * first                          # changed: logged again in full
+
 
 class TestCli:
     def _run(self, client=None, scopes=None, user_id="me"):
