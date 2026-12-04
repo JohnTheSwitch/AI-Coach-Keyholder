@@ -786,6 +786,10 @@ class ObedienceTasks:
         if self._ports.in_exemption():
             self._cancel_open(now, "exemption")
             self._end_training_in_exemption(now)
+            # Live, 2026-12-04: a 24-hour exemption (a PE class) covered his whole leg day, and nothing planned it. A training session needs no
+            # cage (owner, 2026-11-15), so it is still given; still in the exemption at its deadline, it is cancelled quietly as before.
+            self._plan(now, training_only=True)
+            self._start_due(now, training_only=True)
             self.poll(now)                         # owner, 2026-11-15: a training session needs no cage, so its proof is still read
             return
         if self._ports.training_tick is not None and self._ports.feature_on("workouts"):
@@ -798,7 +802,7 @@ class ObedienceTasks:
         self._start_due(now)
         self.poll(now)
 
-    def _plan(self, now: datetime) -> None:
+    def _plan(self, now: datetime, *, training_only: bool = False) -> None:
         day = self._ports.today(now)
         if self._row_for(day) is not None or self._ports.paused(now) or not self._ports.free_time(now):
             return
@@ -811,7 +815,7 @@ class ObedienceTasks:
             return
         workouts_on, erotic_on = self._ports.feature_on("workouts"), self._ports.feature_on("erotic_tasks")
         training = self._ports.training(day) if self._ports.training is not None and workouts_on else None
-        if training is None and not erotic_on:
+        if training is None and (training_only or not erotic_on):
             return                                  # owner, 2026-11-16 (features/): erotic tasks off and no training session today
         if training is not None:
             # Work queue Q4c: a training day's task is the plan's session, given at the start of free time so the whole evening is his.
@@ -1111,10 +1115,10 @@ class ObedienceTasks:
             decision("obedience", "Today's task versions chosen at the heads-up.", alone=picks[ALONE].key, discreet=picks[DISCREET].key,
                      heads_up=bool(anal))
 
-    def _start_due(self, now: datetime) -> None:
+    def _start_due(self, now: datetime, *, training_only: bool = False) -> None:
         with self._core.transaction() as tx:
-            rows = [dict(r) for r in tx.fetch_all("SELECT * FROM obedience_tasks WHERE user_id = ? AND status IN ('planned', 'asking') AND planned_at <= ?",
-                                                  (self.user_id, _iso(now)))]
+            rows = [dict(r) for r in tx.fetch_all("SELECT * FROM obedience_tasks WHERE user_id = ? AND status IN ('planned', 'asking') AND planned_at <= ?"
+                                                  + (" AND catalog_key LIKE 'training:%'" if training_only else ""), (self.user_id, _iso(now)))]
         for row in rows:
             try:
                 self._start(row, now)

@@ -517,6 +517,27 @@ class TestTrainingAndExemptions:
         assert get_verified_training(w.core, U, day) == ["training:upper"]
         assert credit_training(w.core, U, day, MORNING) is False
 
+    def test_a_training_day_inside_an_exemption_is_still_given(self, tmp_path) -> None:
+        """Live, 2026-12-04: a 24-hour exemption (a PE class) covered the leg day and nothing planned it."""
+        import dataclasses
+        from types import SimpleNamespace
+        w = World(tmp_path)
+        session = SimpleNamespace(key="training:legs_b", text="Workout done: Leg day B. Photo of the gym only.", details="x")
+        w.tasks._ports = dataclasses.replace(w.tasks._ports, in_exemption=lambda: True, training=lambda day: session)
+        w.tasks.tick(MORNING)
+        assert w.row()["catalog_key"] == "training:legs_b" and w.row()["status"] == "planned"
+        w.tasks.tick(w.due() + timedelta(minutes=1))
+        assert w.row()["status"] == "assigned"
+
+    def test_no_erotic_task_inside_an_exemption_even_one_planned_before(self, tmp_path) -> None:
+        import dataclasses
+        w = World(tmp_path)
+        w.tasks.tick(MORNING)
+        assert w.row()["status"] == "planned" and not w.row()["catalog_key"].startswith("training:")
+        w.tasks._ports = dataclasses.replace(w.tasks._ports, in_exemption=lambda: True)
+        w.tasks.tick(w.due() + timedelta(minutes=1))
+        assert w.row()["status"] == "planned" and w.chaster.assigned == []
+
     def test_only_an_exemption_cancel_is_credited(self, tmp_path) -> None:
         from obedience.service import credit_training
         w = World(tmp_path)
