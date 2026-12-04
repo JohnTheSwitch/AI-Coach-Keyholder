@@ -179,8 +179,9 @@ def _health_like(row) -> bool:
 
 def _earns_on_time(row) -> bool:
     """Owner, 2026-12-03 ("any completed exemption wear should have the same benefits as a completed hygiene opening"): an exemption relocked
-    on time earns the same hygiene Trust step. Not one he approved himself over a refusal (that is an incident, EXEMPTION_OVERRIDE)."""
-    return row["kind"] == "hygiene" or (row["kind"] == "exemption" and row["decided_by"] != "wearer_override")
+    on time earns the same hygiene Trust step. Not one he approved himself over a refusal (that is an incident, EXEMPTION_OVERRIDE), and not a
+    health exemption (owner, 2026-12-03: "the health exemptions shouldnt count")."""
+    return row["kind"] == "hygiene" or (row["kind"] == "exemption" and row["decided_by"] != "wearer_override" and not _health_like(row))
 
 
 def _declined_in(tx: Transaction, user_id: str, lo: str, hi: str) -> list[str]:

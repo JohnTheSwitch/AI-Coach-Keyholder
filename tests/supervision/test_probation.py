@@ -76,7 +76,7 @@ class TestHygiene:
 class TestAnExemptionEarnsLikeAHygieneOpening:
     """Owner, 2026-12-03: "any completed exemption wear should have the same benefits as a completed hygiene opening"."""
 
-    def _settled(self, tmp_path, *, relock_hours, decided_by=None):
+    def _settled(self, tmp_path, *, relock_hours, decided_by=None, category=None):
         from chaster_execution.temporary_opening import OpeningStatus
         from tests.exemptions.test_exemption_opening import NOW, World
         w = World(tmp_path)
@@ -84,6 +84,8 @@ class TestAnExemptionEarnsLikeAHygieneOpening:
         ident = w.approved(hours=6)
         if decided_by:
             w.q("UPDATE wear_exemptions SET decided_by = ? WHERE id = ?", (decided_by, ident))
+        if category:
+            w.q("UPDATE wear_exemptions SET category = ? WHERE id = ?", (category, ident))
         w.opening.state = OpeningStatus(is_open=False, relocked_at=NOW + timedelta(hours=relock_hours))
         w.back(ident, NOW + timedelta(hours=relock_hours, minutes=1))
         return w.q("SELECT payload_json FROM domain_events WHERE event_type = 'hygiene_opening.relocked_on_time'")
@@ -96,6 +98,10 @@ class TestAnExemptionEarnsLikeAHygieneOpening:
     def test_late_or_self_approved_earns_nothing(self, tmp_path) -> None:
         assert self._settled(tmp_path / "late", relock_hours=7) == []
         assert self._settled(tmp_path / "override", relock_hours=5, decided_by="wearer_override") == []
+
+    def test_a_health_exemption_earns_nothing(self, tmp_path) -> None:
+        assert self._settled(tmp_path / "health", relock_hours=5, category="health") == []
+        assert self._settled(tmp_path / "judged", relock_hours=5, decided_by="judge_health") == []
 
     def test_the_trust_evidence_says_exemption(self, tmp_path) -> None:
         from tests.supervision.test_checkins import Env, local, MON
