@@ -95,3 +95,10 @@ def test_the_app_hands_pictures_to_the_reader_first() -> None:
     from application import service
     src = inspect.getsource(service.ApplicationService._handle_for)
     assert src.index("self.sleep_photo.handle") < src.index("self._confirm_pending_forget")
+
+
+def test_a_screenshot_read_is_labelled_as_the_image_models(core) -> None:  # noqa: F811
+    photo, _h = _photo(core, {"is_sleep_score": True, "date_label": "Thu 3. 12.", "score": 76, "duration": None})
+    photo.handle("u", (b"png",), NOW)
+    with core.transaction() as tx:
+        assert tx.fetch_one("SELECT source FROM health_sleep")["source"] == "Apple Sleep Score (screenshot, read by the image model)"

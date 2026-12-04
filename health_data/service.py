@@ -185,7 +185,7 @@ class HealthData:
         return None if row is None or row["apple_score"] is None else int(row["apple_score"])
 
     def record_apple_score(self, night_date: date, score: int, *, asleep_hours: float | None, sleep_start: datetime | None,
-                           now: datetime) -> None:
+                           now: datetime, entered_by: str = "entered by Claude") -> None:
         """Claude's `sleep-score-record` (owner, 2026-12-03, before Tailscale is set up): Apple's Sleep Score for the night that ended on
         `night_date`, read from his screenshot. Hours and bedtime fill in only what no export sent; a later export keeps the score."""
         if not 0 <= int(score) <= 100:
@@ -199,10 +199,10 @@ class HealthData:
                        "asleep_hours = COALESCE(health_sleep.asleep_hours, excluded.asleep_hours), "
                        "sleep_start = COALESCE(health_sleep.sleep_start, excluded.sleep_start)",
                        (self.user_id, night_date.isoformat(), None if asleep_hours is None else round(float(asleep_hours), 2),
-                        _iso(sleep_start) if sleep_start else None, "Apple Sleep Score (screenshot, entered by Claude)", _iso(now), int(score)))
+                        _iso(sleep_start) if sleep_start else None, f"Apple Sleep Score (screenshot, {entered_by})", _iso(now), int(score)))
 
         apply_transition(self._core, write=write)
-        decision("health_data", "Apple Sleep Score entered by Claude.", night_date=night_date.isoformat(), score=int(score))
+        decision("health_data", f"Apple Sleep Score recorded ({entered_by}).", night_date=night_date.isoformat(), score=int(score))
 
     def _night(self, entry) -> dict | None:
         if not isinstance(entry, dict):

@@ -142,7 +142,8 @@ class SleepPhoto:
                         f"{today.strftime('%d %b').lstrip('0')}.")
             if self._health.get_apple_score(today) is not None:
                 return "I already have last night's Sleep Score."
-            self._health.record_apple_score(today, score, asleep_hours=duration_hours(reading.get("duration")), sleep_start=None, now=now)
+            self._health.record_apple_score(today, score, asleep_hours=duration_hours(reading.get("duration")), sleep_start=None, now=now,
+                                         entered_by="read by the image model")
             decision("health_data", "Sleep Score read from his screenshot.", night_date=today.isoformat(), score=score)
             band = "High" if score >= 85 else "OK" if score >= 70 else "below OK"
             gain = {"High": "+0.08", "OK": "+0.04"}.get(band)
