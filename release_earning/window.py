@@ -21,6 +21,8 @@ from notifications.queue import enqueue_in_transaction
 
 __all__ = ["ReleaseWindow", "WINDOW", "GRACE", "GIVE_UP", "session_end"]
 
+from infrastructure.pass_errors import log_pass_failure
+
 logger = logging.getLogger("ai_coach_keyholder.release_earning")
 
 WINDOW = timedelta(hours=2)
@@ -60,7 +62,7 @@ class ReleaseWindow:
             self._open(now)
             self._check(now)
         except Exception:
-            logger.exception("The release window pass failed; it continues.")
+            log_pass_failure(logger, "The release window pass failed; it continues.")
 
     def _open(self, now: datetime) -> None:
         if not self.enabled():
@@ -143,5 +145,5 @@ class ReleaseWindow:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception("The release window pass failed; it continues.")
+                log_pass_failure(logger, "The release window pass failed; it continues.")
             await asyncio.sleep(interval_seconds)

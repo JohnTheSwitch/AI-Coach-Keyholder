@@ -292,6 +292,11 @@ class ApplicationService:
 
     def _handle_for(self, user, incoming: IncomingMessage) -> OutgoingMessage:
         try:
+            from application.secret_text import SECRET_REPLY, looks_like_secret
+            if looks_like_secret(incoming.text):
+                # Live, 2026-12-05: a pasted bearer token reached the model and its history. Code answers; nothing else sees it.
+                logger.warning("A message that looked like a password or token was answered by code; the model never saw it.")
+                return OutgoingMessage(text=SECRET_REPLY)
             preferences, was_created = self.onboarding_service.get_or_create_preferences(
                 user.id, now=incoming.received_at,
             )

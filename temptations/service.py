@@ -23,6 +23,8 @@ from notifications.queue import enqueue_in_transaction
 
 __all__ = ["Temptations", "Ports", "COST", "FREE_SHARE", "DAILY_CHANCE", "OFFER_FOR", "get_temptation_costs", "delay_words"]
 
+from infrastructure.pass_errors import log_pass_failure
+
 logger = logging.getLogger("ai_coach_keyholder.temptations")
 
 COST = Decimal("0.05")
@@ -117,11 +119,11 @@ class Temptations:
             self._offer(now)
             self._expire(now)
         except Exception:
-            logger.exception("The temptation pass failed; it continues.")
+            log_pass_failure(logger, "The temptation pass failed; it continues.")
         try:
             self._release_edge(now)
         except Exception:
-            logger.exception("The release edging pass failed; it continues.")
+            log_pass_failure(logger, "The release edging pass failed; it continues.")
 
     # ------------------------------------------------------------------ edging during a release (owner, 2026-11-28)
     # Wired in bot/discord_bot.py for his own bot: `last_release()` -> (authorization id, confirmed at) | None, `release_session_over(at, now)`,
@@ -386,5 +388,5 @@ class Temptations:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception("The temptation pass failed; it continues.")
+                log_pass_failure(logger, "The temptation pass failed; it continues.")
             await asyncio.sleep(interval_seconds)

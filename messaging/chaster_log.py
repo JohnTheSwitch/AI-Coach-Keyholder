@@ -22,7 +22,9 @@ __all__ = ["log_chaster_exchange"]
 def log_chaster_exchange(db, *, now: datetime, text: str, reply: str | None, conversation_id: str | None, message_id: str | None) -> None:
     channel = f"chaster:{conversation_id or '?'}"
     try:
-        db.save_conversation_message(ConversationMessage(created_at=now, role=MessageRole.USER, content=text or "",
+        from application.secret_text import KEPT_INSTEAD, looks_like_secret
+        kept = KEPT_INSTEAD if looks_like_secret(text) else (text or "")          # live, 2026-12-05: a pasted token was stored
+        db.save_conversation_message(ConversationMessage(created_at=now, role=MessageRole.USER, content=kept,
                                                          discord_channel_id=channel, discord_message_id=str(message_id or "")))
         if reply:
             db.save_conversation_message(ConversationMessage(created_at=now, role=MessageRole.ASSISTANT, content=reply,

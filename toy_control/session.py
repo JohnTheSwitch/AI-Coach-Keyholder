@@ -400,7 +400,12 @@ class _aiohttp_connect:
     async def __aenter__(self):
         import aiohttp
         self._session = aiohttp.ClientSession()
-        self._ws = await self._session.ws_connect(self._url, autoping=True, heartbeat=10.0)
+        try:
+            self._ws = await self._session.ws_connect(self._url, autoping=True, heartbeat=10.0)
+        except BaseException:
+            # Live, 2026-11-30: Intiface not running yet left the session open ("Unclosed client session"); __aexit__ never runs then.
+            await self._session.close()
+            raise
         queue: asyncio.Queue = asyncio.Queue()
 
         async def reader() -> None:

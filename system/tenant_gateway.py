@@ -46,6 +46,8 @@ from tenancy.models import WEARER_HALT_REASON, Tenant
 from tenancy.registry import TenantRegistry, resolve_db_path
 from tenancy.router import RouteKind, TenantRouter
 
+from infrastructure.pass_errors import log_pass_failure
+
 logger = logging.getLogger("ai_coach_keyholder.system.tenant_gateway")
 
 __all__ = ["TenantGateway", "GatewayReply", "InvitationNotifier", "WEARER_HALT_REASON", "TEXTS", "invitation_text"]
@@ -455,5 +457,5 @@ class InvitationNotifier:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception("The invitation pass failed; will retry.")
+                log_pass_failure(logger, "The invitation pass failed; will retry.")
             await asyncio.sleep(interval_seconds)

@@ -24,6 +24,8 @@ from infrastructure.outbox import DomainEvent, write_event
 from infrastructure.time_format import iso as _iso
 from notifications.queue import enqueue_in_transaction
 
+from infrastructure.pass_errors import log_pass_failure
+
 logger = logging.getLogger("ai_coach_keyholder.settings_watch")
 
 __all__ = ["SettingsWatch", "LABELS", "config_values"]
@@ -102,5 +104,5 @@ class SettingsWatch:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception("The settings watch pass failed; it continues.")
+                log_pass_failure(logger, "The settings watch pass failed; it continues.")
             await asyncio.sleep(interval_seconds)

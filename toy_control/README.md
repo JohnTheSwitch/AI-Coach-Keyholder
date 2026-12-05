@@ -49,3 +49,8 @@ Central's own program (`%APPDATA%\IntifaceCentral\intiface_central.exe`, or `INT
 link lost mid-session never starts the pattern over. Only for a local URL; the bot never closes Intiface. Logged in toy.log.
 
 **2026-11-25/28.** Profile `tease` (the temptation): climbs past his level, his Steps at the top, then 20-45 s of nothing, repeated. The default profile sits nearer his level after "Too weak" (warm-up to 0.8 x, build from 0.8 x, firmer rests, shorter near-off waits). Scan 30 s. The default and tease profiles are the same for every wearer; each is built around that wearer's own level.
+
+## A refused connection (D113)
+
+When Intiface isn't running, the websocket connection fails before the session starts; the HTTP session behind it is now closed then too
+(live, 30 Nov: "Unclosed client session").

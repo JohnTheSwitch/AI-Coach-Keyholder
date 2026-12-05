@@ -47,3 +47,8 @@ Owner, 2026-12-01: Apple Health through the iPhone app **Health Auto Export** (R
 "Let's pause this for the time being and just use the photo sending": the phone's uploads stopped reaching the PC. The export counts as
 running only when it delivered within the last 6 hours (`export_running`, `HealthData.get_last_delivery_at`; a screenshot's own row is not a
 delivery). Otherwise the morning question goes out as before, whether or not the receiver listens. A working export takes over by itself.
+
+## The week's nights for the review (D115)
+
+`get_sleep_nights(core, user_id, start, end)`: read-only, `{night_date, score, asleep_hours}` for each night with data, the score as
+`get_sleep_score` gives it (Apple's own when he sent the screenshot). Used by the Sunday review's sleep line and chart.

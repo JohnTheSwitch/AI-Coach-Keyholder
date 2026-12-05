@@ -31,6 +31,8 @@ from infrastructure.time_format import iso as _iso
 from infrastructure.time_format import parse_iso as _parse_iso
 from notifications.queue import enqueue_in_transaction
 
+from infrastructure.pass_errors import log_pass_failure
+
 logger = logging.getLogger("ai_coach_keyholder.opt_outs")
 
 __all__ = ["OptOuts", "Switch", "SWITCHES", "COOLING", "ANSWER_WINDOW"]
@@ -254,5 +256,5 @@ class OptOuts:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception("The opt-out pass failed; it continues.")
+                log_pass_failure(logger, "The opt-out pass failed; it continues.")
             await asyncio.sleep(interval_seconds)

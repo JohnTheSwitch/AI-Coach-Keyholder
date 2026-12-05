@@ -26,6 +26,8 @@ from infrastructure.database import Transaction, apply_transition
 from infrastructure.decision_log import decision
 from infrastructure.time_format import iso as _iso
 
+from infrastructure.pass_errors import log_pass_failure
+
 logger = logging.getLogger("ai_coach_keyholder.claude_ops")
 
 __all__ = ["COMMANDS", "Command", "ClaudeOps", "enqueue", "get_recent_commands", "CommandRefused"]
@@ -134,5 +136,5 @@ class ClaudeOps:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception("The Claude command pass failed; it continues.")
+                log_pass_failure(logger, "The Claude command pass failed; it continues.")
             await asyncio.sleep(interval_seconds)

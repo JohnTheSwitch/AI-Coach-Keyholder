@@ -14,6 +14,10 @@ Owner, 2026-11-17 ("I want all of these"): how the bot looks on Discord. Pure: n
 - **The weekly card** (type `week`, built by `weekly_review.service.week_card`): the seven days (clean, missed, vacation, not counted yet)
   and tiles for check-ins, commitments, spot checks, lines and tokens. Only what the text of the review says too.
 - **Progress bars** (`bar`): the Penalty Window status (`status`) shows the time served as a bar, from the same numbers it already gave.
+- **Training and sleep under the week** (D115, owner 2026-12-05): the weekly card gets up to three panels when there is data: training
+  per week for the last 6 weeks (done, moved, missed), top weights of lifts logged on 2+ days, and the week's Sleep Score bars. Each panel
+  is drawn on its own; one that fails is left out and the rest stays.
+- **Milestone card** (type `milestone`, D116): the number, what it counts and one line, in gold (`milestones/`).
 - **Not the bot's profile.** Its Discord avatar and banner are the owner's own design; code never sets them (owner, 2026-11-18: an avatar
   and banner drawn here replaced his once and were taken out).
 

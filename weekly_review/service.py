@@ -33,6 +33,10 @@ logger = logging.getLogger("ai_coach_keyholder.weekly_review")
 __all__ = ["WeeklyReview", "Ports", "WeekFacts", "render_week", "SEND_AT"]
 
 RECOVERY_HOURS = 2.0                                      # = recovery_tasks.service.CREDIT_HOURS (a test keeps them equal)
+# D115 (owner, 2026-12-05, "Both"): the Sunday review shows training (the last TRAINING_WEEKS weeks) and sleep (the week's nights) as charts,
+# and says the same in its text. Never the Trust score, the token pool or anything about the release.
+TRAINING_WEEKS = 6
+MAIN_LIFTS = ("squat", "bench", "deadlift", "rdl", "pullups", "incline", "cable_row")
 SEND_AT = time(19, 0)                                     # owner, 2026-11-13 (roadmap slice 5): Sunday at 19:00 local
 OFF_HINT = "`weekly review off` stops this message."
 _STATUS_KEYS = {"kept": "kept", "partly": "partly", "not_kept": "not_kept", "lapsed": "unanswered", "open": "open"}
@@ -84,6 +88,9 @@ class WeekFacts:
     operator_actions: tuple = ()                          # owner, 2026-11-30: owner commands that changed something ("incident-withdraw (Sat 28 Nov)")
     downtime: tuple = ()                                  # owner, 2026-11-30: (minutes, deadlines moved) per stretch the bot was off
     days: tuple = ()                                      # owner, 2026-11-17: (date, "clean" | "missed" | "vacation" | "none") per day, for the card
+    training_weeks: tuple = ()                            # D115: {"start": date, "done", "excused", "missed"} per week, oldest first
+    sleep_nights: tuple = ()                              # D115: {"night": date, "score": int | None, "hours": float | None} for the week's nights
+    lifts: tuple = ()                                     # D115: {"name", "points": ((date, kg), ...)} for lifts logged on 2+ days
 
     @property
     def commitments(self) -> int:
@@ -115,8 +122,56 @@ def week_card(f: WeekFacts) -> dict:
     if f.lines_assigned:
         tiles.append({"label": "Lines", "done": f.lines_done, "total": f.lines_assigned})
     tiles.append({"label": "Tokens", "value": str(f.tokens)})
-    return {"type": "week", "title": f"Your week, {_day(f.start)} to {_day(f.end)}",
+    card = {"type": "week", "title": f"Your week, {_day(f.start)} to {_day(f.end)}",
             "days": [{"label": d.strftime("%a"), "state": s} for d, s in f.days], "tiles": tiles[:5]}
+    if any(w["done"] or w["excused"] or w["missed"] for w in f.training_weeks):
+        card["training"] = [{"label": f"{w['start'].day} {w['start']:%b}", "done": w["done"], "excused": w["excused"], "missed": w["missed"]}
+                            for w in f.training_weeks]
+    if any(n["score"] is not None or n["hours"] is not None for n in f.sleep_nights):
+        card["sleep"] = [{"label": n["night"].strftime("%a"), "score": n["score"], "hours": n["hours"]} for n in f.sleep_nights]
+    if f.lifts:
+        card["lifts"] = [{"name": l["name"], "points": [[f"{d.day} {d:%b}", kg] for d, kg in l["points"]]} for l in f.lifts]
+    return card
+
+
+def training_kind(o: dict) -> str | None:
+    """D115: "done", "excused" (moved: plans, an exemption, no free time, health), "missed", or None (an optional short session not done,
+    or still open)."""
+    status, outcome, key = o.get("status"), o.get("outcome"), str(o.get("catalog_key") or "")
+    if status == "passed":
+        return "done"
+    if key.startswith("training:short:"):
+        return None
+    if status == "failed" or outcome == "missed":
+        return "missed"
+    return "excused" if status in ("cancelled", "skipped") else None
+
+
+def _training_text(f: WeekFacts) -> str | None:
+    if not any(x["done"] or x["excused"] or x["missed"] for x in f.training_weeks):
+        return None                                       # no training at all (a wearer without a plan): nothing to say
+    w = f.training_weeks[-1]
+    if not (w["done"] or w["excused"] or w["missed"]):
+        line = "Training: no session this week."
+    else:
+        line = f"Training: {w['done']} session{'s' if w['done'] != 1 else ''} done, {w['excused']} moved or excused, {w['missed']} missed."
+    done = sum(x["done"] for x in f.training_weeks)
+    return line + f" Over the last {len(f.training_weeks)} weeks: {done} done."
+
+
+def _sleep_text(f: WeekFacts) -> str | None:
+    scores = [n["score"] for n in f.sleep_nights if n["score"] is not None]
+    if not scores:
+        return None
+    worst = min(f.sleep_nights, key=lambda n: 999 if n["score"] is None else n["score"])
+    return (f"Sleep: score {round(sum(scores) / len(scores))} on average over {len(scores)} night{'s' if len(scores) != 1 else ''} "
+            f"(best {max(scores)}, lowest {worst['score']} on {worst['night'].strftime('%a')}).")
+
+
+def _lifts_text(f: WeekFacts) -> str | None:
+    if not f.lifts:
+        return None
+    return "Top weights: " + "; ".join(f"{l['name'].replace('_', ' ')} {l['points'][0][1]:g} -> {l['points'][-1][1]:g} kg" for l in f.lifts) + "."
 
 
 def render_week(f: WeekFacts) -> str:
@@ -191,6 +246,9 @@ def _render_week(f: WeekFacts) -> str:
         lines.append(f"Tasks off for your plans: {len(f.plans_days)} ({', '.join(_day(d) for d in f.plans_days)}). No consequence; just so you see it.")
     if f.health_uses:
         lines.append(f"Health uses: {f.health_uses} ({f.health_detail}). A health need never counts against you.")
+    for extra in (_training_text(f), _lifts_text(f), _sleep_text(f)):
+        if extra:
+            lines.append(extra)
     lines.append(f"Today is counted after midnight. {OFF_HINT}")
     return "\n".join(lines)
 
@@ -210,6 +268,9 @@ class WeeklyReview:
         self.settings_between: Callable[[date, date], list[dict]] | None = None    # G4: settings_watch changes over local dates
         self.operator_between: Callable[[date, date], list[dict]] | None = None    # owner, 2026-11-30: audit_log.get_operator_actions
         self.downtime_between: Callable[[date, date], list[dict]] | None = None    # owner, 2026-11-30: audit_log.get_downtime
+        self.training_between: Callable[[date, date], dict[str, dict]] | None = None  # D115: obedience.service.get_training_outcomes
+        self.sleep_between: Callable[[date, date], list[dict]] | None = None       # D115: health_data.service.get_sleep_nights
+        self.lifts_between: Callable[[date, date], list[dict]] | None = None       # D115: training.service.get_top_weights
 
     # ------------------------------------------------------------------ the switch
 
@@ -299,6 +360,33 @@ class WeeklyReview:
         if self.settings_between is not None:
             from settings_watch.service import LABELS
             counts["settings_changed"] = tuple(f"{LABELS.get(c['key'], c['key'])} {c['old']} -> {c['new']}" for c in self.settings_between(week_start, end))
+        if self.training_between is not None:
+            first = week_start - timedelta(days=7 * (TRAINING_WEEKS - 1))
+            outcomes = self.training_between(first, end)
+            weeks = []
+            for i in range(TRAINING_WEEKS):
+                start = first + timedelta(days=7 * i)
+                tally = {"start": start, "done": 0, "excused": 0, "missed": 0}
+                for day, o in outcomes.items():
+                    kind = training_kind(o) if start.isoformat() <= day <= (start + timedelta(days=6)).isoformat() else None
+                    if kind is not None:
+                        tally[kind] += 1
+                weeks.append(tally)
+            counts["training_weeks"] = tuple(weeks)
+            if self.lifts_between is not None:
+                by_lift: dict[str, dict] = {}
+                for r in self.lifts_between(first, end):
+                    by_lift.setdefault(r["exercise"], {})[r["date"]] = float(r["weight"])
+                shown = sorted((n for n, pts in by_lift.items() if len(pts) >= 2),
+                               key=lambda n: (MAIN_LIFTS.index(n) if n in MAIN_LIFTS else len(MAIN_LIFTS), n))[:3]
+                counts["lifts"] = tuple({"name": n, "points": tuple((date.fromisoformat(d), kg) for d, kg in sorted(by_lift[n].items()))}
+                                        for n in shown)
+        if self.sleep_between is not None:
+            nights = {str(r["night_date"]): r for r in self.sleep_between(week_start, end)}
+            counts["sleep_nights"] = tuple({"night": week_start + timedelta(days=i),
+                                            "score": nights.get((week_start + timedelta(days=i)).isoformat(), {}).get("score"),
+                                            "hours": nights.get((week_start + timedelta(days=i)).isoformat(), {}).get("asleep_hours")}
+                                           for i in range(7))
         return WeekFacts(start=week_start, end=end, **counts)
 
     def _month(self, sunday: date) -> dict | None:

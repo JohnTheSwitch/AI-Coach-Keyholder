@@ -34,3 +34,18 @@ pattern stays visible.
 
 The card's day dots never read `clean` (`get_daily_evaluations` did not select it), so every unpaused day showed as missed. Withdrawn lines
 no longer count as assigned. Paused days are said as "paused (no lock, vacation or plans)", not "on vacation".
+
+## Training and sleep (owner, 2026-12-05, D115: "Both")
+
+The review said nothing about training or sleep, while no workout had been verified since 17 Nov. Now:
+
+- **Training:** this week's sessions as done, moved or excused (plans, an exemption, no free time, health) and missed, plus the total done
+  over the last 6 weeks (`TRAINING_WEEKS`). An optional short session that was not done is not counted. Read with
+  `obedience.service.get_training_outcomes`.
+- **Top weights:** lifts logged (`log ...`) on at least two days in those weeks, at most three, main lifts first
+  (`training.service.get_top_weights`).
+- **Sleep:** the week's average score with the best and the lowest night (`health_data.service.get_sleep_nights`; Apple's own score when he
+  sent the screenshot).
+- **On the card:** stacked bars per week, small line charts of the top weights, and the week's Sleep Score bars (`visuals/cards.py`).
+
+Nothing about Trust, tokens or the release. The readers are wired in `system/plans_wiring.py`, for the owner and for other wearers.

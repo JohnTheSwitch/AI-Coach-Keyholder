@@ -20,6 +20,8 @@ import logging
 from system.tenant_factory import TenantFactory, TenantRuntime
 from tenancy.registry import TenantRegistry
 
+from infrastructure.pass_errors import log_pass_failure
+
 logger = logging.getLogger("ai_coach_keyholder.system.tenant_loops")
 
 __all__ = ["TenantLoopSupervisor", "stagger_offsets"]
@@ -57,7 +59,7 @@ class TenantLoopSupervisor:
                 except asyncio.CancelledError:
                     raise
                 except Exception:
-                    logger.exception("Reconciling the tenant loops failed; will retry.")
+                    log_pass_failure(logger, "Reconciling the tenant loops failed; will retry.")
                 await asyncio.sleep(self._reconcile_seconds)
         finally:
             await self.stop_all()

@@ -305,3 +305,23 @@ def test_the_default_sits_closer_to_his_level() -> None:
         t += s
     average = sum(level * s for level, s in build) / sum(s for _, s in build)
     assert average >= 0.27
+
+
+def test_a_refused_connection_closes_its_http_session() -> None:
+    """Live, 2026-11-30: Intiface not running left an aiohttp session open ("Unclosed client session")."""
+    import asyncio
+
+    import aiohttp
+
+    from toy_control.session import _aiohttp_connect
+
+    async def go() -> bool:
+        conn = _aiohttp_connect("ws://127.0.0.1:9/")        # the discard port: nothing listens
+        try:
+            async with conn:
+                pass
+        except aiohttp.ClientError:
+            pass
+        return conn._session.closed
+
+    assert asyncio.run(go()) is True

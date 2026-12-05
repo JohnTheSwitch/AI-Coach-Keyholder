@@ -16,6 +16,7 @@ Everything is on unless the wearer switched it off (no row = on, so nothing chan
 | `morning_report` | morning report | no morning report (never a miss) |
 | `lines` | lines | no lines for confirmed incidents (the incident still counts; release lines to earn a release stay) |
 | `temptations` | temptations | no temptation offers |
+| `milestones` | milestones | no milestone cards (days in the lock, tasks done; D116) |
 | `release_relock` | release relock | no 2-hour release window, so no consequence for relocking later after a token release |
 
 Never switchable: check-ins, every other detector (hygiene, exemptions, relock pictures, lock claims...), Trust, Penalty Windows, tokens,

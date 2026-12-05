@@ -38,6 +38,8 @@ from infrastructure.time_format import parse_iso as _parse_iso
 from application.models import ActionSpec
 from notifications.queue import enqueue_in_transaction, get_waiting_keys
 
+from infrastructure.pass_errors import log_pass_failure
+
 logger = logging.getLogger("ai_coach_keyholder.lines")
 
 __all__ = ["LineService", "PaperPort", "RELEASE_GROUP", "RELEASE_SENTENCE", "RELEASE_LINES", "LINES_WARNING", "LINES_WINDOW", "SENTENCES", "sentence_for", "normalize", "FALLBACK_AFTER"]
@@ -561,7 +563,7 @@ class LineService:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception("The lines-on-paper pass failed; it continues.")
+                log_pass_failure(logger, "The lines-on-paper pass failed; it continues.")
             await asyncio.sleep(interval_seconds)
 
     # ------------------------------------------------------------------ the wearer writes them (in the DM: no paper, or the fallback)

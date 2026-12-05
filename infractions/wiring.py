@@ -32,6 +32,8 @@ from infractions.signals import EVIDENCE, RULE_GROUPS, InfractionSignals, Signal
 from trust_manager.models import ConfirmationSource, CooperationAssessment, IncidentConfirmation
 from trust_manager.repository import TrustManager
 
+from infrastructure.pass_errors import log_pass_failure
+
 logger = logging.getLogger("ai_coach_keyholder.infractions.wiring")
 SLEEP_GAP = timedelta(minutes=10)          # a pass this much later than planned means the PC slept
 
@@ -66,7 +68,7 @@ class DetectorWiring:
             try:
                 problems += watch.poll(now)
             except Exception:
-                logger.exception("A detector pass failed; will retry next interval.")
+                log_pass_failure(logger, "A detector pass failed; will retry next interval.")
                 problems.append("detector pass failed")
         if self.signals is not None:
             self.signals.advance(now, window_of=self._window_of)
@@ -203,5 +205,5 @@ async def detector_loop(wiring: DetectorWiring, clock: Clock, *, initial_delay_s
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.exception("The detector loop failed; will retry next interval.")
+            log_pass_failure(logger, "The detector loop failed; will retry next interval.")
         await asyncio.sleep(wiring.interval_seconds)

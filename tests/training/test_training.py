@@ -312,3 +312,92 @@ def test_his_week_since_2026_12_01(tmp_path) -> None:
     p2.day_task(date(2026, 12, 11))                                          # the next Friday's own leg day
     later = p2.day_task(date(2026, 12, 14))
     assert later is None or "Make-up" not in later.details                  # no catching up a week later
+
+
+def test_a_plain_wish_to_train_is_answered_from_the_plan(tmp_path) -> None:
+    """Live, 2026-12-03 07:52: "I wanna workout today" went to the model, which said to "go for a run" on a day with a session planned.
+    Answered by code now, read-only: only `extra training` adds a session."""
+    from training.service import wants_to_train
+    assert wants_to_train("I wanna workout today") and wants_to_train("Can I train?") and wants_to_train("Chci dneska cvičit.")
+    assert not wants_to_train("I want to work out tomorrow")
+    assert not wants_to_train("I wanna workout today but my knee hurts, so maybe not, what do you think")
+    p = plan(tmp_path)
+    sat = datetime(2026, 11, 21, 9, 0, tzinfo=timezone.utc)
+    p.today_open = lambda now: True
+    assert "Today already has a session: Leg day A" in p.extra(U, "I wanna workout today", sat).text
+    p.today_open = lambda now: False
+    assert "details are in today's task" in p.extra(U, "Can I work out today?", sat).text
+    p.done_on = lambda d: True
+    assert "already done" in p.extra(U, "i want to train", sat).text
+    p.today_open, p.done_on = (lambda now: True), None
+    tue = datetime(2026, 11, 17, 9, 0, tzinfo=timezone.utc)
+    reply = p.extra(U, "I wanna workout today", tue).text
+    assert "send `extra training`" in reply and "Your next full session is Saturday: Leg day A." in reply
+    with p._core.transaction() as tx:
+        assert tx.fetch_all("SELECT * FROM training_weeks") == [] and tx.fetch_all("SELECT * FROM training_sessions") == []   # nothing planned
+    busy = plan(tmp_path / "busy", busy=(1,))
+    assert "no-training days, so it can't count" in busy.extra(U, "I want to work out today", tue).text
+
+
+def _his_plan(tmp_path, outcomes):
+    p = TrainingPlan(core(tmp_path), user_id=U, free_time=lambda at: 8 <= at.hour < 22, today=lambda now: now.date())
+    p.outcome_on = lambda d: outcomes.get(d)
+    p.done_on = lambda d: outcomes.get(d, {}).get("status") == "passed"
+    return p
+
+
+def test_plans_move_the_workout_until_it_is_done(tmp_path) -> None:
+    """D114 (owner, 2026-12-05, "Plans move it"). Live: 4 Dec's leg day fell to an exemption and 5 Dec's upper day to a date; under the
+    old 3-usable-day rule only Monday could hold one of them. Now Monday takes the legs and Thursday's optional short session gives way to
+    the upper body."""
+    outcomes = {}
+    p = _his_plan(tmp_path, outcomes)
+    fri, sat = date(2026, 12, 4), date(2026, 12, 5)
+    p.day_task(fri)
+    p.day_task(sat)
+    outcomes[fri.isoformat()] = {"status": "cancelled", "outcome": "exemption"}
+    outcomes[sat.isoformat()] = {"status": "cancelled", "outcome": "plans"}
+    monday = p.day_task(date(2026, 12, 7))
+    assert monday.key.startswith("training:legs") and "Make-up for the session of Fri 04 Dec" in monday.details
+    outcomes["2026-12-07"] = {"status": "passed", "outcome": "verified"}
+    thursday = p.day_task(date(2026, 12, 10))
+    assert thursday.key == "training:upper" and not thursday.optional and "Make-up for the session of Sat 05 Dec" in thursday.details
+
+
+def test_plans_on_the_make_up_move_it_again(tmp_path) -> None:
+    outcomes = {"2026-12-04": {"status": "passed", "outcome": "verified"}}
+    p = _his_plan(tmp_path, outcomes)
+    p.day_task(date(2026, 12, 4))
+    p.day_task(date(2026, 12, 5))
+    outcomes["2026-12-05"] = {"status": "cancelled", "outcome": "plans"}
+    assert "Make-up" in p.day_task(date(2026, 12, 7)).details                      # Monday
+    outcomes["2026-12-07"] = {"status": "cancelled", "outcome": "plans"}
+    assert "Make-up for the session of Sat 05 Dec" in p.day_task(date(2026, 12, 10)).details    # plans again: Thursday
+    outcomes["2026-12-10"] = {"status": "cancelled", "outcome": "plans"}
+    assert p.day_task(date(2026, 12, 12)).key == "training:upper"                  # the next upper day is its own session...
+    later = p.day_task(date(2026, 12, 14))
+    assert later is None or "Make-up" not in later.details                         # ...and the old one is no longer owed
+
+
+def test_a_make_up_never_comes_after_its_week(tmp_path) -> None:
+    from training.service import MAKEUP_WINDOW_DAYS
+    assert MAKEUP_WINDOW_DAYS == 7
+    outcomes = {}
+    p = plan(tmp_path)                                                            # legs Saturday, upper Sunday, short Monday/Thursday
+    p.outcome_on, p.done_on = (lambda d: outcomes.get(d)), (lambda d: False)
+    sunday = date(2026, 12, 6)
+    p.day_task(sunday)
+    outcomes[sunday.isoformat()] = {"status": "cancelled", "outcome": "plans"}
+    for ahead in range(1, 7):                                                     # plans every day of the week after
+        d = sunday + timedelta(days=ahead)
+        task = p.day_task(d)
+        if task is not None and "Make-up" in task.details:
+            outcomes[d.isoformat()] = {"status": "cancelled", "outcome": "plans"}
+    assert p.day_task(sunday + timedelta(days=8)) is None or "Make-up" not in p.day_task(sunday + timedelta(days=8)).details
+
+
+def test_the_plans_button_says_the_workout_moves() -> None:
+    import inspect
+
+    from obedience import service
+    assert "workout moves" in service.PLANS_DONE_TRAINING and "training:short:" in inspect.getsource(service.ObedienceTasks._plans)

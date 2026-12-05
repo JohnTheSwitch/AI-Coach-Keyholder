@@ -94,6 +94,17 @@ def get_sleep_score(core: CoreDatabase, user_id: str, night_date: str, local: Ca
                        awake_hours=None if awake is None else float(awake))
 
 
+def get_sleep_nights(core: CoreDatabase, user_id: str, start: str, end: str,
+                     local: Callable[[datetime], datetime] = lambda d: d) -> list[dict]:
+    """Read-only (D115, owner 2026-12-05: the sleep chart in the Sunday review): {night_date, score, asleep_hours} for each night from
+    `start` to `end` (inclusive local dates) that has data; the score as `get_sleep_score` gives it (Apple's own when he sent it)."""
+    with core.transaction() as tx:
+        rows = tx.fetch_all("SELECT night_date, asleep_hours FROM health_sleep WHERE user_id = ? AND night_date BETWEEN ? AND ? "
+                            "ORDER BY night_date", (user_id, start, end))
+    return [{"night_date": r["night_date"], "asleep_hours": r["asleep_hours"],
+             "score": get_sleep_score(core, user_id, r["night_date"], local)} for r in rows]
+
+
 def get_sleep_hours(core: CoreDatabase, user_id: str, night_date: str) -> float | None:
     """Read-only (owner, 2026-12-02, the sleep bonus): hours asleep in the night that ended on `night_date` (local), or None."""
     with core.transaction() as tx:

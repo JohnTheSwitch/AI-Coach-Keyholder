@@ -43,6 +43,13 @@ def wire_weekly(weekly_review, core, user: str) -> None:
     from audit_log.service import get_downtime, get_operator_actions
     weekly_review.operator_between = lambda start, end, c=core: get_operator_actions(c, start.isoformat(), (end + timedelta(days=1)).isoformat())
     weekly_review.downtime_between = lambda start, end, c=core: get_downtime(c, start.isoformat(), (end + timedelta(days=1)).isoformat())
+    # D115 (owner, 2026-12-05, "Both"): training and sleep as charts in the review.
+    from health_data.service import get_sleep_nights
+    from obedience.service import get_training_outcomes
+    from training.service import get_top_weights
+    weekly_review.training_between = lambda start, end, c=core, u=user: get_training_outcomes(c, u, start.isoformat(), end.isoformat())
+    weekly_review.lifts_between = lambda start, end, c=core, u=user: get_top_weights(c, u, start.isoformat(), end.isoformat())
+    weekly_review.sleep_between = lambda start, end, c=core, u=user: get_sleep_nights(c, u, start.isoformat(), end.isoformat())
 
 
 def correct_28_nov(obedience, trust, daily, *, now: datetime) -> None:

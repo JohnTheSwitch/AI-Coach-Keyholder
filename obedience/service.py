@@ -46,6 +46,8 @@ from infrastructure.time_format import iso as _iso
 from infrastructure.time_format import parse_iso as _parse_iso
 from notifications.queue import enqueue_in_transaction
 
+from infrastructure.pass_errors import log_pass_failure
+
 logger = logging.getLogger("ai_coach_keyholder.obedience")
 
 __all__ = ["ObedienceTasks", "Ports", "get_verified_training", "get_training_outcomes", "get_plans_days", "is_plans_mention", "PLANS_LABEL", "plan_extra_task", "credit_training", "plan_board_task", "get_obedience_state", "CATALOG", "Task", "PHOTO_DEADLINE", "WORKOUT_SHARE", "GEAR", "DEFAULT_OWNED", "ALL_GEAR"]
@@ -64,6 +66,9 @@ PLANS_LABEL = "I have plans (date, friends)"
 PLANS_CARRY_DAYS = 7
 PLANS_DONE = ("Enjoy it. No consequence: the task comes off, today counts as a paused day (your streak stays, no token), and the task comes "
               "back on another day.")
+# D114 (owner, 2026-12-05, "Plans move it"): a full training session is not dropped for plans; it moves (training.service, make-ups).
+PLANS_DONE_TRAINING = ("Enjoy it. No consequence: today counts as a paused day (your streak stays, no token), and the workout moves to your "
+                       "next free day. It keeps moving until it's done, for up to a week.")
 _PLANS_WORDS = re.compile(
     r"\b(a date|on a date|my date|dating|date (?:today|tonight|later|this)|rande|going out|go out|out with|party|p[aá]rty|plans|pl[aá]ny|"
     r"oslav\w*|wedding|svatb\w*|dinner with|ve[čc]e[řr]\w* s|friends|k[aá]mar[aá]d\w*|birthday|narozenin\w*|family (?:visit|dinner)|n[aá]v[šs]t[eě]v\w*)\b",
@@ -796,7 +801,7 @@ class ObedienceTasks:
             try:
                 self._ports.training_tick(now)
             except Exception:
-                logger.exception("The training plan's pass failed; tasks go on.")
+                log_pass_failure(logger, "The training plan's pass failed; tasks go on.")
         self._plan(now)
         self._prep_notice(now)
         self._start_due(now)
@@ -1646,7 +1651,8 @@ class ObedienceTasks:
         if not self._close(row, "cancelled", "plans", now):
             return "That task is already decided."
         decision("obedience", "A task came off for the wearer's plans; no consequence.", task=row["catalog_key"])
-        return PLANS_DONE
+        full_training = row["catalog_key"].startswith("training:") and not row["catalog_key"].startswith("training:short:")
+        return PLANS_DONE_TRAINING if full_training else PLANS_DONE
 
     def _take_back(self, row: dict) -> None:
         try:
@@ -1900,5 +1906,5 @@ class ObedienceTasks:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception("The obedience-task pass failed; it continues.")
+                log_pass_failure(logger, "The obedience-task pass failed; it continues.")
             await asyncio.sleep(interval_seconds)

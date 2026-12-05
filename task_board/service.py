@@ -35,6 +35,8 @@ from infrastructure.time_format import iso as _iso
 from infrastructure.time_format import parse_iso as _parse_iso
 from notifications.queue import enqueue_in_transaction
 
+from infrastructure.pass_errors import log_pass_failure
+
 logger = logging.getLogger("ai_coach_keyholder.task_board")
 
 __all__ = ["TaskBoard", "BoardTask", "BOARD", "GENERIC_BOARD", "OFFER_COUNT", "WEEK_CAP", "get_board_forfeits", "EROTIC_SHARE", "erotic_reward", "get_board_rewards"]
@@ -351,5 +353,5 @@ class TaskBoard:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception("The task board pass failed; it continues.")
+                log_pass_failure(logger, "The task board pass failed; it continues.")
             await asyncio.sleep(interval_seconds)

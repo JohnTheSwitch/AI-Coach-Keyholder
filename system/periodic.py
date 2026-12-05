@@ -26,6 +26,8 @@ from system.startup import build_consumer_registry
 from system.penalty_policy import make_penalty_engine
 from trust_manager.repository import TrustManager
 
+from infrastructure.pass_errors import log_pass_failure
+
 logger = logging.getLogger("ai_coach_keyholder.system.periodic")
 
 __all__ = ["run_periodic_cycle", "periodic_loop", "CYCLE_LEASE_DURATION"]
@@ -72,7 +74,7 @@ def run_periodic_cycle(core: CoreDatabase, process_id: str, clock: Clock, *, rul
         if penalty_barrier is not None:
             penalty_barrier.run(now)                 # on its own: a failure here never affects the steps above
     except Exception:
-        logger.exception("Penalty barrier pass failed; the intents stay queued.")
+        log_pass_failure(logger, "Penalty barrier pass failed; the intents stay queued.")
     try:
         if telemetry is not None:
             telemetry.run(now)                       # last and on its own: derived records only, never affects the steps above

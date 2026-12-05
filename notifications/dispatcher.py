@@ -17,6 +17,8 @@ from notifications.combine import combine
 from infrastructure.clock import Clock
 from notifications.queue import DeliveryResult, Notification, NotificationQueue
 
+from infrastructure.pass_errors import log_pass_failure
+
 logger = logging.getLogger("ai_coach_keyholder.notifications")
 
 __all__ = ["NotificationDispatcher", "notification_loop", "DEFAULT_INTERVAL_SECONDS"]
@@ -93,5 +95,5 @@ async def notification_loop(dispatcher: NotificationDispatcher, clock: Clock, *,
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.exception("The notification pass failed; will retry next interval.")
+            log_pass_failure(logger, "The notification pass failed; will retry next interval.")
         await asyncio.sleep(interval_seconds)

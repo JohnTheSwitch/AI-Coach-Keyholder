@@ -24,6 +24,8 @@ from infrastructure.database import Database as CoreDatabase
 from infrastructure.database import Transaction, apply_transition
 from infrastructure.decision_log import decision
 
+from infrastructure.pass_errors import log_pass_failure
+
 logger = logging.getLogger("ai_coach_keyholder.health_data")
 
 __all__ = ["READ_PROMPT", "READ_SCHEMA", "SleepPhoto", "parse_reading", "label_date", "duration_hours"]
@@ -196,5 +198,5 @@ class SleepPhoto:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception("The Sleep Score question pass failed; it continues.")
+                log_pass_failure(logger, "The Sleep Score question pass failed; it continues.")
             await asyncio.sleep(interval_seconds)

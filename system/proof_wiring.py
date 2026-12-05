@@ -22,6 +22,8 @@ from schedule_windows.windows import WindowKind, classify
 from system.owner_lock import is_auto
 from trust_manager.repository import TrustManager
 
+from infrastructure.pass_errors import log_pass_failure
+
 logger = logging.getLogger("ai_coach_keyholder.system.proof_wiring")
 
 __all__ = ["build_proof_checks", "proof_loop"]
@@ -112,6 +114,6 @@ async def proof_loop(checks: ProofChecks, clock, *, interval_seconds: float = 60
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.exception("The spot-check loop failed a pass; it continues.")
+            log_pass_failure(logger, "The spot-check loop failed a pass; it continues.")
         tick += 1
         await asyncio.sleep(interval_seconds)

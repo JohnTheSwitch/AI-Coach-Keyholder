@@ -63,6 +63,8 @@ from supervision.photo_check_ins import (
     photo_prompt,
 )
 
+from infrastructure.pass_errors import log_pass_failure
+
 logger = logging.getLogger("ai_coach_keyholder.supervision.checkins")
 
 __all__ = [
@@ -244,11 +246,11 @@ class CheckInService:
             try:
                 self._morning(now)
             except Exception:
-                logger.exception("The morning report pass failed; it continues.")
+                log_pass_failure(logger, "The morning report pass failed; it continues.")
         try:
             self._remind(now)
         except Exception:
-            logger.exception("The check-in reminder pass failed; it continues.")
+            log_pass_failure(logger, "The check-in reminder pass failed; it continues.")
         self._apply_deadlines(now)
         self._schedule_today(now)
         self._send_due(now)

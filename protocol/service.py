@@ -25,6 +25,8 @@ from notifications.queue import enqueue_in_transaction
 __all__ = ["ProtocolLadder", "Ports", "RUNGS", "HOLD_DAYS", "MAX_MISSES", "TOP_RUNG", "ADDRESS_ME", "ASK_PROPERLY", "RULES_STAND",
            "WINDOW_OVER", "CALM_CHECK", "is_pushback", "is_hard", "is_request", "get_protocol_state"]
 
+from infrastructure.pass_errors import log_pass_failure
+
 logger = logging.getLogger("ai_coach_keyholder.protocol")
 
 HOLD_DAYS = 14                      # a rung is held this long with at most MAX_MISSES misses before the next one is announced
@@ -145,7 +147,7 @@ class ProtocolLadder:
             try:
                 step(now)
             except Exception:
-                logger.exception("A protocol pass failed (%s); it continues.", step.__name__)
+                log_pass_failure(logger, "A protocol pass failed (%s); it continues.", step.__name__)
 
     def _start(self, now: datetime) -> None:
         def write(tx: Transaction, _s: object) -> None:

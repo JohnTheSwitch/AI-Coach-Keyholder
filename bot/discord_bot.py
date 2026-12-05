@@ -211,6 +211,7 @@ class CoachKeyholderBot(discord.Client):
         self.claude_ops_loop = None              # claude_ops.service.ClaudeOps.loop: Claude's queued commands (owner, 2026-12-01)
         self.health_data = None                  # health_data.service.HealthData (owner, 2026-12-03: Claude enters Apple's Sleep Score)
         self.sleep_photo_loop = None             # health_data.sleep_photo.SleepPhoto.loop: the morning Sleep Score question (owner, 2026-12-03)
+        self.milestones_loop = None              # milestones.service.Milestones.loop: milestone cards (D116, owner 2026-12-05)
         self.health_receiver = None              # health_data.receiver.HealthReceiver: Apple Health over Tailscale (owner, 2026-12-01)
         self._extension_guard_task: asyncio.Task | None = None
         self.dm_actions: dict = {}               # scope -> facade behind bot.action_buttons.DmActionButton
@@ -303,6 +304,8 @@ class CoachKeyholderBot(discord.Client):
             self._health_pattern_task = asyncio.create_task(self.health_pattern_loop, name="health-pattern")
         if self.sleep_photo_loop is not None:
             self._sleep_photo_task = asyncio.create_task(self.sleep_photo_loop, name="sleep-photo")
+        if self.milestones_loop is not None:
+            self._milestones_task = asyncio.create_task(self.milestones_loop, name="milestones")
         if self.dm_actions:
             from bot.action_buttons import DmActionButton
             self.add_dynamic_items(DmActionButton)
@@ -472,7 +475,9 @@ class CoachKeyholderBot(discord.Client):
         # of the real one, and the OUTGOING log was unprotected entirely,
         # able to crash the handler after the user had already gotten a
         # reply).
-        self._log_message_best_effort(now, MessageRole.USER, message.content, message.channel.id, message.id)
+        from application.secret_text import KEPT_INSTEAD, looks_like_secret
+        kept = KEPT_INSTEAD if looks_like_secret(message.content) else message.content     # live, 2026-12-05: a pasted token was stored
+        self._log_message_best_effort(now, MessageRole.USER, kept, message.channel.id, message.id)
 
         try:
             incoming = IncomingMessage(
@@ -491,7 +496,7 @@ class CoachKeyholderBot(discord.Client):
             # safe to call concurrently from multiple threads now (see
             # infrastructure/database.py's own thread-local guard).
             from infrastructure.decision_log import conversation_log
-            conversation_log("In.", message.content, late=late or None)
+            conversation_log("In.", kept, late=late or None)
             outgoing = await asyncio.to_thread(self.application_service.handle_message, incoming)
             reply_text = outgoing.text
             from_model = bool(getattr(outgoing, "from_model", False))     # restored after a restart only when the model wrote it
@@ -562,7 +567,9 @@ class CoachKeyholderBot(discord.Client):
         embed = _build_discord_embed(reply.embed) if reply is not None and reply.embed is not None else None
         log_db = reply.log_db if reply is not None else None
         if log_db is not None:
-            self._log_message_best_effort(now, MessageRole.USER, message.content, message.channel.id, message.id, db=log_db)
+            from application.secret_text import KEPT_INSTEAD, looks_like_secret
+            kept = KEPT_INSTEAD if looks_like_secret(message.content) else message.content
+            self._log_message_best_effort(now, MessageRole.USER, kept, message.channel.id, message.id, db=log_db)
         actions = tuple(getattr(reply, "actions", ()) or ()) if reply is not None else ()
         view = actions_view(actions) if actions else None
         extra = {"view": view} if view is not None else {}
@@ -1717,6 +1724,15 @@ def main() -> None:
                         SLEEP_PHOTO_MODEL)
         except Exception:
             logger.exception("Apple Health could not be set up; NOT active.")
+    # D116 (owner, 2026-12-05, "On for me too"): milestone cards (days in the lock, tasks done); `milestones off` stops them.
+    if config.owner_user_id:
+        try:
+            from system.milestones_wiring import build_milestones
+            bot.milestones_loop = build_milestones(core, user_id=config.owner_user_id, owner_lock=getattr(wiring, "owner_lock", None),
+                                                   release_task=getattr(wiring, "release_task", None)).loop(clock)
+            logger.info("Milestone cards are active (`milestones off` stops them).")
+        except Exception:
+            logger.exception("Milestone cards could not be set up; NOT active.")
     # Owner, 2026-12-01 ("Make yourself tools to control and correct things ... something like an api"): Claude's queued commands.
     try:
         from system.claude_ops_wiring import build_claude_ops

@@ -16,6 +16,8 @@ from recovery_plan.repository import RecoveryPlanManager
 from recovery_tasks.service import Ports, RecoveryTasks
 from system.penalty_policy import make_penalty_engine
 
+from infrastructure.pass_errors import log_pass_failure
+
 logger = logging.getLogger("ai_coach_keyholder.system.recovery_wiring")
 
 __all__ = ["build_recovery_tasks", "recovery_loop", "recovery_tick"]
@@ -58,5 +60,5 @@ async def recovery_loop(tasks: RecoveryTasks, clock, *, interval_seconds: float 
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.exception("The recovery-task loop failed a pass; it continues.")
+            log_pass_failure(logger, "The recovery-task loop failed a pass; it continues.")
         await asyncio.sleep(interval_seconds)

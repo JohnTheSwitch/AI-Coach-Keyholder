@@ -271,6 +271,13 @@ fallback.
   call it directly with a constructed fake message via `asyncio.run()`
   (no `pytest-asyncio` dependency added — stdlib only).
 
+### A pasted password or token (D113, 2026-12-05)
+
+`application/secret_text.py`: a DM that looks like a password, token or API key (a bearer header, a known key prefix, a password label, or
+one long mixed-case token with digits) is answered by code before anything else and never reaches the model. The Discord adapter and the
+Chaster chat log store it as `[a message that looked like a password or token; not kept]`. Live: the health receiver's token was pasted
+into the DM while setting up the export, and was stored, logged and sent to the model.
+
 ## 4. What is deliberately deferred
 
 - **Any actual Coach/Keyholder reasoning, Behavior Learning, or LLM

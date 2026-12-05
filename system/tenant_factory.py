@@ -55,6 +55,8 @@ from task_runtime.repository import TaskRuntime
 from tenancy.registry import TenantError, TenantRegistry, resolve_db_path
 from trust_manager.domain_admin import ensure_domains_with_consent, named_trust_domains
 
+from infrastructure.pass_errors import log_pass_failure
+
 logger = logging.getLogger("ai_coach_keyholder.system.tenant_factory")
 
 __all__ = ["SharedServices", "TenantRuntime", "TenantFactory", "tenant_config", "coaching_memory_parts", "TENANT_CONSENT_TARGET"]
@@ -134,7 +136,7 @@ class TenantRuntime:
             try:
                 self.opt_outs.tick(self.clock.now())       # parity 10: switch-offs asked about after 24 h while locked, in this tenant only
             except Exception:
-                logger.exception("An opt-out pass of tenant %s failed; will retry next cycle.", self.tenant_id)
+                log_pass_failure(logger, "An opt-out pass of tenant %s failed; will retry next cycle.", self.tenant_id)
         if self.release_window is not None:
             self.release_window.tick(self.clock.now())     # parity 13: never raises (it logs and carries on)
         if self.protocol is not None:
@@ -145,19 +147,19 @@ class TenantRuntime:
             try:
                 self.obedience.tick(self.clock.now())      # parity 12: the daily task, on this wearer's paired lock only
             except Exception:
-                logger.exception("An obedience pass of tenant %s failed; will retry next cycle.", self.tenant_id)
+                log_pass_failure(logger, "An obedience pass of tenant %s failed; will retry next cycle.", self.tenant_id)
         if self.temptations is not None:
             self.temptations.tick(self.clock.now())         # owner, 2026-11-17: never raises (it logs and carries on)
         for name, tick in self.extra_ticks:
             try:
                 tick(self.clock.now())
             except Exception:
-                logger.exception("The %s pass of tenant %s failed; will retry next cycle.", name, self.tenant_id)
+                log_pass_failure(logger, "The %s pass of tenant %s failed; will retry next cycle.", name, self.tenant_id)
         if self.detectors is not None:
             try:
                 self.detectors.run(self.clock.now())        # parity 6: the wearer's own detectors and questions, in this tenant only
             except Exception:
-                logger.exception("A detector pass of tenant %s failed; will retry next cycle.", self.tenant_id)
+                log_pass_failure(logger, "A detector pass of tenant %s failed; will retry next cycle.", self.tenant_id)
         if self.proof_checks is not None:
             try:                                            # slice 8: the same rhythm as the owner's proof loop, once per cycle
                 now = self.clock.now()
@@ -168,7 +170,7 @@ class TenantRuntime:
                 if contradictions is not None and self.proof_tick % 30 == 0:
                     contradictions.run(now)
             except Exception:
-                logger.exception("A spot-check pass of tenant %s failed; will retry next cycle.", self.tenant_id)
+                log_pass_failure(logger, "A spot-check pass of tenant %s failed; will retry next cycle.", self.tenant_id)
             self.proof_tick += 1
         return run_periodic_cycle(
             self.core, self.process_id, self.clock, rules_engine=w.rules_engine, executor=w.executor, supervision=w.supervision,
@@ -647,6 +649,8 @@ class TenantFactory:
         resolve = discord_user_resolver(core)
         health = HealthPattern(core, user_id=wearer, iso_week=week_label(window.local), paused=lambda now: wiring.vacation.is_paused(wearer, now))
         runtime.extra_ticks.append(("health pattern", health.tick))
+        from system.milestones_wiring import build_milestones     # D116: their task milestones (their switch: `milestones off`)
+        runtime.extra_ticks.append(("milestones", build_milestones(core, user_id=wearer).tick))
         recovery = None
         checks = runtime.proof_checks
         if checks is not None:

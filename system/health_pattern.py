@@ -25,6 +25,8 @@ from infrastructure.decision_log import decision
 from infrastructure.time_format import iso as _iso
 from notifications.queue import enqueue_in_transaction
 
+from infrastructure.pass_errors import log_pass_failure
+
 logger = logging.getLogger("ai_coach_keyholder.system.health_pattern")
 
 __all__ = ["HealthPattern", "health_uses", "HEALTH_ASK_FROM", "WINDOW"]
@@ -88,7 +90,7 @@ class HealthPattern:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception("The health pattern pass failed; it continues.")
+                log_pass_failure(logger, "The health pattern pass failed; it continues.")
             await asyncio.sleep(interval_seconds)
 
 

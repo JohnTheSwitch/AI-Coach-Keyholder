@@ -34,6 +34,8 @@ from infrastructure.decision_log import decision
 from infrastructure.database import Transaction, apply_transition
 from infrastructure.time_format import iso as _iso
 
+from infrastructure.pass_errors import log_pass_failure
+
 logger = logging.getLogger("ai_coach_keyholder.chaster_execution.extension_guard")
 
 __all__ = ["ExtensionGuard", "extension_guard_loop", "ACTOR", "DEFAULT_INTERVAL_SECONDS"]
@@ -199,5 +201,5 @@ async def extension_guard_loop(guard: ExtensionGuard, clock: Clock, *, interval_
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.exception("The extension guard pass failed; will retry next interval.")
+            log_pass_failure(logger, "The extension guard pass failed; will retry next interval.")
         await asyncio.sleep(interval_seconds)

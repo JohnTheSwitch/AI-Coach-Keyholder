@@ -40,6 +40,8 @@ from infrastructure.database import Transaction, apply_transition
 from infrastructure.time_format import iso as _iso
 from infrastructure.time_format import parse_iso as _parse_iso
 
+from infrastructure.pass_errors import log_pass_failure
+
 logger = logging.getLogger("ai_coach_keyholder.behavioral_telemetry.research")
 
 __all__ = ["ResearchPreferences", "ResearchExporter", "TelemetryLink", "build_record", "factor_band", "subject_pseudonym", "instance_pseudonym",
@@ -337,5 +339,5 @@ async def research_export_loop(link: TelemetryLink, exporters: Callable[[], list
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.exception("Research telemetry export pass failed; will retry.")
+            log_pass_failure(logger, "Research telemetry export pass failed; will retry.")
         await asyncio.sleep(interval_seconds)

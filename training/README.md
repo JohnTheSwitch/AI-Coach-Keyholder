@@ -39,8 +39,24 @@ and it stays one of the week's planned sessions for the week bonus.
 ## Make-ups and the short session's kind (owner, 2026-11-30)
 
 - **Make-up** ("Owed make-up session", "Nothing extra"): a full session that did not happen for an excused reason (no free slot, plans, an
-  exemption) comes back once within `MAKEUP_DAYS` (3), on the first day without a session of its own; never legs the day before or on a leg
+  exemption) comes back within `MAKEUP_WINDOW_DAYS` (7 calendar days, D114; was 3 usable days) on the first day without a full session of
+  its own (it takes the week's optional short session's day); never legs the day before or on a leg
   day, the upper day, or within 2 days of a done leg day. It is not optional: missing it counts as a missed task. Health or safety cancels it
   and is never made up; a short session is optional and never made up. `training_sessions.makeup_of` (migration 105) names the date it makes up.
 - **Short session kind** ("Yes, skipped legs week stays legs"): from 7 Dec (`SHORT_BY_DONE_FROM`), the other kind after a short session he
   did, the same kind after one he skipped. Before that, and with no short session yet: odd ISO week = legs.
+
+## Plans move the workout (owner, 2026-12-05, D114: "Plans move it")
+
+Live: no workout was verified from 17 Nov to 5 Dec; 3 of 8 sessions were taken off for plans and, with Tuesday, Wednesday and Sunday busy,
+the 3-usable-day make-up rarely found a day. Plans still cost nothing. A full session that fell to plans, an exemption or no free time keeps
+coming back on the next free day, also when plans hit the make-up again, until it is done or 7 calendar days have passed since the day it was
+planned for; an owed make-up takes the day of the week's optional short session. It still ends once the next regular session of its kind
+comes, and a real miss still ends it. The "I have plans" reply on a full training day says the workout moves.
+
+## "I want to work out today" (D113)
+
+Live, 3 Dec: "I wanna workout today" went to the model, which said to "go for a run" although a short session was planned that day. A short
+wish to train today (`wants_to_train`, English and Czech; "tomorrow" or a longer message is left to the model) is answered by code from the
+plan: today's session and where its details are, that it's already done, or, on a day without one, how to make it count (`extra training`)
+or why it can't (a busy day, today's task already out, the extra used). It never plans anything itself.

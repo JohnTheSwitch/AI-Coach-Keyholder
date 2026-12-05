@@ -9,6 +9,8 @@ from __future__ import annotations
 import logging
 from datetime import timedelta
 
+from infrastructure.pass_errors import log_pass_failure
+
 logger = logging.getLogger("ai_coach_keyholder.protocol")
 
 
@@ -69,5 +71,5 @@ async def protocol_loop(ladder, clock, *, interval_seconds: float = 120.0) -> No
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.exception("The protocol pass failed; it continues.")
+            log_pass_failure(logger, "The protocol pass failed; it continues.")
         await asyncio.sleep(interval_seconds)

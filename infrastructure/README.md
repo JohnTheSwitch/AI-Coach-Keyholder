@@ -519,3 +519,10 @@ line after it came from that code. `system_version` only runs read-only `git` qu
 `system/update_check.py`: once a day (first 10 minutes after start) the bot compares the running commit with GitHub's `main`
 (`git rev-parse HEAD`, `git ls-remote`, and the public GitHub compare API for the titles) and, when GitHub is ahead, queues ONE notice per new
 commit for the owner. Read-only: nothing is fetched, pulled or installed; updating stays manual. `ENABLE_UPDATE_CHECK` (default true).
+
+## `pass_errors.py` (D113, 2026-12-05)
+
+`log_pass_failure(logger, message, *args)`, called inside a background pass's `except`: a network problem (a timeout, a refused or dropped
+connection, anywhere in the exception's cause or context) is one WARNING line naming its type; anything else keeps its full traceback at
+ERROR. Live, 2 Dec: a Chaster read timeout wrote a 60-line traceback twice in one evening. Every pass that "continues" or "will retry" uses
+it, and `tests/infrastructure/test_pass_errors.py` keeps new ones on it.

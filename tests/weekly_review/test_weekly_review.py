@@ -173,3 +173,46 @@ def test_clean_days_are_read_for_the_card_and_withdrawn_lines_do_not_count(tmp_p
     with core.transaction() as tx:
         lines.consumers()["incident.withdrawn"](tx, SimpleNamespace(event_type="incident.withdrawn", payload={"incident_id": "inc-1"}, occurred_at=NOW))
     assert lines.get_lines_between(NOW.date(), NOW.date()) == []
+
+
+def test_training_and_sleep_in_the_week_and_on_the_card(tmp_path) -> None:
+    """D115 (owner, 2026-12-05, "Both"): the review said nothing about training or sleep. Live: no workout verified since 17 Nov."""
+    from visuals.cards import render
+    from weekly_review.service import TRAINING_WEEKS, training_kind, week_card
+    w = World(tmp_path)
+    review = _review(w)
+    review.training_between = lambda s, e: {
+        "2026-10-28": {"catalog_key": "training:upper", "status": "passed", "outcome": "verified"},             # 3 weeks before: done
+        "2026-11-13": {"catalog_key": "training:legs_a", "status": "cancelled", "outcome": "plans"},
+        "2026-11-14": {"catalog_key": "training:upper", "status": "failed", "outcome": "missed"},
+        "2026-11-12": {"catalog_key": "training:short:upper_short", "status": "skipped", "outcome": "missed"},    # optional: not counted
+        "2026-11-11": {"catalog_key": "training:short:legs_a_short", "status": "passed", "outcome": "verified"},
+    }
+    review.lifts_between = lambda s, e: [{"exercise": "bench", "date": "2026-10-28", "weight": 75}, {"exercise": "bench", "date": "2026-11-11",
+                                          "weight": 77.5}, {"exercise": "curl", "date": "2026-11-11", "weight": 17}]
+    review.sleep_between = lambda s, e: [{"night_date": "2026-11-09", "score": 76, "asleep_hours": 6.7},
+                                         {"night_date": "2026-11-14", "score": 44, "asleep_hours": 7.2}]
+    facts = review.facts(MONDAY)
+    assert len(facts.training_weeks) == TRAINING_WEEKS
+    assert facts.training_weeks[-1] == {"start": MONDAY, "done": 1, "excused": 1, "missed": 1}
+    text = render_week(facts)
+    assert "Training: 1 session done, 1 moved or excused, 1 missed. Over the last 6 weeks: 2 done." in text
+    assert "Top weights: bench 75 -> 77.5 kg." in text                         # a lift logged on one day only is left out
+    assert "Sleep: score 60 on average over 2 nights (best 76, lowest 44 on Sat)." in text
+    card = week_card(facts)
+    assert [x["done"] for x in card["training"]][-3:] == [1, 0, 1] and card["sleep"][0] == {"label": "Mon", "score": 76, "hours": 6.7}
+    assert card["lifts"][0]["points"][0] == ["28 Oct", 75.0]
+    png = render(card)
+    assert png and png[:4] == b"\x89PNG"
+    assert "token" not in str(card.get("training")).lower() and "trust" not in text.lower()
+    assert training_kind({"catalog_key": "training:upper", "status": "assigned"}) is None              # still open: not counted
+
+
+def test_no_training_line_or_chart_without_any_training(tmp_path) -> None:
+    from weekly_review.service import week_card
+    w = World(tmp_path)
+    review = _review(w)
+    review.training_between, review.sleep_between = (lambda s, e: {}), (lambda s, e: [])
+    facts = review.facts(MONDAY)
+    assert "Training:" not in render_week(facts) and "Sleep:" not in render_week(facts)
+    assert "training" not in week_card(facts) and "sleep" not in week_card(facts)
