@@ -1,11 +1,13 @@
 # health_data
 
-Owner, 2026-12-01: Apple Health through the iPhone app **Health Auto Export** (REST API automation), over **Tailscale** only.
+Owner, 2026-12-01: Apple Health through the iPhone app **Health Auto Export** (REST API automation), over **Tailscale**, or (owner,
+2026-12-05, D109) with no Tailscale on this PC, over the **home network**: the export then arrives only while the phone is on the same Wi-Fi.
 
 - `service.py`: stores a night's sleep (summarized per day) and workouts; nothing else from the export is kept. Only writer of
   `health_sleep` and `health_workouts` (migration 110).
 - `receiver.py`: `POST /health` on this PC's Tailscale address, port 8790, bearer token from `data/health_token.txt` (made on first start).
-  With no Tailscale address it does not start (the log says NOT active).
+  With no Tailscale address it binds to this PC's home-network IPv4 instead (192.168/16, 10/8, 172.16/12; never 0.0.0.0 or a public
+  address); with neither it does not start (the log says NOT active). On the home network the token travels as plain HTTP.
 - Uses: a Watch-recorded strength workout (at least 30 min, average heart rate at least 85) passes the day's training session and takes the
   photo task off Chaster; after a night under 6 h asleep, the optional short session is not given. A workout typed into the Health app is
   never proof (its source is not the Watch).
@@ -14,14 +16,17 @@ Owner, 2026-12-01: Apple Health through the iPhone app **Health Auto Export** (R
 
 - The sleep bonus scores a night like the Apple Watch (duration 50, bedtime 30, interruptions 20): High (85+) +0.08, OK (70+) +0.04 on an
   earning day. Apple's own score (`health_sleep.apple_score`, migration 112) wins when present.
-- Until the export runs: `sleep_photo.py`. Each morning the bot asks for the Sleep Score screenshot (queued, so quiet hours hold it); a
+- With the export running the screenshot is asked for only when the night has not arrived by 10:30 local (`screenshot_needed`, D109:
+  the phone away from home); a screenshot is read any time and Apple's score from it still wins. Before the export runs: `sleep_photo.py`. Each morning the bot asks for the Sleep Score screenshot (queued, so quiet hours hold it); a
   picture in a DM is read by the local vision model (`system/sleep_photo_wiring.py`, qwen3-vl:8b-instruct). Code decides: only the page
   that shows a date, only today's date (the night that ended today), one score per night. Claude can also enter one with
   `sleep-score-record` (each use goes to Claude's review).
 
 ## Phone setup
 
-1. Install Tailscale on the PC and the iPhone, same account, both logged in.
+1. Home network (D109): nothing to install. Keep the PC's address fixed (a DHCP reservation in the router), allow the bot's Python
+   through Windows Firewall on port 8790 for Private networks, and allow Health Auto Export "Local Network" access on the iPhone.
+   (Or Tailscale on the PC and the iPhone, same account: then it works away from home too.)
 2. `py -m cli health-token --owner-id <OWNER_USER_ID>` shows the URL and the header (a secret: for the owner's eyes).
 3. In Health Auto Export: Automations, new **REST API** automation: that URL; Data Type **Health Metrics** with only **Sleep Analysis**,
    plus **Workouts**; Export Format **JSON**, Export Version **2**, **Summarize Data on**; HTTP header `Authorization` = `Bearer <token>`;

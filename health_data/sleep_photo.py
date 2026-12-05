@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from datetime import date, datetime
+from datetime import date, datetime, time
 from typing import Callable
 
 from infrastructure.database import Database as CoreDatabase
@@ -98,6 +98,18 @@ def duration_hours(text: object) -> float | None:
         return None
     hours = int(match.group(1)) + (int(match.group(2)) if match.group(2) else 0) / 60
     return round(hours, 2) if 0 < hours <= 24 else None
+
+
+EXPORT_WAIT = time(10, 30)        # owner, 2026-12-05: the export from home only; nothing by then and the screenshot is asked for
+
+
+def screenshot_needed(now: datetime, *, zone, export_running: bool, hours_of: Callable[[date], float | None]) -> bool:
+    """Owner, 2026-12-05 (export from home only): with no export running, always; with it, only when the night has not arrived by
+    EXPORT_WAIT local time (the phone away from home, the app not run that morning)."""
+    if not export_running:
+        return True
+    local = now.astimezone(zone)
+    return local.time() >= EXPORT_WAIT and hours_of(local.date()) is None
 
 
 class SleepPhoto:

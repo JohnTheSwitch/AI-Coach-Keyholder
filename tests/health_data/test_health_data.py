@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from health_data.receiver import HealthReceiver, tailscale_ipv4
+from health_data.receiver import HealthReceiver, health_host, lan_ipv4, tailscale_ipv4
 from health_data.service import HealthData, is_training_proof, parse_hae_date
 from tests.notifications.test_queue import core  # noqa: F401  (fixture)
 
@@ -62,8 +62,10 @@ def test_the_receiver_wants_the_token_and_binds_only_to_the_tailnet() -> None:
         got.append(payload)
         return {"nights": 0, "workouts": 0, "skipped": 0}
 
-    with pytest.raises(ValueError):
-        HealthReceiver(bind_host="192.168.1.10", token="t" * 40, on_payload=store)
+    for public in ("8.8.8.8", "0.0.0.0", "100.200.1.1"):                     # never the internet, never every interface
+        with pytest.raises(ValueError):
+            HealthReceiver(bind_host=public, token="t" * 40, on_payload=store)
+    HealthReceiver(bind_host="192.168.1.10", token="t" * 40, on_payload=store)  # owner, 2026-12-05: the home network is allowed
     receiver = HealthReceiver(bind_host="127.0.0.1", token="t" * 40, on_payload=store)
 
     async def run():
@@ -87,6 +89,23 @@ def test_the_tailscale_address_is_read_only_from_the_tailnet_range() -> None:
     def missing(*a, **k):
         raise FileNotFoundError
     assert tailscale_ipv4(run=missing) is None
+
+
+def test_without_tailscale_the_home_network_address_is_used() -> None:
+    """Owner, 2026-12-05: the export from home only, no Tailscale needed."""
+    def missing(*a, **k):
+        raise FileNotFoundError
+
+    class Out:
+        stdout = "100.101.5.7"
+    assert health_host(run=missing, probe=lambda: "192.168.1.23") == ("192.168.1.23", "home network")
+    assert health_host(run=lambda *a, **k: Out(), probe=lambda: "192.168.1.23") == ("100.101.5.7", "tailnet")   # Tailscale still wins
+    assert lan_ipv4(lambda: "10.0.0.5") == "10.0.0.5" and lan_ipv4(lambda: "172.20.1.2") == "172.20.1.2"
+    for not_home in ("8.8.8.8", "169.254.3.3", "127.0.0.1", "100.101.5.7", "fe80::1", "junk"):
+        assert lan_ipv4(lambda a=not_home: a) is None
+    def offline():
+        raise OSError("no route")
+    assert lan_ipv4(offline) is None and health_host(run=missing, probe=offline) is None
 
 
 def test_a_watch_workout_passes_the_training_session_and_a_short_night_drops_the_optional_one(tmp_path) -> None:

@@ -654,10 +654,12 @@ def run_health_token(args, *, out, now) -> int:
         return 3
     from pathlib import Path
 
-    from health_data.receiver import PATH, PORT, ensure_token, tailscale_ipv4
+    from health_data.receiver import PATH, PORT, ensure_token, health_host
     token = ensure_token(Path(config.db_path).parent / "health_token.txt")
-    host = tailscale_ipv4()
-    print(f"URL: http://{host or '<this PC has no Tailscale address yet>'}:{PORT}{PATH}", file=out)
+    found = health_host()
+    print(f"URL: http://{found[0] if found else '<this PC has neither a Tailscale nor a home-network address>'}:{PORT}{PATH}", file=out)
+    if found is not None and found[1] == "home network":
+        print("Home network: the export reaches the PC only while the phone is on the same Wi-Fi.", file=out)
     print("Header key: Authorization", file=out)
     print(f"Header value: Bearer {token}", file=out)
     return 0

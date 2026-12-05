@@ -825,6 +825,8 @@ class TenantFactory:
 
         service = ExemptionService(path, core=core, owner_user_id=None, penalties=make_penalty_engine(core), opening=opening, hygiene_allowance=allowance)
         service.hygiene_trust_domain = domain
+        from zoneinfo import ZoneInfo
+        service.local_zone = ZoneInfo(cfg.app_timezone)                 # D108: the wearer's own evening
         from system.partner_wiring import wire_partner
         wire_partner(service)
         if s.model is not None:

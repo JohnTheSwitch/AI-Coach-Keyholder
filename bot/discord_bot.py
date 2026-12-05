@@ -1212,6 +1212,9 @@ def main() -> None:
         exemption_dm.service.set_judge(ExemptionJudge(judge_complete))
         exemption_service = exemption_dm.service
         exemption_service.hygiene_trust_domain = config.hygiene_trust_domain or "hygiene"
+        from zoneinfo import ZoneInfo
+        exemption_service.local_zone = ZoneInfo(config.app_timezone)     # D108: school/work exemptions end the same evening
+        exemption_service.school_days = frozenset({2, 4})               # D110, owner 2026-12-05: PE on Wednesday and Friday (his only)
 
         def exemption_reason(user_id, text, now, service=exemption_service):
             return service.give_reason(user_id, text, now) if service.awaiting_reason(user_id) else None
@@ -1678,16 +1681,18 @@ def main() -> None:
         try:
             from pathlib import Path as _P
 
-            from health_data.receiver import HealthReceiver, ensure_token, tailscale_ipv4
+            from health_data.receiver import HealthReceiver, ensure_token, health_host
             from health_data.service import HealthData
             health = HealthData(core, user_id=obedience.user_id, local_date=obedience._ports.today)
             bot.health_data = health
             obedience.training_proof = health.get_training_proof
             if getattr(obedience, "training", None) is not None:
                 obedience.training.short_night = health.short_night
-            host = tailscale_ipv4()
+            # Owner, 2026-12-05: with no Tailscale, the home network (the export arrives while the phone is on the same Wi-Fi).
+            found = health_host()
+            host = found[0] if found is not None else None
             if host is None:
-                logger.warning("Apple Health: NOT active: no Tailscale address on this PC (install Tailscale and log in).")
+                logger.warning("Apple Health: NOT active: neither a Tailscale nor a home-network address on this PC.")
             else:
                 token = ensure_token(_P(config.db_path).parent / "health_token.txt")
 
@@ -1697,11 +1702,17 @@ def main() -> None:
             # Owner, 2026-12-03: until the export runs, the morning Sleep Score screenshot, read by the local vision model.
             from health_data.sleep_photo import SleepPhoto
             from system.sleep_photo_wiring import SLEEP_PHOTO_MODEL, ollama_reader
+            from zoneinfo import ZoneInfo as _Zone
+            from health_data.sleep_photo import screenshot_needed
+
+            def _ask_for_screenshot(b=bot, h=health, zone=_Zone(config.app_timezone)):
+                return screenshot_needed(clock.now(), zone=zone, export_running=b.health_receiver is not None, hours_of=h.get_sleep_hours)
             sleep_photo = SleepPhoto(core, health, read=ollama_reader(config.ollama_host, SLEEP_PHOTO_MODEL),
-                                     today=obedience._ports.today, active=lambda b=bot: b.health_receiver is None)
+                                     today=obedience._ports.today, active=_ask_for_screenshot)
             application_service.sleep_photo = sleep_photo
             bot.sleep_photo_loop = sleep_photo.loop(clock)
-            logger.info("Sleep Score screenshots are read (%s); the bot asks each morning while Apple Health is not active.", SLEEP_PHOTO_MODEL)
+            logger.info("Sleep Score screenshots are read (%s); the bot asks each morning unless the Apple Health export brought the night.",
+                        SLEEP_PHOTO_MODEL)
         except Exception:
             logger.exception("Apple Health could not be set up; NOT active.")
     # Owner, 2026-12-01 ("Make yourself tools to control and correct things ... something like an api"): Claude's queued commands.

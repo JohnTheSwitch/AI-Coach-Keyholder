@@ -31,7 +31,7 @@ from __future__ import annotations
 import hmac
 import logging
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta, timezone
 from enum import StrEnum
 import json
 from pathlib import Path
@@ -164,6 +164,15 @@ def _span(row) -> timedelta:
     return timedelta(minutes=row["minutes"]) if row["minutes"] else timedelta(hours=row["hours"])
 
 
+# Owner, 2026-12-05 ("A"): a school or work exemption of a day or less ends the same evening. Live, 4 Dec: a 24-hour PE exemption was
+# relocked at 01:53 the next night, hours after he was home, and still counted "on time". He keeps the lockbox at home, so the day is
+# unlocked in the morning and relocked when he is back: by WORK_SCHOOL_RELOCK_BY local time. Asked later than WORK_SCHOOL_MIN before
+# that, the end is WORK_SCHOOL_MIN after the approval (an afternoon request is not a one-hour window). Longer requests (a trip) are
+# the judge's, as before.
+WORK_SCHOOL_RELOCK_BY = time(18, 0)
+WORK_SCHOOL_MIN = timedelta(hours=3)
+
+
 _HEALTH_LIKE = "(kind = 'hygiene_health' OR (kind = 'exemption' AND (category = 'health' OR decided_by = 'judge_health')))"
 DECLINED_LOOKBACK = timedelta(hours=12)     # G5: a request declined this soon before a health claim is a fact the claim is reviewed on
 
@@ -227,6 +236,8 @@ class ExemptionService:
         # Owner, 2026-11-13: the hygiene Trust domain. A planned opening relocked on time then emits `hygiene_opening.relocked_on_time`, which earns
         # hygiene Trust (it had no way up at all). None: no event.
         self.hygiene_trust_domain: str | None = None
+        self.local_zone = None                      # tzinfo of the wearer's day; None: no same-evening end for school or work (D108)
+        self.school_days: frozenset[int] = frozenset()   # D110: weekdays (Mon=0) a school exemption is approved by code; empty: never
         # G5 (owner, 2026-11-15): raise_claim(tx, row, ended_at, declined, now) -> bool reviews a health opening or health exemption afterwards
         # (infractions/health_claims.py decides whether a fact puts it in doubt). Never consulted before or during the opening. None: no review.
         self.raise_claim = None
@@ -576,7 +587,11 @@ class ExemptionService:
         health_like = health or is_health_or_safety(row["reason"])
         long_health = not hygiene and health_like and (_span(row) > timedelta(hours=HEALTH_AUTO_HOURS) or self._health_renewal(row, now))
         ruling = None
-        if declined and not health and not is_health_or_safety(row["reason"]):
+        school = self._school_day(row, now)
+        if school:
+            # Owner, 2026-12-05 (D110): his PE days. Approved by code, never a model (no wrong decline like 1 Dec), until the evening (D108).
+            ruling = ExemptionRuling(Ruling.APPROVE, "It's a PE day, so school is approved.", by_code=True)
+        if not school and declined and not health and not is_health_or_safety(row["reason"]):
             if len(declined) > MAX_APPEALS:
                 ruling = ExemptionRuling(Ruling.DECLINE, "You've already used your appeal today.", by_code=True)
             elif brings_nothing_new(answer if follow_up else first, declined):
@@ -613,11 +628,12 @@ class ExemptionService:
         said = ruling.reason or ("Approved." if approve else "That isn't a reason to take it off.")
         if ruling.ruling is Ruling.UNCLEAR:
             said = "Still not specific enough to take it off."
-        by = "judge_health" if ruling.by_code and approve else "judge"
+        by = "school_day" if school else "judge_health" if ruling.by_code and approve else "judge"
 
         def write(tx: Transaction, _s: object) -> bool:
             done = tx.execute("UPDATE wear_exemptions SET status = ?, decided_at = ?, decided_by = ?, expires_at = ?, verdict_reason = ? WHERE id = ? AND status = 'requested'",
-                              ("approved" if approve else "declined", _iso(now), by, _iso(now + span) if approve else None, said, exemption_id)).rowcount == 1
+                              ("approved" if approve else "declined", _iso(now), by, _iso(self._ends_at(row, now, span)) if approve else None, said,
+                               exemption_id)).rowcount == 1
             if done and self._owner and self._owner != row["user_id"]:       # a separate keyholder still hears about it
                 enqueue_in_transaction(tx, user_id=self._owner, kind="exemption_request", dedupe_key=f"exemption:ruled:{exemption_id}", now=now, immediate=True,
                                        text=f"{'Approved' if approve else 'Declined'}: {what}, {_length(row)}. {said}")
@@ -653,7 +669,7 @@ class ExemptionService:
                 return "busy"
             tx.execute("DELETE FROM wear_exemptions WHERE user_id = ? AND status = 'draft'", (user_id,))
             tx.execute("UPDATE wear_exemptions SET status = 'approved', decided_at = ?, decided_by = 'wearer_override', expires_at = ? WHERE id = ? AND status = 'declined'",
-                       (_iso(now), _iso(now + _span(row)), exemption_id))
+                       (_iso(now), _iso(self._ends_at(row, now, _span(row))), exemption_id))
             if not self._record_override(tx, dict(row), now):
                 raise RuntimeError("the override could not be recorded")
             return "ok"
@@ -733,7 +749,7 @@ class ExemptionService:
                 return False
             if row["user_id"] == actor:         # live, 2026-11-13: the wearer got the keyholder's button and approved their own request
                 return None
-            expires = now + _span(row)
+            expires = self._ends_at(row, now, _span(row))
             tx.execute("UPDATE wear_exemptions SET status = ?, decided_at = ?, decided_by = ?, expires_at = ? WHERE id = ?",
                        (decision.value, _iso(now), actor, _iso(expires) if approve else None, exemption_id))
             if approve:
@@ -854,8 +870,33 @@ class ExemptionService:
         decision("exemptions", "Hygiene opening past the allowance sent to the keyholder.", exemption_id=row["id"], minutes=row["minutes"])
         return OutgoingMessage(text=f"Sent to your keyholder. I'll tell you as soon as they answer. {SAFETY_LINE}")
 
+    def _school_day(self, row, now: datetime) -> bool:
+        """D110: a school or work exemption of a day or less, asked on one of `school_days` (local), with the same-evening end in force."""
+        if not self.school_days or self.local_zone is None or row["kind"] != "exemption" or row["category"] != "work_school":
+            return False
+        return bool(row["hours"]) and row["hours"] <= 24 and now.astimezone(self.local_zone).weekday() in self.school_days
+
+    def _ends_at(self, row, now: datetime, span: timedelta) -> datetime:
+        """When an approved request ends: `now + span`, except a school or work exemption of a day or less (D108), which ends at
+        WORK_SCHOOL_RELOCK_BY that local day, or WORK_SCHOOL_MIN after `now` when that is later; never later than `now + span`."""
+        end = now + span
+        if (self.local_zone is None or row["kind"] != "exemption" or row["category"] != "work_school" or span > timedelta(hours=24)):
+            return end
+        local = now.astimezone(self.local_zone)
+        evening = datetime.combine(local.date(), WORK_SCHOOL_RELOCK_BY, tzinfo=self.local_zone).astimezone(timezone.utc)
+        return min(end, max(evening, now + WORK_SCHOOL_MIN))
+
     def _approval_text(self, row, now: datetime, tx: Transaction | None = None) -> str:
         length = _length(row)
+        if row["kind"] == "exemption" and row["hours"] and self.local_zone is not None:
+            end = self._ends_at(row, now, _span(row))
+            if end < now + _span(row):
+                until = (f"Your exemption is approved until {end.astimezone(self.local_zone).strftime('%H:%M')}: a school or work exemption "
+                         "ends when you're home.")
+                if self._opening is None:
+                    return f"{until} A Penalty Window, if there is one, is paused for that time. Tell me when you're back, or it simply ends then."
+                return (f"{until} I'm opening your lock now: the combination appears in Chaster, not here. A Penalty Window, if there is one, "
+                        "is paused for that time. Relock in Chaster by then and press the button below.")
         if row["kind"] != "exemption":
             from reminders.service import due_in_transaction, mark_in_transaction, take
             if tx is not None:
@@ -889,7 +930,11 @@ class ExemptionService:
 
         if not apply_transition(self._core, write=claim):
             return
-        result = self._opening.open_for(row["hours"] if row["hours"] else row["minutes"] / 60)
+        hours = row["hours"] if row["hours"] else row["minutes"] / 60
+        if row["kind"] == "exemption" and row["category"] == "work_school" and row["expires_at"]:
+            # D108: Chaster's opening shows the same-evening end, not the 24 hours asked for (never longer than asked).
+            hours = max(min(hours, (parse_iso(row["expires_at"]) - now).total_seconds() / 3600), 0.25)
+        result = self._opening.open_for(hours)
         opened = result.outcome.value == "opened"
         retry = result.outcome.value == "halted"
         decision("exemptions", f"Chaster opening: {result.outcome.value}.", exemption_id=row["id"], kind=row["kind"], detail=result.detail,

@@ -79,3 +79,11 @@ in `_planned_this_week`. One relock, one relock picture; a late relock is judged
 ## A tap on a request that moved on (2026-12-05, D107)
 
 Live, 2026-12-04 05:30: "1 day" tapped twice; the second tap, a second after the approval, said "That request is no longer open. Just ask again". A button on his own request that is no longer a draft now says where it stands ("Already done: that exemption is approved.", "Already sent: that request is waiting for its decision.", "...already decided: declined."). A draft, and anyone else's card, keep the plain answer, so nothing about another person's request is told (`ExemptionService._no_longer_open`).
+
+## A school or work day ends the same evening (owner, 2026-12-05, D108)
+
+Live, 4 Dec: a 24-hour PE exemption was relocked at 01:53 the next night, hours after he was home, and counted on time (and earned D105's hygiene step). He keeps the lockbox at home, so a school day is unlocked in the morning and relocked when he is back. Owner's choice "A": a `work_school` exemption of a day or less ends at 18:00 local (`WORK_SCHOOL_RELOCK_BY`), or 3 hours after the approval when asked later than 15:00 (`WORK_SCHOOL_MIN`), never later than asked. The approval says "approved until 18:00", Chaster's opening is set to the same end, and a relock after it is late as usual. Longer requests (a trip of 3 or 7 days) are the judge's, as before. The zone is `APP_TIMEZONE` (an additional wearer's own); without one nothing changes (`ExemptionService.local_zone`, `_ends_at`).
+
+## PE days are approved by code (owner, 2026-12-05, D110)
+
+He has PE only on Wednesday and Friday this school year. A `work_school` exemption of a day or less asked on one of `ExemptionService.school_days` (local weekday; the bot sets {Wed, Fri} for the owner only, empty for other wearers) is approved by code (`decided_by = 'school_day'`), never by the model, so a wrong decline like 1 Dec cannot happen; it ends at 18:00 (D108) and earns on time like any exemption (D105). The reason is still asked and stored. Other days, other categories and longer requests go to the judge as before. A changed timetable means changing the set in `bot/discord_bot.py`.

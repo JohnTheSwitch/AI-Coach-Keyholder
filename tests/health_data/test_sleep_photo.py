@@ -102,3 +102,18 @@ def test_a_screenshot_read_is_labelled_as_the_image_models(core) -> None:  # noq
     photo.handle("u", (b"png",), NOW)
     with core.transaction() as tx:
         assert tx.fetch_one("SELECT source FROM health_sleep")["source"] == "Apple Sleep Score (screenshot, read by the image model)"
+
+
+def test_with_the_export_running_the_screenshot_is_asked_only_when_the_night_did_not_arrive() -> None:
+    """Owner, 2026-12-05: the export runs from home only; nothing by 10:30 local and the screenshot is asked for."""
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+
+    from health_data.sleep_photo import screenshot_needed
+    zone = ZoneInfo("Europe/Prague")
+    early, late = datetime(2026, 12, 5, 9, 0, tzinfo=timezone.utc), datetime(2026, 12, 5, 9, 31, tzinfo=timezone.utc)   # 10:00 / 10:31
+    none, some = (lambda d: None), (lambda d: 7.2)
+    assert screenshot_needed(early, zone=zone, export_running=False, hours_of=some)          # no export: always, as before
+    assert not screenshot_needed(early, zone=zone, export_running=True, hours_of=none)       # still waiting for the export
+    assert screenshot_needed(late, zone=zone, export_running=True, hours_of=none)            # it never came
+    assert not screenshot_needed(late, zone=zone, export_running=True, hours_of=some)        # it came
