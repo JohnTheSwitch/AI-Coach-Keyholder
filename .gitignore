@@ -55,3 +55,6 @@ test_llm.py
 # hive_mind_receiver virtual environments (keep them outside the repository; this is a safety net)
 .venv-*/
 windows/AI_Coach_Bot.vbs.disabled
+
+# Generated per machine (absolute paths): python -m scripts.make_start_script
+scripts/start_bot.bat

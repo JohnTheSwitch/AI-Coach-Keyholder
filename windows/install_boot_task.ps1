@@ -9,9 +9,9 @@
 # windows\AI_Coach_Bot.vbs.disabled so the bot does not start twice. The bot also refuses to run twice (single-instance guard).
 #
 # Run ONCE from an ADMINISTRATOR PowerShell:
-#   powershell -ExecutionPolicy Bypass -File C:\Users\jirka\claude\AI-Coach-Keyholder\windows\install_boot_task.ps1
+#   powershell -ExecutionPolicy Bypass -File <repo>\windows\install_boot_task.ps1
 # Undo:
-#   powershell -ExecutionPolicy Bypass -File C:\Users\jirka\claude\AI-Coach-Keyholder\windows\install_boot_task.ps1 -Uninstall
+#   powershell -ExecutionPolicy Bypass -File <repo>\windows\install_boot_task.ps1 -Uninstall
 
 param([switch]$Uninstall)
 $ErrorActionPreference = "Stop"

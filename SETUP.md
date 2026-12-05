@@ -9,7 +9,8 @@ At any point, `python -m cli setup check` shows what is set up and what is still
 
 - A Windows, macOS or Linux computer that is on when you want the coach to work. Python 3.11 or newer (3.13/3.14 are used day to day).
 - About 8 GB of free memory for the default model.
-- A Discord account, and **two** Chaster accounts: your own (you wear the lock) and one for the coach (it holds the keys).
+- A Discord account and a Chaster account. With a **second** Chaster account for the coach (it holds the keys) you get everything; with
+  only your own, see "One Chaster account" below.
 
 ## 1. Get the code and install it
 
@@ -55,6 +56,9 @@ Under "Known user" you see an internal id with your Discord id. Put that interna
 
 ## 5. Chaster: the coach's keyholder account
 
+Two accounts are the full version: Chaster chat with the coach, its keyholder inbox and hosting other wearers all need the coach's own account.
+With only your own account, skip steps 5 and 6 and follow "One Chaster account" below instead.
+
 1. Log in to Chaster as the **coach's** account. In the developer section, create an application.
    Its redirect URI must be exactly `http://localhost:8420/oauth/chaster/callback`.
 2. Into `.env`: `CHASTER_CLIENT_ID`, `CHASTER_CLIENT_SECRET`, and a random `CHASTER_TOKEN_ENCRYPTION_KEY` (see the comment in `.env.example`).
@@ -69,6 +73,29 @@ Under "Known user" you see an internal id with your Discord id. Put that interna
 2. Join it with **your own** account.
 3. In `.env`: `OWNER_CHASTER_ACCOUNT_ID` = your own Chaster account id, and `RELEASE_LOCK_ID`, `PENALTY_FREEZE_LOCK_ID`, `EXEMPTION_LOCK_ID` = `auto`.
    The coach then recognises your lock by itself, also when you join it again later.
+
+### One Chaster account (instead of steps 5 and 6)
+
+The coach then acts through **your own** account on a lock you put on yourself (a self-lock, no keyholder) whose permissions let the wearer
+freeze and unfreeze. It holds you the same way, with a freeze; it never changes the time. What you give up: Chaster chat and the keyholder
+inbox (the coach talks on Discord only) and hosting other wearers. Because Chaster then shows *you* the unfreeze button too, an unfreeze the
+coach did not do is treated like tampering: you are asked about it, and an unexplained one counts as an incident.
+
+1. With your own account, create the developer application exactly as in step 5.1, and fill in the `.env` lines of step 5.2.
+2. In `.env`, add `CHASTER_SINGLE_ACCOUNT=true`. Leave `CHASTER_EXECUTION_KEYHOLDER_USER_ID` and `OWNER_CHASTER_ACCOUNT_ID` empty: they
+   default to you. Set `RELEASE_LOCK_ID`, `PENALTY_FREEZE_LOCK_ID` and `EXEMPTION_LOCK_ID` to `auto`.
+3. Restart the bot, DM it `chaster connect` and log in with your own account.
+4. In Chaster, create a **test lock** for yourself and, in its permissions, allow the wearer to **freeze** and **unfreeze**. Clear the runtime
+   halt (step 8), then:
+
+   ```bash
+   python -m cli single-account-check <test lock id> --owner-id <your OWNER_USER_ID> --yes
+   ```
+
+   It freezes and unfreezes the test lock once, reads it back each time, and leaves it as it was. Until it has passed for your connected
+   account, the coach touches no lock (the bot's log and `python -m cli setup check` say so). Restart the bot afterwards, and end the test lock.
+5. Your real lock: a self-lock (not a test lock) with the same two permissions, the **hygiene opening** extension and a short timer. The coach
+   recognises it by itself.
 
 ## 7. Trust domains
 

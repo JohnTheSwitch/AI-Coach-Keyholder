@@ -144,6 +144,10 @@ class Config:
     chaster_execution_wearer_user_id: str | None = None      # internal user whose lock is observed
     chaster_execution_keyholder_user_id: str | None = None   # internal user holding the keyholder OAuth connection
     chaster_execution_interval_seconds: int = 60
+    # Single-account mode (owner, 2026-12-05, "Own account + permissions"): the connected Chaster account is the wearer's own, his lock is a
+    # self-lock whose permissions let the wearer freeze and unfreeze, and the bot acts through that account (system/single_account.py).
+    chaster_single_account: bool = False
+    single_account_verified: bool = False      # set at startup, never from .env: a test-lock check has passed for the connected account
 
     # General
     log_level: str = "INFO"
@@ -269,6 +273,7 @@ class Config:
             enable_chaster_execution=(get("ENABLE_CHASTER_EXECUTION", "true") or "true").strip().lower() in ("1", "true", "yes", "on"),
             chaster_execution_wearer_user_id=get("CHASTER_EXECUTION_WEARER_USER_ID"),
             chaster_execution_keyholder_user_id=get("CHASTER_EXECUTION_KEYHOLDER_USER_ID"),
+            chaster_single_account=(get("CHASTER_SINGLE_ACCOUNT", "false") or "false").strip().lower() in ("1", "true", "yes", "on"),
             chaster_execution_interval_seconds=int(get("CHASTER_EXECUTION_INTERVAL_SECONDS", "60") or "60"),
             log_level=get("LOG_LEVEL", "INFO"),
             quiet_hours_start=get("QUIET_HOURS_START", "22:00"),

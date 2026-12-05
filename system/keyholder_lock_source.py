@@ -13,6 +13,11 @@ Outcomes are written to `managed_lock_observations` (migration 035), whose `sour
 connection"; that table's CHECK has no other keyholder value. Anything but `observed` makes `get_latest()` return None, and every consumer already
 refuses to act without an observation (fail closed). The executor keeps its own freshness, locked, keyholder and frozen-state checks, and still only
 freezes or unfreezes: nothing here can unlock a lock or change its time.
+
+Single-account mode (owner, 2026-12-05, "Own account + permissions"; `single_account=True`): the connected account is the wearer's own, and the
+lock is his self-lock. A read is usable only when chaster/self_lock.py confirms it: this lock, `role` wearer, no keyholder, the wearer may
+freeze AND unfreeze, and it is locked. Its observation then says `has_keyholder=False, self_controlled=True` (chaster.models.bot_holds), so
+the executor and the release tick act on it; the timer to 0 stays keyholder-only.
 """
 
 from __future__ import annotations
@@ -32,9 +37,17 @@ from system.managed_lock_source import PROVIDER, LockCheck, _time, _user_id
 
 logger = logging.getLogger("ai_coach_keyholder.system.keyholder_lock_source")
 
-__all__ = ["KeyholderLockObservationSource", "check_keyholder_lock", "get_lock_stayed_locked", "get_unlocked_throughout", "get_reads_between", "describe_records"]
+__all__ = ["KeyholderLockObservationSource", "check_keyholder_lock", "check_own_lock", "get_lock_stayed_locked", "get_unlocked_throughout", "get_reads_between", "describe_records"]
 
 SOURCE = "keyholder_search"
+
+
+def check_own_lock(raw: object, *, lock_id: str) -> str:
+    """Single-account mode: the same three outcomes from chaster/self_lock.py (a self-lock without the wearer's freeze and unfreeze
+    permissions is a mismatch: nothing may act on it)."""
+    from chaster.self_lock import SelfLockCheck, check_self_lock
+    result = check_self_lock(raw, lock_id=lock_id)
+    return {SelfLockCheck.OK: LockCheck.OBSERVED, SelfLockCheck.NOT_LOCKED: LockCheck.NOT_FOUND}.get(result, LockCheck.MISMATCH)
 
 
 def check_keyholder_lock(raw: object, *, lock_id: str) -> str:
@@ -109,8 +122,10 @@ def get_unlocked_throughout(core: CoreDatabase, start: datetime, end: datetime) 
 
 class KeyholderLockObservationSource:
     def __init__(self, db_path: str | Path, *, core: CoreDatabase, lock_id: str, wearer_user_id: str, keyholder_user_id: str,
-                 keyholder_tokens, lock_client: ChasterLockClient, clock: Clock, resolver=None) -> None:
-        """`resolver` (system/owner_lock.py, owner 2026-11-13): when given, the lock is the owner's recognised lock instead of `lock_id`."""
+                 keyholder_tokens, lock_client: ChasterLockClient, clock: Clock, resolver=None, single_account: bool = False) -> None:
+        """`resolver` (system/owner_lock.py, owner 2026-11-13): when given, the lock is the owner's recognised lock instead of `lock_id`.
+        `single_account`: the connected account wears the lock itself (see the module docstring)."""
+        self._single = single_account
         self.db_path = Path(db_path)
         self._core = core
         self._fixed_lock_id = lock_id
@@ -132,11 +147,13 @@ class KeyholderLockObservationSource:
             row = tx.fetch_one("SELECT * FROM managed_lock_observations WHERE lock_id = ? ORDER BY fetched_at DESC, rowid DESC LIMIT 1", (self._lock_id,))
         if row is None or row["outcome"] != LockCheck.OBSERVED:
             return None
+        if self._single and row["keyholder_chaster_id"] is not None:
+            return None                                     # a reading from a keyholder setup is never taken for a self-lock
         return ChasterProviderObservation(
             id=row["id"], connection_id=self._wearer, provider=PROVIDER, chaster_lock_id=row["lock_id"],
             status=ChasterProviderStatus(row["status"]), fetched_at=_parse_iso(row["fetched_at"]), created_at=_parse_iso(row["created_at"]),
-            is_frozen=None if row["is_frozen"] is None else bool(row["is_frozen"]), has_keyholder=True,
-            end_date=_time(row["end_date"]), frozen_at=_time(row["frozen_at"]),
+            is_frozen=None if row["is_frozen"] is None else bool(row["is_frozen"]), has_keyholder=not self._single,
+            end_date=_time(row["end_date"]), frozen_at=_time(row["frozen_at"]), self_controlled=True if self._single else None,
         )
 
     def refresh(self, now: datetime) -> str | None:
@@ -159,7 +176,7 @@ class KeyholderLockObservationSource:
         except Exception as exc:
             logger.warning("Reading the release lock as its keyholder failed (%s).", type(exc).__name__, exc_info=True)
             return None
-        outcome = check_keyholder_lock(raw, lock_id=lock_id)
+        outcome = (check_own_lock if self._single else check_keyholder_lock)(raw, lock_id=lock_id)
         if outcome != LockCheck.OBSERVED:
             logger.warning("Release lock check: %s; nothing will act on this lock.", outcome)
         usable = outcome == LockCheck.OBSERVED

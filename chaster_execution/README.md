@@ -170,3 +170,20 @@ hygiene Trust is below 0.70 (levels 1-2), the guard keeps `temporary-opening.req
 with a verification picture carrying Chaster's code; at 0.70 or above it switches it off again (`owner_lock_settings`). Never on another
 wearer's lock, never with an unknown Trust score or an unknown owner lock, and only while the lock has the `verification-picture` extension (a
 consent revocation removes it). Health access is unaffected: a picture is asked after the opening, never before it.
+
+
+## Single-account mode (D122, owner 2026-12-05; migration 113)
+
+Owner: "other people installing this on their own pc can use their own chaster account and don't have to have a second one"; he chose "Own
+account + permissions". With `CHASTER_SINGLE_ACCOUNT=true`:
+
+- The executor, the penalty barrier and the manual freeze accept his own self-lock whose permissions let the wearer freeze and unfreeze
+  (`chaster.self_lock`, `chaster.models.bot_holds`). The penalty barrier re-reads the lock and checks the contract before every call; the
+  manual freeze finds the lock in the account's own wearer listing (locked, no keyholder).
+- The timer to 0 stays keyholder-only: the executor refuses ZERO_TIME unless `has_keyholder` is true.
+- `single_account_check.py`: the one-time proof on a TEST lock (`python -m cli single-account-check <lock> --owner-id <id> --yes`): owner,
+  `--yes`, halt clear, a connected account, `isTestLock` true, the self-lock contract; then freeze/unfreeze (or the reverse) with a read-back
+  after each. Every run writes one `single_account_checks` row and `chaster_execution.single_account_checked`. Until a check has passed for
+  the connected Chaster account, system/single_account.py keeps every lock action off (fail closed).
+- `get_bot_lock_actions(core, since)`: when the bot itself froze or unfroze (executor claims, penalty barrier intents, manual actions), for the
+  self-unfreeze watch (infractions/README.md).

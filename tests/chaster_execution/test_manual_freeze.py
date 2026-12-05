@@ -55,7 +55,7 @@ class FakeTransport:
 
 
 class World:
-    def __init__(self, tmp_path: Path, *, directory=None, transport=None, owner=OWNER, halted=False) -> None:
+    def __init__(self, tmp_path: Path, *, directory=None, transport=None, owner=OWNER, halted=False, single=False) -> None:
         self.core = CoreDatabase(tmp_path / "t.db")
         migrations = sorted((ROOT / "database" / "migrations").glob("*.sql"))
         with self.core.raw_connection() as conn:
@@ -67,7 +67,7 @@ class World:
         self.transport = transport or FakeTransport()
         self.service = ManualFreezeService(
             self.core.db_path, core=self.core, control=self.control, directory=self.directory, transport=self.transport,
-            owner_user_id=owner, keyholder_user_id="kh-user", clock=FrozenClock(NOW))
+            owner_user_id=owner, keyholder_user_id="kh-user", clock=FrozenClock(NOW), single_account=single)
 
     def run(self, *, actor=OWNER, lock_id="lock-1", frozen=True, confirmed=True):
         return self.service.run(actor=actor, lock_id=lock_id, frozen=frozen, confirmed=confirmed)
@@ -288,3 +288,22 @@ class TestIsolation:
         world = World(tmp_path)
         with world.core.transaction() as tx:
             assert tx.fetch_one("SELECT version FROM schema_version WHERE version = 34")
+
+
+class TestSingleAccount:
+    """D122 (owner, 2026-12-05): with one account, only his own lock without a keyholder is touched, found in the wearer listing."""
+
+    @staticmethod
+    def _worn(lock_id="lock-1", keyholder=None, status="locked"):
+        return ManagedLock(role=LockRole.WEARER, lock_id=lock_id, title="t", status=status, is_frozen=False, is_test_lock=True,
+                           wearer_chaster_id="w", wearer_username="me", keyholder_chaster_id=keyholder, keyholder_username=None)
+
+    def test_his_own_self_lock_is_frozen(self, tmp_path) -> None:
+        directory = FakeDirectory(wearer=[self._worn()])
+        w = World(tmp_path, directory=directory, single=True)
+        assert w.run().outcome == O.APPLIED and w.transport.calls == [("lock-1", True)] and directory.calls == [("kh-user", None)]
+
+    @pytest.mark.parametrize("worn", [dict(keyholder="someone"), dict(status="unlocked"), dict(lock_id="other")])
+    def test_anything_else_is_refused(self, tmp_path, worn) -> None:
+        w = World(tmp_path, directory=FakeDirectory(wearer=[self._worn(**worn)], keyholder=[lock()]), single=True)
+        assert w.run().refused and w.transport.calls == []

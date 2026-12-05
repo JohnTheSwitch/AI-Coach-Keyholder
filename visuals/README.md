@@ -22,7 +22,17 @@ Owner, 2026-11-17 ("I want all of these"): how the bot looks on Discord. Pure: n
 - **Not the bot's profile.** Its Discord avatar and banner are the owner's own design; code never sets them (owner, 2026-11-18: an avatar
   and banner drawn here replaced his once and were taken out).
 
-Pictures are drawn with Pillow at delivery, on this PC. A picture that cannot be drawn is left out; the message still goes.
+- **The look** (D121, owner 2026-12-05, "Improve the graphics"): every card is drawn at 3x and saved at 1.5x (1,350 pixels wide), with
+  a plum gradient, soft glows, rounded glass panels and an icon per kind (obedience task padlock, temptation flame, task board checklist,
+  recovery task arrows, training dumbbell, milestone medal). Charts follow the dataviz rules: hairline gridlines, thin columns with a gap
+  between stacked parts, values on the caps, a legend wherever colour means something, and an icon on each day (check, cross, sun) so its
+  state never rests on colour alone. The status colours (good, warning, critical, neutral) were checked for colour-blind separation and
+  contrast on the plum surface. A task card's headline shrinks to fit up to three lines before it is cut.
+- **Fonts**: Segoe UI on Windows, DejaVu on Linux, Arial on macOS, else Pillow's built-in font. Another PC without them draws the same
+  content in a plainer face.
+
+Pictures are drawn with Pillow at delivery, on this PC (about 0.2 s a card, 0.6 s for a full weekly card). A picture that cannot be drawn
+is left out; the message still goes.
 
 ## Never drawn
 

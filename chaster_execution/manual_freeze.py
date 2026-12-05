@@ -104,8 +104,10 @@ _REFUSALS = {
 class ManualFreezeService:
     def __init__(
         self, db_path: str | Path, *, core: CoreDatabase | None = None, control: ExecutionControl, directory: LockDirectory,
-        transport: LockActionTransport, owner_user_id: str | None, keyholder_user_id: str | None, clock: Clock,
+        transport: LockActionTransport, owner_user_id: str | None, keyholder_user_id: str | None, clock: Clock, single_account: bool = False,
     ) -> None:
+        # Single-account mode (owner, 2026-12-05): the connected account wears the lock; only its own self-lock is in scope.
+        self._single = single_account
         self.db_path = Path(db_path)
         self._core = core if core is not None else CoreDatabase(self.db_path)
         self._control = control
@@ -161,6 +163,8 @@ class ManualFreezeService:
         """The lock, only if a live keyholder search lists it as managed and locked. Sets `_scope_unverifiable` when the
         search itself failed (so the refusal says why)."""
         self._scope_unverifiable = False
+        if self._single:
+            return self._own_lock(lock_id, now)
         try:
             listing = self._directory.list_locks(wearer_user_id=None, keyholder_user_id=self._keyholder, now=now)
         except Exception:
@@ -172,6 +176,22 @@ class ManualFreezeService:
             return None
         for lock in listing.keyholder_locks:
             if lock.lock_id == lock_id and lock.status == "locked":
+                return lock
+        return None
+
+    def _own_lock(self, lock_id: str, now: datetime):
+        """Single-account mode: the lock, only if the account's own lock listing shows it locked and with no keyholder."""
+        try:
+            listing = self._directory.list_locks(wearer_user_id=self._keyholder, keyholder_user_id=None, now=now)
+        except Exception:
+            logger.exception("The own lock listing raised.")
+            self._scope_unverifiable = True
+            return None
+        if any(p.startswith("wearer:") for p in listing.problems):
+            self._scope_unverifiable = True
+            return None
+        for lock in listing.wearer_locks:
+            if lock.lock_id == lock_id and lock.status == "locked" and lock.keyholder_chaster_id is None:
                 return lock
         return None
 

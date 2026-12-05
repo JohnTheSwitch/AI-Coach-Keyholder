@@ -12,6 +12,11 @@ PENALTY_FREEZE_LOCK_ID, EXEMPTION_LOCK_ID), the system finds that lock by itself
 - several of the owner's locks: the newest is used and the owner is told once; none: nothing acts (every consumer already refuses to act
   without a lock), and the decision log says so.
 
+Single-account mode (owner, 2026-12-05, "Own account + permissions"; `single_account=True`): the connected account IS the owner's own, so the
+search is his own active locks (`GET /locks?status=active`, read-only) and only a SELF-lock (a `keyholder` field present and null), locked and
+not a test lock, is his. A lock someone else holds as keyholder is never acted on (he is told once). Whether its permissions let him freeze
+and unfreeze is checked on every read (system/keyholder_lock_source.py, chaster/self_lock.py).
+
 The choice is kept in memory and refreshed at most every RESOLVE_EVERY; a failed search keeps the last choice (every consumer still checks
 the lock's role and state on each read). After a restart the last lock observed for the owner is used until the first search. Nothing here
 writes to Chaster.
@@ -49,8 +54,9 @@ def _started(raw: dict) -> str:
 
 class OwnerLockResolver:
     def __init__(self, core: CoreDatabase, *, owner_chaster_id: str, keyholder_user_id: str, keyholder_tokens, lock_client,
-                 clock, notify: Callable[[str, str], None] | None = None) -> None:
+                 clock, notify: Callable[[str, str], None] | None = None, single_account: bool = False) -> None:
         """`notify(key, text)` tells the owner (deduplicated by key by the caller's queue)."""
+        self._single = single_account
         self._core = core
         self._owner = owner_chaster_id.strip()
         self._kh_user = keyholder_user_id
@@ -92,7 +98,27 @@ class OwnerLockResolver:
 
     # ------------------------------------------------------------------ internals
 
+    def _own_locks(self, now: datetime) -> list[tuple[str, str]]:
+        """Single-account mode: (start, id) of each of his own locked self-locks that is not a test lock."""
+        raws = self._tokens.call_with_token(self._kh_user, now=now, operation=lambda token: self._client.list_active_locks(access_token=token))
+        self._searched = True
+        mine: list[tuple[str, str]] = []
+        for raw in raws or []:
+            lock = parse_lock(raw, LockRole.WEARER)
+            if lock is None or lock.status != "locked" or lock.is_test_lock is not False:
+                continue
+            if not isinstance(raw, dict) or "keyholder" not in raw or raw["keyholder"] is not None:
+                if lock.keyholder_chaster_id:
+                    self._tell(f"owner_lock:held:{lock.lock_id}", "You wear a lock someone else holds as keyholder. The coach never acts on it; "
+                                                                  "it acts only on your own self-lock.")
+                continue
+            mine.append((_started(raw), lock.lock_id))
+        return mine
+
     def _resolve(self, now: datetime) -> None:
+        if self._single:
+            self._choose(self._own_locks(now))
+            return
         raws = self._tokens.call_with_token(self._kh_user, now=now, operation=lambda token: self._client.search_keyholder_locks(access_token=token, status="locked"))
         self._searched = True
         mine: list[tuple[str, str]] = []
@@ -108,6 +134,9 @@ class OwnerLockResolver:
             if lock.is_test_lock is True:
                 continue
             mine.append((_started(raw), lock.lock_id))
+        self._choose(mine)
+
+    def _choose(self, mine: list[tuple[str, str]]) -> None:
         if not mine:
             if self._choice is not None:
                 decision("chaster", "The owner's lock is no longer among the active locks the keyholder holds: nothing acts on a lock now.",
@@ -117,8 +146,9 @@ class OwnerLockResolver:
         mine.sort()
         chosen = mine[-1][1]
         if len(mine) > 1:
-            self._tell(f"owner_lock:several:{chosen}", "You wear more than one active lock held by your keyholder account. The system now uses "
-                                                       "the newest one.")
+            self._tell(f"owner_lock:several:{chosen}", ("You wear more than one active self-lock." if self._single else
+                                                        "You wear more than one active lock held by your keyholder account.")
+                       + " The system now uses the newest one.")
         if chosen != self._choice:
             decision("chaster", "The owner's lock was recognised.", lock_id=chosen, previous_lock_id=self._choice, candidates=len(mine))
         self._choice = chosen

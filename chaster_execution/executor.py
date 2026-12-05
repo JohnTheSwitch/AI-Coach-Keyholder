@@ -32,7 +32,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
-from chaster.models import ChasterProviderObservation, ChasterProviderStatus
+from chaster.models import ChasterProviderObservation, ChasterProviderStatus, bot_holds
 from chaster_execution.control import ExecutionControl
 from chaster_execution.models import (
     BARRIER_ACTIONS,
@@ -237,8 +237,10 @@ class ChasterExecutor:
             return refuse("lock observation is stale")
         if obs.status != ChasterProviderStatus.LOCKED:
             return refuse("lock is not in a locked state")
-        if obs.has_keyholder is not True:
+        if not bot_holds(obs):
             return refuse("lock is not confirmed to be a keyholder lock")
+        if action == ActionType.ZERO_TIME and obs.has_keyholder is not True:
+            return refuse("the timer to 0 is for a keyholder lock only")       # single-account mode: the wearer sets his own short timer
         want_frozen = action in (ActionType.UNFREEZE, ActionType.ZERO_TIME)   # an unfreeze needs the barrier up; the timer to 0 comes after it
         if obs.is_frozen is not want_frozen:
             return refuse("lock is not in the state this barrier action expects")

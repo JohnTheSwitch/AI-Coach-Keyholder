@@ -28,6 +28,7 @@ from infractions.health_claims import EmergencyWatch
 from infractions.judge import ExplanationJudge
 from infractions.hygiene import HygieneWatch, OpeningNotAvailable
 from infractions.lock_claims import LockClaimWatch
+from infractions.self_unfreeze import SelfUnfreezeWatch
 from infractions.signals import EVIDENCE, RULE_GROUPS, InfractionSignals, Signal, SignalKind
 from trust_manager.models import ConfirmationSource, CooperationAssessment, IncidentConfirmation
 from trust_manager.repository import TrustManager
@@ -46,6 +47,7 @@ class DetectorWiring:
     hygiene: HygieneWatch | None = None
     lock_claims: LockClaimWatch | None = None
     emergencies: EmergencyWatch | None = None
+    self_unfreeze: SelfUnfreezeWatch | None = None          # single-account mode (owner, 2026-12-05)
     interval_seconds: int = 120
     notes: list[str] = field(default_factory=list)
     core: CoreDatabase | None = None
@@ -62,7 +64,7 @@ class DetectorWiring:
     def run(self, now: datetime) -> list[str]:
         """One pass. Each step on its own, so one failure never silences the other, and a read problem is only reported."""
         problems: list[str] = []
-        for watch in (self.hygiene, self.lock_claims, self.emergencies):
+        for watch in (self.hygiene, self.lock_claims, self.emergencies, self.self_unfreeze):
             if watch is None:
                 continue
             try:
@@ -103,14 +105,18 @@ def overrun_signal(signals: InfractionSignals, *, trust_domain: str):
     return raise_overrun
 
 
-def build_detectors(config, core: CoreDatabase, *, token_manager, lock_client, connections, vacation=None, complete=None, stayed_locked=None) -> DetectorWiring:
-    """`complete(system_prompt, user_message) -> raw model text` judges the wearer's explanations; None: only health and safety answers are judged (by code)."""
+def build_detectors(config, core: CoreDatabase, *, token_manager, lock_client, connections, vacation=None, complete=None, stayed_locked=None,
+                    lock_of=None, bot_actions=None) -> DetectorWiring:
+    """`complete(system_prompt, user_message) -> raw model text` judges the wearer's explanations; None: only health and safety answers are judged (by code).
+    Single-account mode (CHASTER_SINGLE_ACCOUNT): `lock_of(now)` (his recognised lock) and `bot_actions(since)` (the bot's own freezes and
+    unfreezes) add the self-unfreeze watch."""
     out = DetectorWiring(interval_seconds=max(60, int(getattr(config, "detector_poll_seconds", 120) or 120)), core=core)
     want_hygiene = bool(getattr(config, "enable_hygiene_watch", False))
     want_claims = bool(getattr(config, "enable_lock_claim_watch", False))
     # The question-and-judge path also serves a late exemption relock, a rejected community review and the check-in escalation.
     want_signals = any(bool(getattr(config, name, False)) for name in ("enable_exemptions", "enable_peer_review_watch", "enable_check_ins"))
-    if not want_hygiene and not want_claims and not want_signals:
+    single = bool(getattr(config, "chaster_single_account", False))
+    if not want_hygiene and not want_claims and not want_signals and not single:
         return out
     account = getattr(config, "chaster_execution_keyholder_user_id", None)
     owner = getattr(config, "owner_user_id", None)
@@ -150,6 +156,10 @@ def build_detectors(config, core: CoreDatabase, *, token_manager, lock_client, c
                 raise OpeningNotAvailable() from exc
             raise
 
+    def lock_history(lock_id: str, now: datetime) -> list:
+        return token_manager.call_with_token(account, now=now, operation=lambda token: lock_client.get_lock_history(access_token=token, lock_id=lock_id,
+                                                                                                                limit=100))
+
     if want_hygiene:
         domain = getattr(config, "hygiene_trust_domain", None) or "hygiene"
         if trust.get_domain_state(domain) is None:
@@ -159,13 +169,9 @@ def build_detectors(config, core: CoreDatabase, *, token_manager, lock_client, c
                 state = trust.get_domain_state(d)
                 return None if state is None else float(state.score)
 
-            def read_history(lock_id: str, now: datetime) -> list:
-                return token_manager.call_with_token(account, now=now, operation=lambda token: lock_client.get_lock_history(access_token=token, lock_id=lock_id,
-                                                                                                                        limit=100))
-
             out.hygiene = HygieneWatch(config.db_path, core=core, user_id=account, trust_domain=domain, signals=out.signals, list_worn_locks=worn,
                                        read_opening=read_opening, get_trust_score=score, interval_seconds=out.interval_seconds,
-                                       read_history=read_history)   # owner, 2026-11-24: openings in the lock history it never saw
+                                       read_history=lock_history)   # owner, 2026-11-24: openings in the lock history it never saw
             out.notes.append(f"Hygiene watch enabled: every {out.interval_seconds} s; a planned break past the limits is asked about, then judged.")
     if want_claims:
         domain = getattr(config, "lock_claim_trust_domain", None) or "honesty"
@@ -184,6 +190,14 @@ def build_detectors(config, core: CoreDatabase, *, token_manager, lock_client, c
         out.emergencies = EmergencyWatch(core, user_id=account, trust_domain=honesty, signals=out.signals, list_worn_locks=worn,
                                          declined_between=lambda user, lo, hi: get_declined_requests(core, user, lo, hi))
         out.notes.append("Emergency unlock review enabled: every emergency unlock is asked about afterwards (owner, 2026-11-16).")
+    if single:
+        if trust.get_domain_state(honesty) is None or lock_of is None or bot_actions is None:
+            out.notes.append("Single-account mode: the self-unfreeze watch is NOT active: it needs the Trust domain "
+                             f"'{honesty}' and the owner's recognised lock (lock ids `auto`).")
+        else:
+            out.self_unfreeze = SelfUnfreezeWatch(user_id=account, trust_domain=honesty, signals=out.signals, lock_of=lock_of,
+                                                  read_history=lock_history, bot_actions=bot_actions)
+            out.notes.append("Self-unfreeze watch enabled: an unfreeze of his lock the bot did not do is asked about, then judged (SYSTEM_TAMPERING).")
     return out
 
 

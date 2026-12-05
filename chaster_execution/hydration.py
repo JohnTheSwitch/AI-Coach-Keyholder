@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from chaster.models import ChasterProviderObservation
+from chaster.models import ChasterProviderObservation, bot_holds
 from rules_engine.models import LockSnapshot
 
 __all__ = ["snapshot_from_observation", "make_snapshot_provider"]
@@ -22,7 +22,7 @@ def snapshot_from_observation(obs: ChasterProviderObservation | None) -> LockSna
         return None
     return LockSnapshot(
         observed_at=obs.fetched_at, status=obs.status.value, is_frozen=obs.is_frozen,
-        can_be_unlocked=None, is_keyholder_lock=obs.has_keyholder,
+        can_be_unlocked=None, is_keyholder_lock=True if bot_holds(obs) else obs.has_keyholder,   # single-account: a self-lock it controls
     )
 
 

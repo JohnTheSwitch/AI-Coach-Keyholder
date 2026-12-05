@@ -171,3 +171,19 @@ From 5 days without being online the owner gets one notice a day (kind `keyholde
 from 7 days, when Chaster already shows every wearer "Your keyholder is inactive", the notice also comes in quiet hours. A hidden online
 status is unknown and says nothing. Wired in `bot/discord_bot.py` for the owner's bot only (one keyholder account serves every wearer). What keeps the account online is
 `windows/keyholder_browser.ps1` (owner's choice); this watch is the check that it still works.
+
+
+## Single-account mode (D122, owner 2026-12-05)
+
+`single_account.py` `apply(config, core, connections)` runs once at startup, before anything is built. With `CHASTER_SINGLE_ACCOUNT=true` the
+connected account defaults to `OWNER_USER_ID`'s and `OWNER_CHASTER_ACCOUNT_ID` to that account; multi-wearer, Chaster chat and the keyholder
+activity watch are off (each needs the coach's own account); lock actions (execution, penalty barrier, extension guard, exemption openings)
+stay off until the test-lock check has passed for the connected account. Without the flag it only names a likely wrong setup (the connected
+account is the owner's own). `keyholder_lock_source.py` and `owner_lock.py` take `single_account`: the observation is marked
+`self_controlled` only when the lock passes `check_own_lock`, and `auto` finds his newest active, non-test self-lock.
+
+## His install only (2026-12-05)
+
+`his_install.py`: the startup one-offs about the owner's own days, timetable and locks (the 26-28 Nov corrections, the 29 Nov self-report
+card, his school-day ends and weekend quiet hours, the timer to 0 on his newly picked-up locks) run only when `OWNER_USER_ID` is his. Internal
+ids are random per install, so another person's computer never gets them (tests/system/test_his_install.py checks each call is gated).

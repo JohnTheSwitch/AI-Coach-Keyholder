@@ -78,16 +78,25 @@ def setup_report(config, core, *, model_ready: Callable[[], object] | None = Non
     scopes = set(str(getattr(config, "chaster_oauth_scopes", "") or "").split())
     missing_scopes = [s for s in REQUIRED_KEYHOLDER_SCOPES if s not in scopes]
     add(not missing_scopes, "Chaster scopes", "complete" if not missing_scopes else f"add to CHASTER_OAUTH_SCOPES: {' '.join(missing_scopes)}")
-    keyholder = getattr(config, "chaster_execution_keyholder_user_id", None)
-    add(bool(keyholder), "Keyholder user", "CHASTER_EXECUTION_KEYHOLDER_USER_ID is set" if keyholder else
-        "set CHASTER_EXECUTION_KEYHOLDER_USER_ID to the internal id that ran `chaster connect` as the keyholder account")
+    single = bool(getattr(config, "chaster_single_account", False))
+    keyholder = getattr(config, "chaster_execution_keyholder_user_id", None) or (owner if single else None)
+    if single:
+        add(None, "Accounts", "single-account mode: your own Chaster account; your lock is a self-lock whose permissions let the wearer "
+                              "freeze and unfreeze (no Chaster chat, no other wearers)")
+    else:
+        add(bool(keyholder), "Keyholder user", "CHASTER_EXECUTION_KEYHOLDER_USER_ID is set" if keyholder else
+            "set CHASTER_EXECUTION_KEYHOLDER_USER_ID to the internal id that ran `chaster connect` as the keyholder account")
     if keyholder:
         with core.transaction() as tx:
             row = tx.fetch_one("SELECT chaster_username, connection_status, granted_scopes_json FROM chaster_connections WHERE user_id = ?", (keyholder,))
+        label = "Your Chaster connection" if single else "Keyholder connection"
         if row is None:
-            add(False, "Keyholder connection", "DM the bot `chaster connect` and log in as the KEYHOLDER account")
+            add(False, label, "DM the bot `chaster connect` and log in with YOUR OWN account" if single else
+                "DM the bot `chaster connect` and log in as the KEYHOLDER account")
         else:
-            add(row["connection_status"] == "active", "Keyholder connection", f"{row['chaster_username']} ({row['connection_status']})")
+            add(row["connection_status"] == "active", label, f"{row['chaster_username']} ({row['connection_status']})")
+            if single:
+                _single_account_line(add, config, core, keyholder)
             try:
                 granted = set(json.loads(row["granted_scopes_json"] or "[]"))
             except ValueError:
@@ -101,7 +110,8 @@ def setup_report(config, core, *, model_ready: Callable[[], object] | None = Non
         add(None, label, "auto (your recognised lock)" if value.lower() == "auto" else value or "not set (that feature acts on no lock)")
     if any((getattr(config, n, None) or "").strip().lower() == "auto" for n in ("release_lock_id", "penalty_freeze_lock_id", "exemption_lock_id")):
         account = getattr(config, "owner_chaster_account_id", None)
-        add(bool(account), "OWNER_CHASTER_ACCOUNT_ID", "set" if account else "needed for `auto`: your own (wearer) Chaster account id")
+        if not single:
+            add(bool(account), "OWNER_CHASTER_ACCOUNT_ID", "set" if account else "needed for `auto`: your own (wearer) Chaster account id")
 
     for name in named_trust_domains(config):
         exists = domains.get(name)
@@ -119,6 +129,21 @@ def setup_report(config, core, *, model_ready: Callable[[], object] | None = Non
     add(None, "Runtime halt", "HALTED: nothing acts on a lock until you run `python -m scripts.execution_control clear \"why\"`" if halted
         else "clear: lock actions are allowed")
     return out
+
+
+def _single_account_line(add, config, core, account_user_id: str) -> None:
+    """D122: whether the test-lock check has passed for the connected account (lock actions stay off until it has)."""
+    from chaster_execution.single_account_check import get_single_account_check
+    from system.single_account import CHECK_COMMAND
+    with core.transaction() as tx:
+        row = tx.fetch_one("SELECT chaster_account_id FROM chaster_connections WHERE user_id = ?", (account_user_id,))
+    account = row["chaster_account_id"] if row is not None else None
+    own = getattr(config, "owner_chaster_account_id", None)
+    if own and account and own != account:
+        add(False, "OWNER_CHASTER_ACCOUNT_ID", "is not the connected account: in single-account mode leave it empty or set it to your own account")
+    passed = get_single_account_check(core, account_user_id, account)
+    add(passed is not None, "Single-account check", f"passed {passed:%Y-%m-%d}" if passed is not None else
+        f"not passed yet, so the coach does not act on your lock: run `{CHECK_COMMAND}` on a TEST self-lock")
 
 
 def _tasks_lines(add, lock_tasks) -> None:

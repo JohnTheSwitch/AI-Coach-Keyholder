@@ -430,3 +430,26 @@ class TestSecrets:
         blob = json.dumps([dict(r) for r in rows]).lower()
         for word in ("token", "bearer", "authorization", "secret"):
             assert word not in blob
+
+
+class TestHisOwnSelfLock:
+    """D122 (owner, 2026-12-05, single-account mode): a self-lock the bot controls through his own account is acted on like a keyholder
+    lock, except the timer to 0, which stays keyholder-only."""
+
+    def test_a_self_controlled_lock_is_frozen(self, core) -> None:
+        w = World(core, FakeTransport(), observation=obs(has_keyholder=False, self_controlled=True))
+        d = w.decision()
+        w.run()
+        assert w.status(d) == "executed" and w.transport.calls == [("freeze", "lock-1", 0)]
+
+    def test_never_the_timer_to_0(self, core) -> None:
+        w = World(core, FakeTransport(), observation=obs(has_keyholder=False, self_controlled=True, is_frozen=True))
+        d = TestTheTimerTo0()._decision(w)
+        w.run()
+        assert w.status(d) == "blocked" and not w.transport.calls and "keyholder lock only" in w.detail(d)
+
+    def test_a_self_lock_not_confirmed_as_controlled_is_refused(self, core) -> None:
+        w = World(core, FakeTransport(), observation=obs(has_keyholder=False, self_controlled=None))
+        d = w.decision()
+        w.run()
+        assert w.status(d) == "blocked" and not w.transport.calls

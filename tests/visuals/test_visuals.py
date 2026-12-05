@@ -151,3 +151,30 @@ class TestTheDm:
         client = SimpleNamespace(fetch_user=fetch_user, get_user=lambda _id: None, is_ready=lambda: True)
         asyncio.run(send_dm(client, 1, "text", embed=RichCard(embed="E", files=("F",), content="\U0001F514 Check-in")))
         assert sent == {"embed": "E", "files": ["F"], "content": "\U0001F514 Check-in"}
+
+
+class TestTheLook:
+    """D121 (owner, 2026-12-05, "Improve the graphics")."""
+
+    def test_every_task_kind_has_its_own_icon_and_cards_are_drawn_at_one_and_a_half_times(self) -> None:
+        import io
+        from PIL import Image
+        from visuals.cards import ICONS, OUT
+        assert TASK_KINDS <= set(ICONS)
+        for kind in TASK_KINDS:
+            png = render(style_for(kind, f"**Do the {kind} thing now** Reward: +0.02 toward your next token.", offer=True).card)
+            assert Image.open(io.BytesIO(png)).size == (round(900 * OUT), round(300 * OUT))
+
+    def test_a_long_milestone_line_and_a_long_headline_stay_clear_of_the_badge(self) -> None:
+        from visuals.cards import _Pen, _fit, _wrap
+        pen = _Pen(900, 300)
+        size, lines = _fit(pen, "Kneel " * 40, 590)
+        assert len(lines) <= 3 and all(pen.length(line, size) <= 590 for line in lines) and lines[-1].endswith("...")
+        assert all(pen.length(line, 22, "regular") <= 300 for line in _wrap(pen, "word " * 60, 22, 300, 3, "regular"))
+        assert render({"type": "milestone", "number": "1000", "unit": "check-ins", "line": "x " * 200}).startswith(PNG)
+
+    def test_odd_values_cost_nothing(self) -> None:
+        week = {"type": "week", "days": [{"label": "Mon", "state": "weird"}], "tiles": [{"label": "X", "done": 3, "total": 0}],
+                "training": [{"label": "1 Dec"}], "sleep": [{"label": "Mon", "score": None, "hours": None}],
+                "lifts": [{"name": "bench", "points": [["1 Dec", 60], ["2 Dec", 60]]}]}
+        assert render(week).startswith(PNG)

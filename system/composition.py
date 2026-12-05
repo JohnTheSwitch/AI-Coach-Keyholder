@@ -208,9 +208,10 @@ def _owner_lock_resolver(config, core, *, kh_tokens, lock_client, notifications,
     notify = None
     if notifications is not None and owner:
         notify = lambda key, text: notifications.enqueue(user_id=owner, kind="owner_lock", dedupe_key=key, text=text, now=source.now())  # noqa: E731
-    out.notes.append("The owner's lock is recognised automatically (a lock id is auto).")
+    single = bool(getattr(config, "chaster_single_account", False))
+    out.notes.append("The owner's lock is recognised automatically (a lock id is auto)" + (": his own self-lock (single-account mode)." if single else "."))
     return OwnerLockResolver(core, owner_chaster_id=owner_account, keyholder_user_id=keyholder_id, keyholder_tokens=kh_tokens,
-                             lock_client=lock_client, clock=source, notify=notify)
+                             lock_client=lock_client, clock=source, notify=notify, single_account=single)
 
 
 def build_exemption_opening(config, core, *, token_manager, lock_client, halt_source=None, clock: Clock | None = None, owner_lock=None):
@@ -226,6 +227,8 @@ def build_exemption_opening(config, core, *, token_manager, lock_client, halt_so
     resolver = owner_lock if is_auto(lock_id) else None
     if is_auto(lock_id) and resolver is None:
         return None                                       # auto without a resolver: nothing to open (fails closed)
+    if getattr(config, "chaster_single_account", False) and not getattr(config, "single_account_verified", False):
+        return None                                       # single-account mode before its test-lock check (system/single_account.py)
     source = clock or SystemClock()
     return ExemptionOpening(lock_id=None if resolver else lock_id, resolver=resolver, account_user_id=account, control=_WithGlobalHalt(ExecutionControl(config.db_path, core=core), halt_source),
                             reader=LockConfigurationReader(token_manager=token_manager, lock_client=lock_client),
@@ -403,7 +406,8 @@ def build_rules_and_execution(
             control=_WithGlobalHalt(ExecutionControl(config.db_path, core=core), halt_source), transport=barrier_transport,
             read_lock=(lambda lock_id: kh_tokens.call_with_token(keyholder_id, now=barrier_clock.now(), operation=lambda token: lock_client.get_lock(
                 access_token=token, lock_id=lock_id))) if barrier_ready else None,
-            lock_id=None if is_auto(barrier_lock) else barrier_lock, resolver=out.owner_lock if barrier_auto else None)
+            lock_id=None if is_auto(barrier_lock) else barrier_lock, resolver=out.owner_lock if barrier_auto else None,
+            single_account=bool(getattr(config, "chaster_single_account", False)))
         if barrier_on and barrier_ready:
             out.notes.append("Penalty barrier enabled: a Penalty Window freezes the configured keyholder lock (subject to the runtime halt).")
 
@@ -426,10 +430,12 @@ def build_rules_and_execution(
             out.notes.append("RELEASE_LOCK_ID is auto but NOT used: it needs OWNER_CHASTER_ACCOUNT_ID and the keyholder connection.")
         source = KeyholderLockObservationSource(config.db_path, core=core, lock_id=None if auto else release_lock, wearer_user_id=wearer_id,
                                                 keyholder_user_id=keyholder_id, keyholder_tokens=kh_tokens, lock_client=lock_client,
-                                                clock=clock or SystemClock(), resolver=out.owner_lock if auto else None)
+                                                clock=clock or SystemClock(), resolver=out.owner_lock if auto else None,
+                                                single_account=bool(getattr(config, "chaster_single_account", False)))
         get_obs, refresh_obs = source.get_latest, source.refresh
         out.held_lock = source.get_latest
-        out.notes.append("Release lock: the owner's recognised lock, observed as its keyholder." if auto else f"Release lock {release_lock}: observed as its keyholder.")
+        role = "through his own account (single-account mode)" if getattr(config, "chaster_single_account", False) else "as its keyholder"
+        out.notes.append(f"Release lock: the owner's recognised lock, observed {role}." if auto else f"Release lock {release_lock}: observed {role}.")
     elif release_lock:
         out.notes.append("RELEASE_LOCK_ID is set but NOT used: it needs Chaster fully configured and CHASTER_EXECUTION_KEYHOLDER_USER_ID.")
     elif connections is not None and oauth_client is not None and lock_client is not None and wearer_id:

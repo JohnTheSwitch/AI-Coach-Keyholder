@@ -793,6 +793,10 @@ def main() -> None:
         if config.chaster_llm_tools_enabled:
             tool_executor = ChasterToolExecutor(token_manager=chaster_token_manager, lock_client=chaster_lock_client)
             logger.info("Chaster LLM tool enabled (read-only get_chaster_status).")
+    # D122 (owner, 2026-12-05, "Own account + permissions"): one Chaster account. Adjusts the config before anything below is built.
+    from system.single_account import apply as apply_single_account
+    for note in apply_single_account(config, core, chaster_connections):
+        (logger.warning if "NOT active" in note or "problem" in note else logger.info)(note)
     if config.chaster_llm_tools_enabled and tool_executor is None:
         # Loud, because the failure mode is otherwise silent: every
         # message goes to the plain model path and no embed is built.
@@ -1037,22 +1041,26 @@ def main() -> None:
     schedule = ScheduleSettings(core, db_path=config.db_path, user_id=config.check_in_user_id or config.owner_user_id,
                                 default_end=_sched_cfg.work_end, valid=_end_fits)
     # Owner, 2026-11-25 ("Schedule it yourself"): his timetable, home at 15:00 on Mon/Thu/Fri and at 17:00 on Tue/Wed. Only his own database
-    # and only days with nothing set yet, so a later `schedule` change of his always stands.
-    try:
-        from datetime import time as _t
-        schedule.seed({0: _t(15, 0), 3: _t(15, 0), 4: _t(15, 0), 1: _t(17, 0), 2: _t(17, 0)}, clock.now())
-        # Owner, 2026-11-28: "On weekends I wake up usually at 10 am" -> "Yes, quiet until 10:00".
-        schedule.seed_quiet({5: _t(10, 0), 6: _t(10, 0)}, clock.now())
-    except Exception:
-        logger.exception("His school-day ends could not be set; WORKDAY_END applies.")
+    # and only days with nothing set yet, so a later `schedule` change of his always stands. These one-offs about HIS days and HIS locks run
+    # on his own install only (system/his_install.py, 2026-12-05): another person's computer never gets them.
+    from system.his_install import is_his_install
+    _his = is_his_install(config.owner_user_id)
+    if _his:
+        try:
+            from datetime import time as _t
+            schedule.seed({0: _t(15, 0), 3: _t(15, 0), 4: _t(15, 0), 1: _t(17, 0), 2: _t(17, 0)}, clock.now())
+            # Owner, 2026-11-28: "On weekends I wake up usually at 10 am" -> "Yes, quiet until 10:00".
+            schedule.seed_quiet({5: _t(10, 0), 6: _t(10, 0)}, clock.now())
+        except Exception:
+            logger.exception("His school-day ends could not be set; WORKDAY_END applies.")
     # Owner, 2026-11-28: "a higher initial timer ... when the system picks it up and freezes it, it would also set the timer to 0" (and "This
     # lock too": the lock he put on that morning, first seen after 08:30 UTC). His own release tick only.
-    if getattr(wiring, "release_task", None) is not None:
+    if _his and getattr(wiring, "release_task", None) is not None:
         from datetime import datetime as _dt, timezone as _tz
         wiring.release_task.zero_time_from = _dt(2026, 11, 28, 8, 30, tzinfo=_tz.utc)
     # Owner, 2026-11-28 ("Take it back"): his lock ended on 25 Nov evening while the PC was off, and 26 and 27 Nov were evaluated as locked
     # days (D58). Once, in his own database only: those two days become paused days and their progress comes off the pool.
-    if getattr(wiring, "daily", None) is not None:
+    if _his and getattr(wiring, "daily", None) is not None:
         try:
             from datetime import date as _d
             wiring.daily.correct_as_paused([_d(2026, 11, 26), _d(2026, 11, 27)], reason="unlocked: the lock ended 2026-11-25 while the bot was off",
@@ -1219,9 +1227,12 @@ def main() -> None:
         ))
 
     from system.keyholder_lock_source import get_lock_stayed_locked
+    from system.single_account import bot_lock_actions
     detectors = build_detectors(config, core, token_manager=background_tokens or chaster_token_manager, lock_client=chaster_lock_client,
                                 connections=chaster_connections, vacation=wiring.vacation, complete=judge_complete,
-                                stayed_locked=lambda a, b, c=core: get_lock_stayed_locked(c, a, b))
+                                stayed_locked=lambda a, b, c=core: get_lock_stayed_locked(c, a, b),
+                                lock_of=_owner_lock_id(config, getattr(wiring, "owner_lock", None)),
+                                bot_actions=bot_lock_actions(core))
     if exemption_dm is not None:
         # Owner, 2026-11-13: the wearer got the keyholder's button and approved their own exemption. The system decides now, on their reason.
         from exemptions.judge import ExemptionJudge
@@ -1263,11 +1274,12 @@ def main() -> None:
         application_service.self_reports = offer_self_report
         application_service.todays_tasks = _todays_tasks          # live, 2026-11-30: "what is the task today?" from the records
         application_service.confession_check = confession_check
-        # Owner, 2026-11-29 ("Apply the new rule to it"): his message of 22:41 that night gets the card once.
+        # Owner, 2026-11-29 ("Apply the new rule to it"): his message of 22:41 that night gets the card once (his install only).
         try:
             from datetime import datetime as _dt, timezone as _tz
-            offer_tonight_once(detectors.signals, core, user_id=config.owner_user_id, routine_domain=_routine,
-                               statement="I just made myself cum in the cage.", said_at=_dt(2026, 11, 29, 21, 41, 31, tzinfo=_tz.utc), now=clock.now())
+            if _his:
+                offer_tonight_once(detectors.signals, core, user_id=config.owner_user_id, routine_domain=_routine,
+                                   statement="I just made myself cum in the cage.", said_at=_dt(2026, 11, 29, 21, 41, 31, tzinfo=_tz.utc), now=clock.now())
         except Exception:
             logger.exception("The 29 Nov self-report card could not be offered.")
     if detectors.signals is not None:             # owner, 2026-11-30: the judge sees what the bot itself saw in that window
@@ -1354,7 +1366,8 @@ def main() -> None:
         # becomes "I have plans", the incident is withdrawn (its Trust weight, warning and lines go), and the day becomes a paused day.
         try:
             from system.plans_wiring import correct_28_nov
-            correct_28_nov(obedience, TrustManager(config.db_path, core=core), getattr(wiring, "daily", None), now=clock.now())
+            if _his:                              # his install only (system/his_install.py)
+                correct_28_nov(obedience, TrustManager(config.db_path, core=core), getattr(wiring, "daily", None), now=clock.now())
         except Exception:
             logger.exception("The 28 Nov date correction could not be made.")
     if obedience is not None:
@@ -1744,7 +1757,8 @@ def main() -> None:
             logger.exception("Milestone cards could not be set up; NOT active.")
     # D120 (owner, 2026-12-05: Chaster showed "Your keyholder is inactive ... Unlock now"): the keyholder account's last online time, read
     # through the documented public profile; the owner is told to sign in as it from day 5.
-    if config.owner_user_id and config.chaster_execution_keyholder_user_id and chaster_token_manager is not None:
+    if (config.owner_user_id and config.chaster_execution_keyholder_user_id and chaster_token_manager is not None
+            and not config.chaster_single_account):                  # one account: no separate keyholder account to keep online
         try:
             from chaster.profile_client import ChasterProfileClient
             from system.keyholder_activity import KeyholderActivityWatch

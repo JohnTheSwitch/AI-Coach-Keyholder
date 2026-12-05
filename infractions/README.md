@@ -143,3 +143,10 @@ claim; unreviewed it stays cleared), and an answer the model could not judge for
 The judge gets the bot's own records for the window (`system.keyholder_lock_source.describe_records`): a claimed outage they do not show is
 not an explanation.
 
+
+## Self-unfreezes (D122, owner 2026-12-05: "An unfreeze the bot didn't do is treated as tampering"; migration 113)
+
+Single-account mode only. The wearer's lock lets him freeze and unfreeze, so `self_unfreeze.py` reads the lock's Chaster history and raises
+one SELF_UNFREEZE signal (rule group SYSTEM_TAMPERING, minor evidence) per `lock_unfrozen` entry that came after the bot's own freeze, with no
+unfreeze by the bot within 5 minutes and not marked as a keyholder's, an extension's or the system's. He is asked first, like every detector
+finding; health or safety clears it, an approved exemption or vacation excuses it.

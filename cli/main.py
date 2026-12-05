@@ -25,6 +25,9 @@ missed check-ins; `confirm` / `dismiss` is the keyholder's decision (owner only,
 `coach-status` (Phase J3) is READ-ONLY: the local model, and counts of the coach's proposals, refusal codes and commitments.
 
 `freeze-lock` is the other guarded LIVE command (Phase D): owner only, --yes, runtime halt, managed locks only, audited.
+
+`single-account-check` (D122, owner 2026-12-05) is LIVE on one TEST lock only: single-account mode's one-time proof that Chaster lets the
+wearer's own account freeze and unfreeze his self-lock (chaster_execution/single_account_check.py); owner only, --yes, runtime halt, recorded.
 """
 
 from __future__ import annotations
@@ -211,11 +214,47 @@ def build_freeze_service():
                                redirect_uri=config.chaster_redirect_uri,
                                scopes=tuple(config.chaster_oauth_scopes.split()) or ("locks",))
     tokens = ChasterTokenManager(connections=connections, oauth_client=oauth)
+    from system.single_account import apply as apply_single_account
+    apply_single_account(config, core, connections)
+    if config.chaster_single_account and not config.single_account_verified:
+        raise SystemExit("Single-account mode: lock actions stay off until `python -m cli single-account-check` has passed on a test lock.")
     return ManualFreezeService(
         config.db_path, core=core, control=ExecutionControl(config.db_path, core=core),
         directory=LockDirectory(token_manager=tokens, lock_client=ChasterLockClient(), connections=connections),
         transport=ChasterHttpTransport(token_manager=tokens, keyholder_user_id=config.chaster_execution_keyholder_user_id, clock=clock),
-        owner_user_id=config.owner_user_id, keyholder_user_id=config.chaster_execution_keyholder_user_id, clock=clock)
+        owner_user_id=config.owner_user_id, keyholder_user_id=config.chaster_execution_keyholder_user_id, clock=clock,
+        single_account=config.chaster_single_account)
+
+
+def build_single_account_check():
+    """D122 (owner, 2026-12-05): the real wiring of the single-account test-lock check (tests inject their own)."""
+    from chaster.lock_client import ChasterLockClient
+    from chaster_execution.control import ExecutionControl
+    from chaster_execution.single_account_check import SingleAccountCheck
+    from chaster_execution.transport import ChasterHttpTransport
+    from infrastructure.clock import SystemClock
+    from infrastructure.database import Database as CoreDatabase
+
+    config, connections, tokens = _chaster_wiring()
+    if not config.chaster_single_account:
+        raise SystemExit("CHASTER_SINGLE_ACCOUNT is not true: this check is for single-account mode only (see SETUP.md).")
+    account = config.chaster_execution_keyholder_user_id or config.owner_user_id
+    if not account:
+        raise SystemExit("OWNER_USER_ID is not set.")
+    core = CoreDatabase(config.db_path)
+    clock = SystemClock()
+    client = ChasterLockClient()
+
+    def read_lock(lock_id: str) -> dict:
+        return tokens.call_with_token(account, now=clock.now(), operation=lambda token: client.get_lock(access_token=token, lock_id=lock_id))
+
+    def account_of() -> str | None:
+        conn = connections.get(account)
+        return getattr(conn, "chaster_account_id", None) if conn is not None else None
+
+    return SingleAccountCheck(core, control=ExecutionControl(config.db_path, core=core),
+                              transport=ChasterHttpTransport(token_manager=tokens, keyholder_user_id=account, clock=clock),
+                              read_lock=read_lock, account_of=account_of, owner_user_id=config.owner_user_id, account_user_id=account, clock=clock)
 
 
 def build_extension_review_service():
@@ -1310,7 +1349,7 @@ def main(argv: list[str], *, out: TextIO | None = None,
          config_factory: Callable[[], tuple] | None = None, review_factory: Callable[[], object] | None = None,
          peer_factory: Callable[[], object] | None = None, domain_factory: Callable[[], object] | None = None,
          escalation_factory: Callable[[], tuple] | None = None, release_test_factory: Callable[[], tuple] | None = None,
-         setup_factory: Callable[[], tuple] | None = None) -> int:
+         setup_factory: Callable[[], tuple] | None = None, single_check_factory: Callable[[], object] | None = None) -> int:
     from infrastructure.clock import SystemClock
 
     out = out or sys.stdout
@@ -1332,6 +1371,11 @@ def main(argv: list[str], *, out: TextIO | None = None,
     freeze.add_argument("--state", type=_state, required=True, help="true = freeze, false = unfreeze")
     freeze.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
     freeze.add_argument("--yes", action="store_true", help="confirm that this really changes a live lock")
+    single = sub.add_parser("single-account-check", help="LIVE: single-account mode's one-time test: freezes and unfreezes your TEST self-lock "
+                                                         "through your own account (owner only, runtime halt, recorded).")
+    single.add_argument("lock_id", help="a TEST lock you wear yourself, whose permissions let the wearer freeze and unfreeze")
+    single.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
+    single.add_argument("--yes", action="store_true", help="confirm that this really freezes and unfreezes that test lock")
     review = sub.add_parser("extension-review", help="Community review on a lock's tasks and verification pictures: DRY RUN by default; "
                                                      "--apply writes (owner only, runtime halt, audited).")
     review.add_argument("lock_id")
@@ -1713,6 +1757,12 @@ def main(argv: list[str], *, out: TextIO | None = None,
         return run_tamper_review(args, out=out, now=now)
     if args.command == "release-test-override":
         return run_release_test_override(args, out=out, now=now, factory=release_test_factory)
+    if args.command == "single-account-check":
+        result = (single_check_factory or build_single_account_check)().run(actor=args.owner_id, lock_id=args.lock_id, confirmed=args.yes)
+        print(f"{result.outcome.upper()}: {result.detail}", file=out)
+        for step in result.steps:
+            print(f"  - {step}", file=out)
+        return 0 if result.passed else 3 if result.outcome == "refused" else 4
     if args.command == "freeze-lock":
         service = freeze_factory()
         result = service.run(actor=args.owner_id, lock_id=args.lock_id, frozen=args.state, confirmed=args.yes)

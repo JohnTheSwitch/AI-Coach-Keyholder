@@ -17,6 +17,8 @@ Every tenant has its own database, conversation memory, check-ins, release engin
 
 ## 2. One-time setup
 
+Hosting others needs the bot's own keyholder account (two Chaster accounts, SETUP.md step 5). Single-account mode (`CHASTER_SINGLE_ACCOUNT=true`) turns multi-wearer off and says so in the log.
+
 1. In `.env`:
    - `OWNER_USER_ID=<your internal user id>` (the CLI refuses every owner command while it is empty).
    - `CHASTER_EXECUTION_KEYHOLDER_USER_ID=<internal user id of the bot's keyholder account>`.

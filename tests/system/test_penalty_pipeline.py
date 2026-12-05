@@ -49,7 +49,7 @@ class Transport:
 
 
 class World:
-    def __init__(self, tmp_path, *, halted=False, enabled=True, role="keyholder", frozen=False, transport=None, read=None, lock_id=LOCK) -> None:
+    def __init__(self, tmp_path, *, halted=False, enabled=True, role="keyholder", frozen=False, transport=None, read=None, lock_id=LOCK, single=False) -> None:
         self.core = CoreDatabase(tmp_path / "p.db")
         with self.core.raw_connection() as conn:
             for path in sorted((ROOT / "database" / "migrations").glob("*.sql")):
@@ -67,7 +67,7 @@ class World:
             return dict(self.lock)
 
         self.barrier = PenaltyBarrierExecutor(self.core.db_path, core=self.core, enabled=enabled, control=self.control, transport=self.transport,
-                                              read_lock=read or read_lock, lock_id=lock_id)
+                                              read_lock=read or read_lock, lock_id=lock_id, single_account=single)
         self.n = 0
 
     def confirm_rejection(self, at=NOW):
@@ -403,3 +403,30 @@ class TestCli:
         from cli.main import _ESCALATION_TEXT
         from supervision.escalation import EscalationOutcome
         assert set(_ESCALATION_TEXT) == {o.value for o in EscalationOutcome}
+
+
+class TestHisOwnSelfLock:
+    """D122 (owner, 2026-12-05, single-account mode): the barrier acts on his own self-lock only when its permissions let the wearer freeze
+    and unfreeze."""
+
+    @staticmethod
+    def _self_lock(w, grants):
+        w.lock.update({"_id": LOCK, "role": "wearer", "keyholder": None, "permissions": {"grants": [
+            {"resource": r, "subjects": {"wearer": ["edit"], "keyholder": []}} for r in grants]}})
+
+    def test_his_self_lock_is_frozen(self, tmp_path) -> None:
+        w = World(tmp_path, role="wearer", single=True)
+        self._self_lock(w, ["lock.freeze", "lock.unfreeze"])
+        w.open_window()
+        assert w.transport.calls == [(LOCK, True)] and w.intents() == [("freeze", "window_started", "executed")]
+
+    def test_without_both_permissions_it_is_never_called(self, tmp_path) -> None:
+        w = World(tmp_path, role="wearer", single=True)
+        self._self_lock(w, ["lock.freeze"])
+        w.open_window()
+        assert w.transport.calls == [] and "redemption hold only" in w.q("SELECT detail FROM penalty_barrier_intents")[0]["detail"]
+
+    def test_a_keyholder_lock_is_not_his_self_lock(self, tmp_path) -> None:
+        w = World(tmp_path, role="keyholder", single=True)
+        w.open_window()
+        assert w.transport.calls == []

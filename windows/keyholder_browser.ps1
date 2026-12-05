@@ -7,11 +7,11 @@
 # system/keyholder_activity.py) says so.
 #
 #   Start it now (does nothing when it is already open):
-#     powershell -ExecutionPolicy Bypass -File C:\Users\jirka\claude\AI-Coach-Keyholder\windows\keyholder_browser.ps1
+#     powershell -ExecutionPolicy Bypass -File <repo>\windows\keyholder_browser.ps1
 #   Open it at every login and re-open it daily at 05:00 if it was closed (a task for the current user, no admin needed):
-#     powershell -ExecutionPolicy Bypass -File C:\Users\jirka\claude\AI-Coach-Keyholder\windows\keyholder_browser.ps1 -Install
+#     powershell -ExecutionPolicy Bypass -File <repo>\windows\keyholder_browser.ps1 -Install
 #   Undo:
-#     powershell -ExecutionPolicy Bypass -File C:\Users\jirka\claude\AI-Coach-Keyholder\windows\keyholder_browser.ps1 -Uninstall
+#     powershell -ExecutionPolicy Bypass -File <repo>\windows\keyholder_browser.ps1 -Uninstall
 #
 # A browser window needs a logged-in Windows session: after a reboot it opens when the owner logs in (the bot itself starts at boot).
 

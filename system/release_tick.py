@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Callable
 
-from chaster.models import ChasterProviderObservation, ChasterProviderStatus
+from chaster.models import ChasterProviderObservation, ChasterProviderStatus, bot_holds
 from infrastructure.decision_log import release_decision
 from release_engine.service import CommitStatus, ProviderState, ReleaseEngine, ReleaseGates
 from rules_engine.limits import LOCK_DATA_MAX_AGE
@@ -322,7 +322,7 @@ class ReleaseEnginePeriodicTask:
         age = now - obs.fetched_at
         if age.total_seconds() < 0 or age > LOCK_DATA_MAX_AGE:
             return False
-        return obs.status is ChasterProviderStatus.LOCKED and obs.has_keyholder is True and obs.is_frozen is False
+        return obs.status is ChasterProviderStatus.LOCKED and bot_holds(obs) and obs.is_frozen is False
 
     def _maybe_first_freeze(self, now: datetime, report: TickReport) -> bool:
         """Owner, 2026-11-13: the first time a lock is seen (a new lock joined), it is frozen if it is not. Only once per lock (migration 060):
@@ -338,7 +338,7 @@ class ReleaseEnginePeriodicTask:
         except Exception:
             logger.exception("Observation refresh failed while looking for a new lock.")
         obs = self._get_obs()
-        if obs is None or now - obs.fetched_at > LOCK_DATA_MAX_AGE or obs.status is not ChasterProviderStatus.LOCKED or obs.has_keyholder is not True:
+        if obs is None or now - obs.fetched_at > LOCK_DATA_MAX_AGE or obs.status is not ChasterProviderStatus.LOCKED or not bot_holds(obs):
             return False
         if obs.is_frozen is None or not obs.chaster_lock_id or self._engine.has_seen_lock(obs.chaster_lock_id):
             return False
@@ -360,7 +360,7 @@ class ReleaseEnginePeriodicTask:
             return False
         obs = self._get_obs()
         if (obs is None or now - obs.fetched_at > LOCK_DATA_MAX_AGE or obs.status is not ChasterProviderStatus.LOCKED
-                or obs.has_keyholder is not True or obs.is_frozen is not True or not obs.chaster_lock_id):
+                or obs.has_keyholder is not True or obs.is_frozen is not True or not obs.chaster_lock_id):   # keyholder locks only
             return False
         from chaster_execution.models import remaining_seconds
         if remaining_seconds(obs, now) < 60:
@@ -460,7 +460,7 @@ class ReleaseEnginePeriodicTask:
         age = now - obs.fetched_at
         if age.total_seconds() < 0 or age > LOCK_DATA_MAX_AGE:
             return False
-        return obs.status is ChasterProviderStatus.LOCKED and obs.has_keyholder is True and obs.is_frozen is True
+        return obs.status is ChasterProviderStatus.LOCKED and bot_holds(obs) and obs.is_frozen is True
 
     def _fresh_observation(self, now: datetime) -> ChasterProviderObservation | None:
         """A reading from before the latest confirmed release says nothing about the lock now: right after the backstop unfroze a lock, the

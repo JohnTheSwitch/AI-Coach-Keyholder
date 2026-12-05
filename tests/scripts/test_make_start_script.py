@@ -1,4 +1,4 @@
-"""scripts/make_start_script.py and the committed scripts/start_bot.bat (logging to logs\\bot.log and the restart loop)."""
+"""scripts/make_start_script.py and this machine's scripts/start_bot.bat (logging to logs\\bot.log and the restart loop)."""
 
 from __future__ import annotations
 
@@ -35,7 +35,10 @@ def test_a_missing_interpreter_is_refused(tmp_path, capsys) -> None:
     assert main(["--python", str(tmp_path / "nope.exe")]) == 2 and "Refused" in capsys.readouterr().out
 
 
-def test_the_committed_launcher_is_the_generator_output_for_this_repository() -> None:
+def test_the_local_launcher_is_the_generator_output_for_this_repository() -> None:
+    """2026-12-05: the launcher holds this machine's absolute paths, so it is generated per install and not committed (.gitignore)."""
+    if not TARGET.exists():
+        pytest.skip("no launcher generated on this machine (python -m scripts.make_start_script)")
     text = TARGET.read_bytes().decode("ascii")
     assert f'cd /d "{ROOT.resolve()}"' in text and '-m bot.discord_bot >> "logs\\bot.log" 2>&1' in text
     assert text.startswith("@echo off\r\n") and "goto giveup" in text

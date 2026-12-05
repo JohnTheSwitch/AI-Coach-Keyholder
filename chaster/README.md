@@ -622,3 +622,13 @@ chaster.app or the app). `profile_client.py` reads the account's `online` and `l
 hours) to sign in as that account. Chaster's own web app shows presence through a socket login on an undocumented first-party route;
 the bot does NOT use it (not part of the public API, and probing it was refused). Instead (owner, "Browser tab on the PC")
 `windows/keyholder_browser.ps1` keeps Chaster's own website open in a separate Edge profile signed in as the keyholder account.
+
+
+## Single-account mode: the self-lock contract (D122, owner 2026-12-05)
+
+`self_lock.py` (pure): with `CHASTER_SINGLE_ACCOUNT=true` the bot acts through the wearer's own account, so his lock must be a self-lock
+(`role` wearer, `keyholder` present and null) whose `permissions.grants[]` give the WEARER `edit` on `lock.freeze` and `lock.unfreeze`.
+`check_self_lock` returns OK, NOT_SELF_LOCK, NO_PERMISSION or NOT_LOCKED; anything odd or ill-typed is "no". `models.bot_holds(obs)` is the
+one test the release and barrier code use: a keyholder lock (`has_keyholder` true) or a self-lock the bot controls (`self_controlled` true,
+set only by the single-account observation source). Whether Chaster lets a wearer token freeze its own lock is proven per account by the
+test-lock check (chaster_execution/README.md).

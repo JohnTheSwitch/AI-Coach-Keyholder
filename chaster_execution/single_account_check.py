@@ -1,0 +1,188 @@
+"""
+chaster_execution/single_account_check.py
+
+Single-account mode (owner, 2026-12-05, "Own account + permissions"). Whether Chaster lets a WEARER's own token freeze and unfreeze his
+self-lock when the lock's permission contract allows it has not been tried on the real API (only keyholder freezes were, 2026-11-04). So
+before the bot acts on a lock through the wearer's own account, this check must pass once on a TEST lock (operator-only:
+`python -m cli single-account-check <test lock id> --owner-id <id> --yes`). Until a check has passed for the connected Chaster account, the
+bot's lock actions stay off in single-account mode (system/single_account.py): the gate fails closed.
+
+The check, in order (the first failure ends it; every run writes one `single_account_checks` row, migration 113, and one event):
+  1. owner and --yes, like `freeze-lock`; 2. the runtime halt is clear (an unreadable control counts as halted);
+  3. the connected account is known (its Chaster account id);
+  4. a fresh read shows a TEST lock (`isTestLock` true), worn by this account with no keyholder, whose contract lets the wearer freeze AND
+     unfreeze, locked, with a known frozen state;
+  5. it flips the frozen state and reads it back, then flips it back and reads it back. Each call must answer OK and each read must show
+     the new state. The lock ends as it started; an ambiguous answer stops the check and says to look at the test lock in Chaster.
+It only ever freezes or unfreezes, and only that one test lock. Real locks are never touched here.
+
+Read APIs (other modules use these only through the composition layer):
+  `get_single_account_check(core, account_user_id, chaster_account_id)`: the newest passed check for that pair, or None.
+  `get_bot_lock_actions(core, since)`: when the bot itself froze or unfroze a lock (executor, penalty barrier, manual freeze), for the
+  self-unfreeze watch (infractions/self_unfreeze.py).
+"""
+
+from __future__ import annotations
+
+import hmac
+import json
+import logging
+import re
+import uuid
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Callable
+
+from chaster_execution.models import LockActionTransport, TransportOutcome
+from infrastructure.clock import Clock
+from infrastructure.database import Database as CoreDatabase
+from infrastructure.database import Transaction, apply_transition
+from infrastructure.outbox import DomainEvent, write_event
+from infrastructure.time_format import iso as _iso
+from infrastructure.time_format import parse_iso as _parse_iso
+
+logger = logging.getLogger("ai_coach_keyholder.chaster_execution.single_account_check")
+
+__all__ = ["SingleAccountCheck", "CheckResult", "get_single_account_check", "get_bot_lock_actions"]
+
+_LOCK_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    outcome: str                       # passed | failed | refused
+    detail: str
+    steps: tuple[str, ...] = ()
+
+    @property
+    def passed(self) -> bool:
+        return self.outcome == "passed"
+
+
+class SingleAccountCheck:
+    def __init__(self, core: CoreDatabase, *, control, transport: LockActionTransport, read_lock: Callable[[str], dict], account_of: Callable[[], str | None],
+                 owner_user_id: str | None, account_user_id: str, clock: Clock) -> None:
+        """`read_lock(lock_id)`: GET /locks/{id} through the connected account. `account_of()`: that account's Chaster id (None: not connected)."""
+        self._core, self._control, self._transport, self._read = core, control, transport, read_lock
+        self._account_of, self._clock = account_of, clock
+        self._owner = owner_user_id.strip() if owner_user_id and owner_user_id.strip() else None
+        self._account = account_user_id
+
+    def run(self, *, actor: str, lock_id: str, confirmed: bool) -> CheckResult:
+        steps: list[str] = []
+        chaster_account = None
+
+        def end(outcome: str, detail: str) -> CheckResult:
+            result = CheckResult(outcome=outcome, detail=detail, steps=tuple(steps))
+            self._record(result, lock_id if isinstance(lock_id, str) else "", chaster_account)
+            return result
+
+        if self._owner is None or not isinstance(actor, str) or not hmac.compare_digest(actor.encode("utf-8"), self._owner.encode("utf-8")):
+            return end("refused", "only OWNER_USER_ID may run this check")
+        if confirmed is not True:
+            return end("refused", "this freezes and unfreezes a real (test) lock: add --yes")
+        if not isinstance(lock_id, str) or not _LOCK_ID.match(lock_id):
+            return end("refused", "not a Chaster lock id")
+        if self._halted():
+            return end("refused", "the runtime halt is on: clear it first (`python -m scripts.execution_control clear \"why\"`)")
+        chaster_account = self._account_of()
+        if not chaster_account:
+            return end("refused", "no connected Chaster account: DM the bot `chaster connect` and log in with your own account")
+        raw, why = self._lock(lock_id)
+        if raw is None:
+            return end("refused", why)
+        from chaster.self_lock import SelfLockCheck, check_self_lock
+        if raw.get("isTestLock") is not True:
+            return end("refused", "this is not a test lock: create one in Chaster (a test lock) for the check")
+        shape = check_self_lock(raw, lock_id=lock_id)
+        if shape == SelfLockCheck.NOT_SELF_LOCK:
+            return end("refused", "this lock is not your own self-lock (it must be worn by the connected account, with no keyholder)")
+        if shape == SelfLockCheck.NO_PERMISSION:
+            return end("refused", "the lock's permissions do not let the wearer freeze AND unfreeze: set them in the lock's permissions")
+        if shape == SelfLockCheck.NOT_LOCKED:
+            return end("refused", "the lock is not locked")
+        start = raw.get("isFrozen")
+        if not isinstance(start, bool):
+            return end("refused", "the lock's frozen state is unknown")
+        steps.append(f"read: test self-lock, permissions ok, {'frozen' if start else 'not frozen'}")
+        for target in (not start, start):
+            word = "freeze" if target else "unfreeze"
+            if self._halted():
+                return end("failed", f"the runtime halt came on before the {word}; check the test lock in Chaster")
+            try:
+                sent = self._transport.set_frozen(lock_id=lock_id, frozen=target)
+                outcome = sent.outcome
+            except Exception:
+                logger.exception("The single-account check's %s raised.", word)
+                outcome = TransportOutcome.UNKNOWN
+            steps.append(f"{word}: {outcome.value}")
+            if outcome is not TransportOutcome.OK:
+                hint = (" Chaster did not allow it for the wearer's own account: single-account mode cannot work with this lock." if outcome in
+                        (TransportOutcome.FORBIDDEN, TransportOutcome.NOT_ELIGIBLE) else " Check the test lock in Chaster.")
+                return end("failed", f"the {word} answered {outcome.value}.{hint}")
+            after, why = self._lock(lock_id)
+            seen = after.get("isFrozen") if after is not None else None
+            steps.append(f"read: {'frozen' if seen is True else 'not frozen' if seen is False else 'unknown'}")
+            if seen is not target:
+                return end("failed", f"after the {word} the lock did not read as {'frozen' if target else 'not frozen'}; check the test lock in Chaster")
+        return end("passed", "Chaster lets your own account freeze and unfreeze your self-lock. Restart the bot: lock actions are now on in "
+                             "single-account mode (still under the runtime halt).")
+
+    def _halted(self) -> bool:
+        try:
+            return bool(self._control.is_halted())
+        except Exception:
+            return True
+
+    def _lock(self, lock_id: str) -> tuple[dict | None, str]:
+        try:
+            raw = self._read(lock_id)
+        except Exception as exc:
+            logger.warning("The single-account check could not read the lock (%s).", type(exc).__name__)
+            return None, "the lock could not be read through your connected account"
+        return (raw, "") if isinstance(raw, dict) else (None, "the lock could not be read through your connected account")
+
+    def _record(self, result: CheckResult, lock_id: str, chaster_account: str | None) -> None:
+        now = self._clock.now()
+        row_id = str(uuid.uuid4())
+
+        def write(tx: Transaction, _s: object) -> None:
+            tx.execute("INSERT INTO single_account_checks (id, account_user_id, chaster_account_id, lock_id, outcome, detail, steps_json, created_at) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                       (row_id, self._account, chaster_account, lock_id[:64], result.outcome, result.detail[:500], json.dumps(list(result.steps)), _iso(now)))
+
+        def events(tx: Transaction, _s: object, _r: object) -> None:
+            write_event(tx, DomainEvent(event_type="chaster_execution.single_account_checked", source_module="chaster_execution",
+                                        payload={"check_id": row_id, "outcome": result.outcome, "lock_id": lock_id[:64]}, occurred_at=now))
+
+        apply_transition(self._core, write=write, events=events)
+
+
+def get_single_account_check(core: CoreDatabase, account_user_id: str | None, chaster_account_id: str | None) -> datetime | None:
+    """When a check last passed for this internal user AND this Chaster account (another account connected later needs its own); None if never."""
+    if not account_user_id or not chaster_account_id:
+        return None
+    with core.transaction() as tx:
+        if tx.fetch_one("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'single_account_checks'") is None:
+            return None
+        row = tx.fetch_one("SELECT created_at FROM single_account_checks WHERE account_user_id = ? AND chaster_account_id = ? AND outcome = 'passed' "
+                           "ORDER BY created_at DESC LIMIT 1", (account_user_id, chaster_account_id))
+    return _parse_iso(row["created_at"]) if row is not None else None
+
+
+def get_bot_lock_actions(core: CoreDatabase, since: datetime) -> list[tuple[datetime, str]]:
+    """(time, "freeze" | "unfreeze") of every freeze or unfreeze the bot sent (or may have sent) since `since`, oldest first: the executor's
+    calls (the moment it claimed the call), the penalty barrier's and the operator's manual ones. Refusals that sent nothing are left out."""
+    out: list[tuple[datetime, str]] = []
+    with core.transaction() as tx:
+        for r in tx.fetch_all("SELECT d.action_type AS action, e.created_at AS at FROM lock_decisions d JOIN lock_decision_executions e "
+                              "ON e.decision_id = d.id AND e.to_status = 'executing' WHERE d.action_type IN ('freeze', 'unfreeze') AND e.created_at >= ?",
+                              (_iso(since),)):
+            out.append((_parse_iso(r["at"]), r["action"]))
+        for r in tx.fetch_all("SELECT action, updated_at AS at FROM penalty_barrier_intents WHERE status IN ('executing', 'executed', 'needs_review') "
+                              "AND updated_at >= ?", (_iso(since),)):
+            out.append((_parse_iso(r["at"]), r["action"]))
+        for r in tx.fetch_all("SELECT requested_frozen, created_at AS at FROM manual_lock_actions WHERE outcome IN ('attempting', 'applied', 'unknown') "
+                              "AND created_at >= ?", (_iso(since),)):
+            out.append((_parse_iso(r["at"]), "freeze" if r["requested_frozen"] else "unfreeze"))
+    return sorted(out)

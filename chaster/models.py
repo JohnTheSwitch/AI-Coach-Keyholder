@@ -168,3 +168,12 @@ class ChasterProviderObservation:
     has_keyholder: bool | None = None
     end_date: datetime | None = None
     frozen_at: datetime | None = None      # migration 029: Chaster `frozenAt`, None = unknown
+    # Single-account mode (owner, 2026-12-05): True only when the read that made this observation confirmed a self-lock of the connected
+    # account whose permission contract lets the wearer freeze AND unfreeze (chaster/self_lock.py). Never stored; None everywhere else.
+    self_controlled: bool | None = None
+
+
+def bot_holds(obs: ChasterProviderObservation | None) -> bool:
+    """The bot's account may freeze and unfreeze this lock: it holds it as keyholder (two accounts), or, in single-account mode, it is the
+    wearer's own self-lock with the wearer's freeze and unfreeze permissions confirmed on the read. Unknown is never True."""
+    return obs is not None and (obs.has_keyholder is True or obs.self_controlled is True)
