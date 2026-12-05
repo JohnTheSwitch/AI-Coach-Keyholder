@@ -16,7 +16,7 @@ freezes or unfreezes: nothing here can unlock a lock or change its time.
 
 Single-account mode (owner, 2026-12-05, "Own account + permissions"; `single_account=True`): the connected account is the wearer's own, and the
 lock is his self-lock. A read is usable only when chaster/self_lock.py confirms it: this lock, `role` wearer, no keyholder, the wearer may
-freeze AND unfreeze, and it is locked. Its observation then says `has_keyholder=False, self_controlled=True` (chaster.models.bot_holds), so
+freeze, unfreeze AND edit extensions, and it is locked. Its observation then says `has_keyholder=False, self_controlled=True` (chaster.models.bot_holds), so
 the executor and the release tick act on it; the timer to 0 stays keyholder-only.
 """
 
@@ -43,7 +43,7 @@ SOURCE = "keyholder_search"
 
 
 def check_own_lock(raw: object, *, lock_id: str) -> str:
-    """Single-account mode: the same three outcomes from chaster/self_lock.py (a self-lock without the wearer's freeze and unfreeze
+    """Single-account mode: the same three outcomes from chaster/self_lock.py (a self-lock without the wearer's freeze, unfreeze and extension
     permissions is a mismatch: nothing may act on it)."""
     from chaster.self_lock import SelfLockCheck, check_self_lock
     result = check_self_lock(raw, lock_id=lock_id)

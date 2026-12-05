@@ -145,7 +145,7 @@ class Config:
     chaster_execution_keyholder_user_id: str | None = None   # internal user holding the keyholder OAuth connection
     chaster_execution_interval_seconds: int = 60
     # Single-account mode (owner, 2026-12-05, "Own account + permissions"): the connected Chaster account is the wearer's own, his lock is a
-    # self-lock whose permissions let the wearer freeze and unfreeze, and the bot acts through that account (system/single_account.py).
+    # self-lock whose permissions let the wearer freeze, unfreeze and edit extensions, and the bot acts through that account (system/single_account.py).
     chaster_single_account: bool = False
     single_account_verified: bool = False      # set at startup, never from .env: a test-lock check has passed for the connected account
 

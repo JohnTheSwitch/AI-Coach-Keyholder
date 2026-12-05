@@ -177,7 +177,7 @@ consent revocation removes it). Health access is unaffected: a picture is asked 
 Owner: "other people installing this on their own pc can use their own chaster account and don't have to have a second one"; he chose "Own
 account + permissions". With `CHASTER_SINGLE_ACCOUNT=true`:
 
-- The executor, the penalty barrier and the manual freeze accept his own self-lock whose permissions let the wearer freeze and unfreeze
+- The executor, the penalty barrier and the manual freeze accept his own self-lock whose permissions let the wearer freeze, unfreeze and edit extensions
   (`chaster.self_lock`, `chaster.models.bot_holds`). The penalty barrier re-reads the lock and checks the contract before every call; the
   manual freeze finds the lock in the account's own wearer listing (locked, no keyholder).
 - The timer to 0 stays keyholder-only: the executor refuses ZERO_TIME unless `has_keyholder` is true.
@@ -187,3 +187,16 @@ account + permissions". With `CHASTER_SINGLE_ACCOUNT=true`:
   the connected Chaster account, system/single_account.py keeps every lock action off (fail closed).
 - `get_bot_lock_actions(core, since)`: when the bot itself froze or unfroze (executor claims, penalty barrier intents, manual actions), for the
   self-unfreeze watch (infractions/README.md).
+
+
+## The self-lock's extensions (D123, owner 2026-12-05; migration 114)
+
+Owner: "When it is a self lock, the system has to be able to change the extensions how it needs." The self-lock contract now also needs the
+wearer's `lock.extensions.edit`; the extension guard, exemption openings, the extension review and the tasks setup already act wherever the
+connected account's role may edit (`LockConfiguration.can_edit_extensions`), so they work on his self-lock through his own account. The
+test-lock check also changes the hygiene opening's length and back with a read-back each time. Not tried live: opening the hygiene opening
+(`temporary-opening/{id}/open`) through a wearer token, used for an approved exemption.
+
+`extension_journal.py`: every extension edit any path sends goes through `ChasterHttpTransport.set_extensions`, which records it in
+`bot_extension_writes` (and `chaster_execution.extension_write_recorded`) BEFORE the call; if that fails, nothing is sent. Read API
+`get_bot_extension_writes(core, since)`, for the self-edit watch (infractions/README.md).

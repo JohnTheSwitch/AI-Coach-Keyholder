@@ -87,3 +87,13 @@ Live, 4 Dec: a 24-hour PE exemption was relocked at 01:53 the next night, hours 
 ## PE days are approved by code (owner, 2026-12-05, D110)
 
 He has PE only on Wednesday and Friday this school year. A `work_school` exemption of a day or less asked on one of `ExemptionService.school_days` (local weekday; the bot sets {Wed, Fri} for the owner only, empty for other wearers) is approved by code (`decided_by = 'school_day'`), never by the model, so a wrong decline like 1 Dec cannot happen; it ends at 18:00 (D108) and earns on time like any exemption (D105). The reason is still asked and stored. Other days, other categories and longer requests go to the judge as before. A changed timetable means changing the set in `bot/discord_bot.py`.
+
+
+## The judge's suggested length (D123, owner 2026-12-05; "Reason first")
+
+Owner: "When the system asks for how long do I want the exemption wear, could the judge have one of the options it thinks is the best suited
+highlighted?" With the judge on, the reason is now asked right after the category and before the length (a reason already given with the
+request is used as it is). `ExemptionJudge.suggest_hours` asks the model for the shortest offered length that covers the occasion; the answer
+is parsed strictly and must be one of the offered lengths. That button is highlighted and the text says so. It is only a suggestion: any
+length can be pressed, and the ruling is made exactly as before. No model, a failure or an odd answer: plain buttons. A health or safety need
+never waits for a model: plain buttons at once.

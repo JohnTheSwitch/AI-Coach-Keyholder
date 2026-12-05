@@ -82,7 +82,7 @@ def setup_report(config, core, *, model_ready: Callable[[], object] | None = Non
     keyholder = getattr(config, "chaster_execution_keyholder_user_id", None) or (owner if single else None)
     if single:
         add(None, "Accounts", "single-account mode: your own Chaster account; your lock is a self-lock whose permissions let the wearer "
-                              "freeze and unfreeze (no Chaster chat, no other wearers)")
+                              "freeze, unfreeze and edit extensions (no Chaster chat, no other wearers)")
     else:
         add(bool(keyholder), "Keyholder user", "CHASTER_EXECUTION_KEYHOLDER_USER_ID is set" if keyholder else
             "set CHASTER_EXECUTION_KEYHOLDER_USER_ID to the internal id that ran `chaster connect` as the keyholder account")

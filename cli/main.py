@@ -27,7 +27,7 @@ missed check-ins; `confirm` / `dismiss` is the keyholder's decision (owner only,
 `freeze-lock` is the other guarded LIVE command (Phase D): owner only, --yes, runtime halt, managed locks only, audited.
 
 `single-account-check` (D122, owner 2026-12-05) is LIVE on one TEST lock only: single-account mode's one-time proof that Chaster lets the
-wearer's own account freeze and unfreeze his self-lock (chaster_execution/single_account_check.py); owner only, --yes, runtime halt, recorded.
+wearer's own account freeze, unfreeze and edit the extensions of his self-lock (chaster_execution/single_account_check.py); owner only, --yes, runtime halt, recorded.
 """
 
 from __future__ import annotations
@@ -230,6 +230,7 @@ def build_single_account_check():
     """D122 (owner, 2026-12-05): the real wiring of the single-account test-lock check (tests inject their own)."""
     from chaster.lock_client import ChasterLockClient
     from chaster_execution.control import ExecutionControl
+    from chaster_execution.extension_journal import ExtensionJournal
     from chaster_execution.single_account_check import SingleAccountCheck
     from chaster_execution.transport import ChasterHttpTransport
     from infrastructure.clock import SystemClock
@@ -253,7 +254,8 @@ def build_single_account_check():
         return getattr(conn, "chaster_account_id", None) if conn is not None else None
 
     return SingleAccountCheck(core, control=ExecutionControl(config.db_path, core=core),
-                              transport=ChasterHttpTransport(token_manager=tokens, keyholder_user_id=account, clock=clock),
+                              transport=ChasterHttpTransport(token_manager=tokens, keyholder_user_id=account, clock=clock,
+                                                             journal=ExtensionJournal(core)),
                               read_lock=read_lock, account_of=account_of, owner_user_id=config.owner_user_id, account_user_id=account, clock=clock)
 
 
@@ -268,15 +270,17 @@ def build_extension_review_service():
     from infrastructure.database import Database as CoreDatabase
 
     config, _connections, tokens = _chaster_wiring()
-    account = config.chaster_execution_keyholder_user_id
+    # Single-account mode (D122): the connected account is the owner's own.
+    account = config.chaster_execution_keyholder_user_id or (config.owner_user_id if config.chaster_single_account else None)
     if not account:
         raise SystemExit("CHASTER_EXECUTION_KEYHOLDER_USER_ID is not set: no connected Chaster account.")
+    from chaster_execution.extension_journal import ExtensionJournal
     core = CoreDatabase(config.db_path)
     clock = SystemClock()
     return ExtensionReviewService(
         config.db_path, core=core, control=ExecutionControl(config.db_path, core=core),
         reader=LockConfigurationReader(token_manager=tokens, lock_client=ChasterLockClient()),
-        transport=ChasterHttpTransport(token_manager=tokens, keyholder_user_id=account, clock=clock),
+        transport=ChasterHttpTransport(token_manager=tokens, keyholder_user_id=account, clock=clock, journal=ExtensionJournal(core)),
         owner_user_id=config.owner_user_id, account_user_id=account, clock=clock)
 
 
@@ -1373,7 +1377,7 @@ def main(argv: list[str], *, out: TextIO | None = None,
     freeze.add_argument("--yes", action="store_true", help="confirm that this really changes a live lock")
     single = sub.add_parser("single-account-check", help="LIVE: single-account mode's one-time test: freezes and unfreezes your TEST self-lock "
                                                          "through your own account (owner only, runtime halt, recorded).")
-    single.add_argument("lock_id", help="a TEST lock you wear yourself, whose permissions let the wearer freeze and unfreeze")
+    single.add_argument("lock_id", help="a TEST lock you wear yourself with the hygiene opening, whose permissions let the wearer freeze, unfreeze and edit extensions")
     single.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
     single.add_argument("--yes", action="store_true", help="confirm that this really freezes and unfreezes that test lock")
     review = sub.add_parser("extension-review", help="Community review on a lock's tasks and verification pictures: DRY RUN by default; "

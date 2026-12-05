@@ -96,6 +96,7 @@ class SignalKind(StrEnum):
     TAMPERING = "tampering"                          # owner, 2026-11-16: the tamper watch (code or stored history changed outside the bot)
     CAGED_ORGASM = "caged_orgasm"                    # owner, 2026-11-29: came while locked, owned up ("Token and incident": 1 token + an incident)
     SELF_UNFREEZE = "self_unfreeze"                  # owner, 2026-12-05 (single-account mode): he unfroze his own lock; "treated as tampering"
+    SELF_EXTENSION_EDIT = "self_extension_edit"      # D123, owner 2026-12-05 (single-account mode): he changed his lock's extensions
 
 
 RULE_GROUPS = {SignalKind.HYGIENE_DURATION: "HYGIENE_MISUSE", SignalKind.HYGIENE_FREQUENCY: "HYGIENE_MISUSE", SignalKind.LOCK_CLAIM: "EPISTEMIC_MISREPRESENTATION",
@@ -105,7 +106,8 @@ RULE_GROUPS = {SignalKind.HYGIENE_DURATION: "HYGIENE_MISUSE", SignalKind.HYGIENE
                SignalKind.CONTRADICTION: "FALSE_REPORT", SignalKind.OBEDIENCE_MISSED: "OBEDIENCE_TASK_MISSED",
                SignalKind.RELOCK_PICTURE_MISSING: "HYGIENE_PICTURE_MISSING", SignalKind.HEALTH_CLAIM: "FALSE_HEALTH_CLAIM",
                SignalKind.RELEASE_WINDOW_OVERRUN: "RELEASE_WINDOW_OVERRUN", SignalKind.TAMPERING: "SYSTEM_TAMPERING",
-               SignalKind.CAGED_ORGASM: "CAGED_ORGASM", SignalKind.SELF_UNFREEZE: "SYSTEM_TAMPERING"}
+               SignalKind.CAGED_ORGASM: "CAGED_ORGASM", SignalKind.SELF_UNFREEZE: "SYSTEM_TAMPERING",
+               SignalKind.SELF_EXTENSION_EDIT: "SYSTEM_TAMPERING"}
 # Proportionate (3.8): a break that ran long is minor, so a first one ends in a Warning; a false lock report is serious; a community vote is one weak signal.
 EVIDENCE = {SignalKind.HYGIENE_DURATION: _MINOR_EVIDENCE, SignalKind.HYGIENE_FREQUENCY: _MINOR_EVIDENCE, SignalKind.LOCK_CLAIM: _SEVERE_EVIDENCE,
             SignalKind.EXEMPTION_OVERRUN: _MINOR_EVIDENCE, SignalKind.PHOTO_REJECTED: _COMMUNITY_EVIDENCE, SignalKind.CHECKIN_NONCOMPLIANCE: _MINOR_EVIDENCE,
@@ -113,7 +115,7 @@ EVIDENCE = {SignalKind.HYGIENE_DURATION: _MINOR_EVIDENCE, SignalKind.HYGIENE_FRE
             SignalKind.CONTRADICTION: _MINOR_EVIDENCE, SignalKind.OBEDIENCE_MISSED: _MINOR_EVIDENCE,
             SignalKind.RELOCK_PICTURE_MISSING: _MINOR_EVIDENCE, SignalKind.HEALTH_CLAIM: _SEVERE_EVIDENCE,
             SignalKind.RELEASE_WINDOW_OVERRUN: _MINOR_EVIDENCE, SignalKind.TAMPERING: _MINOR_EVIDENCE, SignalKind.CAGED_ORGASM: _MINOR_EVIDENCE,
-            SignalKind.SELF_UNFREEZE: _MINOR_EVIDENCE}
+            SignalKind.SELF_UNFREEZE: _MINOR_EVIDENCE, SignalKind.SELF_EXTENSION_EDIT: _MINOR_EVIDENCE}
 # Incidents another module registers UNCONFIRMED by itself; they are taken into this path instead of waiting for a button nobody presses.
 ADOPTED_RULE_GROUPS = {"CHECKIN_REPEATED_NONCOMPLIANCE": SignalKind.CHECKIN_NONCOMPLIANCE}
 _SILENCE_NEVER_COUNTS = frozenset({SignalKind.HYGIENE_DURATION, SignalKind.HYGIENE_FREQUENCY})

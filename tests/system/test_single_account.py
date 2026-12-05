@@ -34,7 +34,9 @@ def grant(resource, wearer=("edit",), keyholder=("edit",)):
 def self_lock(**kw):
     raw = {"_id": LOCK, "role": "wearer", "status": "locked", "isFrozen": False, "isTestLock": False, "keyholder": None,
            "user": {"_id": ME, "username": "me"}, "startDate": "2026-12-05T10:00:00.000Z",
-           "permissions": {"preset": "custom", "grants": [grant("lock.freeze"), grant("lock.unfreeze")]}}
+           "permissions": {"preset": "custom", "grants": [grant("lock.freeze"), grant("lock.unfreeze"), grant("lock.extensions.edit")]},
+           "extensions": [{"_id": "x1", "slug": "temporary-opening", "config": {"openingTime": 900, "penaltyTime": 0}, "mode": "non_cumulative",
+                           "regularity": 604800, "isPartner": False}]}
     raw.update(kw)
     return raw
 
@@ -64,11 +66,13 @@ class TestTheLockContract:
     def test_not_his_own_self_lock(self, raw) -> None:
         assert check_self_lock(raw, lock_id=LOCK) == SelfLockCheck.NOT_SELF_LOCK
 
-    @pytest.mark.parametrize("grants", [[grant("lock.freeze")], [grant("lock.unfreeze")], [grant("lock.freeze", wearer=()), grant("lock.unfreeze")],
+    @pytest.mark.parametrize("grants", [[grant("lock.freeze")], [grant("lock.unfreeze")], [grant("lock.freeze"), grant("lock.unfreeze")],
+                                        [grant("lock.freeze", wearer=()), grant("lock.unfreeze"), grant("lock.extensions.edit")],
                                         [grant("lock.freeze", wearer=("view",)), grant("lock.unfreeze")], "odd", None])
-    def test_the_wearer_must_hold_both(self, grants) -> None:
+    def test_the_wearer_must_hold_all_three(self, grants) -> None:
         raw = self_lock(permissions={"grants": grants})
-        assert check_self_lock(raw, lock_id=LOCK) == SelfLockCheck.NO_PERMISSION and not (wearer_may(raw, "lock.freeze") and wearer_may(raw, "lock.unfreeze"))
+        assert check_self_lock(raw, lock_id=LOCK) == SelfLockCheck.NO_PERMISSION
+        assert not all(wearer_may(raw, r) for r in ("lock.freeze", "lock.unfreeze", "lock.extensions.edit"))
 
     def test_not_locked(self) -> None:
         assert check_self_lock(self_lock(status="unlocked"), lock_id=LOCK) == SelfLockCheck.NOT_LOCKED
@@ -152,6 +156,16 @@ class FlipTransport:
             self.lock["isFrozen"] = frozen
         return TransportResult(outcome=self.outcome, http_status=204)
 
+    def set_extensions(self, *, lock_id, body):
+        opening = next(e for e in body["extensions"] if e["slug"] == "temporary-opening")["config"]["openingTime"]
+        self.calls.append(("ext", opening))
+        outcome = self.ext_outcome
+        if outcome is TransportOutcome.OK:
+            next(e for e in self.lock["extensions"] if e["slug"] == "temporary-opening")["config"]["openingTime"] = opening
+        return TransportResult(outcome=outcome, http_status=201)
+
+    ext_outcome = TransportOutcome.OK
+
 
 def checker(core, lock, *, transport=None, halted=False, account=ME):
     transport = transport or FlipTransport(lock)
@@ -164,17 +178,19 @@ class TestTheTestLockCheck:
         lock = self_lock(isTestLock=True, isFrozen=False)
         check, transport = checker(core, lock)
         result = check.run(actor="owner", lock_id=LOCK, confirmed=True)
-        assert result.passed and transport.calls == [True, False] and lock["isFrozen"] is False
+        assert result.passed and transport.calls == [True, False, ("ext", 960), ("ext", 900)] and lock["isFrozen"] is False
+        assert lock["extensions"][0]["config"]["openingTime"] == 900
         assert get_single_account_check(core, "owner", ME) == NOW and get_single_account_check(core, "owner", "another-acct") is None
         with core.transaction() as tx:
             row = tx.fetch_one("SELECT outcome, steps_json FROM single_account_checks")
             event = tx.fetch_one("SELECT event_type FROM domain_events WHERE event_type = 'chaster_execution.single_account_checked'")
-        assert row["outcome"] == "passed" and len(json.loads(row["steps_json"])) == 5 and event is not None
+        assert row["outcome"] == "passed" and len(json.loads(row["steps_json"])) == 9 and event is not None
 
     @pytest.mark.parametrize("lock,kw,why", [
         (self_lock(isTestLock=False), {}, "not a test lock"),
         (self_lock(isTestLock=True, keyholder={"_id": "kh"}), {}, "not your own self-lock"),
-        (self_lock(isTestLock=True, permissions={"grants": []}), {}, "freeze AND unfreeze"),
+        (self_lock(isTestLock=True, permissions={"grants": []}), {}, "AND edit extensions"),
+        (self_lock(isTestLock=True, extensions=[]), {}, "hygiene opening"),
         (self_lock(isTestLock=True), {"halted": True}, "halt"),
         (self_lock(isTestLock=True), {"account": None}, "chaster connect"),
     ])
@@ -354,3 +370,23 @@ class TestTheSetupCheck:
         text = render_report(setup_report(cfg, core))
         assert "is not the connected account" in text
         return text
+
+
+class TestTheExtensionProof:
+    """D123: the check also edits the test lock's extensions through his own account."""
+
+    def test_chaster_refusing_the_extension_edit_fails_it(self, core) -> None:
+        lock = self_lock(isTestLock=True)
+        transport = FlipTransport(lock)
+        transport.ext_outcome = TransportOutcome.FORBIDDEN
+        check, _ = checker(core, lock, transport=transport)
+        result = check.run(actor="owner", lock_id=LOCK, confirmed=True)
+        assert result.outcome == "failed" and "cannot work" in result.detail and transport.calls == [True, False, ("ext", 960)]
+        assert get_single_account_check(core, "owner", ME) is None
+
+    def test_an_edit_that_does_not_show_fails_it(self, core) -> None:
+        lock = self_lock(isTestLock=True)
+        transport = FlipTransport(lock)
+        transport.set_extensions = lambda *, lock_id, body: TransportResult(outcome=TransportOutcome.OK, http_status=201)   # 201, ignored
+        check, _ = checker(core, lock, transport=transport)
+        assert "did not read as changed" in check.run(actor="owner", lock_id=LOCK, confirmed=True).detail

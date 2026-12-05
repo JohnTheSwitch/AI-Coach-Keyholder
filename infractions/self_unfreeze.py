@@ -26,10 +26,10 @@ from infractions.signals import InfractionSignals, SignalKind
 
 logger = logging.getLogger("ai_coach_keyholder.infractions.self_unfreeze")
 
-__all__ = ["SelfUnfreezeWatch", "MATCH", "LOOK_BACK", "self_unfreezes"]
+__all__ = ["SelfUnfreezeWatch", "MATCH", "LOOK_BACK", "self_unfreezes", "entry_time"]
 
 MATCH = timedelta(minutes=5)          # a bot unfreeze this close to the entry is the bot's own
-LOOK_BACK = timedelta(days=14)        # how far back the bot's own actions are read
+LOOK_BACK = timedelta(days=366)       # how far back the bot's own actions are read (a lock frozen for weeks still counts as the bot's)
 _NOT_HIS = frozenset({"keyholder", "extension", "system", "admin", "bot"})
 
 DETAIL = "The lock was unfrozen in Chaster, and the bot did not unfreeze it."
@@ -37,7 +37,7 @@ WEARER_TEXT = ("Your lock was unfrozen in Chaster at {time}, and I did not do it
                "What happened?")
 
 
-def _entry_time(entry: dict) -> datetime | None:
+def entry_time(entry: dict) -> datetime | None:
     value = entry.get("createdAt")
     if not isinstance(value, str) or not value:
         return None
@@ -56,7 +56,7 @@ def self_unfreezes(history: list, bot_actions: list[tuple[datetime, str]]) -> li
         role = entry.get("role")
         if isinstance(role, str) and role.lower() in _NOT_HIS:
             continue
-        at = _entry_time(entry)
+        at = entry_time(entry)
         if at is None:
             continue
         prior = [(t, action) for t, action in bot_actions if t <= at]

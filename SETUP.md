@@ -77,24 +77,26 @@ With only your own account, skip steps 5 and 6 and follow "One Chaster account" 
 ### One Chaster account (instead of steps 5 and 6)
 
 The coach then acts through **your own** account on a lock you put on yourself (a self-lock, no keyholder) whose permissions let the wearer
-freeze and unfreeze. It holds you the same way, with a freeze; it never changes the time. What you give up: Chaster chat and the keyholder
-inbox (the coach talks on Discord only) and hosting other wearers. Because Chaster then shows *you* the unfreeze button too, an unfreeze the
-coach did not do is treated like tampering: you are asked about it, and an unexplained one counts as an incident.
+freeze, unfreeze and edit extensions. It holds you the same way, with a freeze, and sets the extensions as it needs; it never changes the
+time. What you give up: Chaster chat and the keyholder inbox (the coach talks on Discord only) and hosting other wearers. Because Chaster
+then lets *you* unfreeze and edit the extensions too, an unfreeze or an extension change the coach did not make is treated like tampering:
+you are asked about it, an unexplained one counts as an incident, and the coach puts its settings back.
 
 1. With your own account, create the developer application exactly as in step 5.1, and fill in the `.env` lines of step 5.2.
 2. In `.env`, add `CHASTER_SINGLE_ACCOUNT=true`. Leave `CHASTER_EXECUTION_KEYHOLDER_USER_ID` and `OWNER_CHASTER_ACCOUNT_ID` empty: they
    default to you. Set `RELEASE_LOCK_ID`, `PENALTY_FREEZE_LOCK_ID` and `EXEMPTION_LOCK_ID` to `auto`.
 3. Restart the bot, DM it `chaster connect` and log in with your own account.
-4. In Chaster, create a **test lock** for yourself and, in its permissions, allow the wearer to **freeze** and **unfreeze**. Clear the runtime
-   halt (step 8), then:
+4. In Chaster, create a **test lock** for yourself with the **hygiene opening** extension and, in its permissions, allow the wearer to
+   **freeze**, **unfreeze** and **edit extensions**. Clear the runtime halt (step 8), then:
 
    ```bash
    python -m cli single-account-check <test lock id> --owner-id <your OWNER_USER_ID> --yes
    ```
 
-   It freezes and unfreezes the test lock once, reads it back each time, and leaves it as it was. Until it has passed for your connected
+   It freezes and unfreezes the test lock once and changes the hygiene opening's length and back, reads it back each time, and leaves it
+   as it was (the late-relock penalty becomes 0, as the coach keeps it). Until it has passed for your connected
    account, the coach touches no lock (the bot's log and `python -m cli setup check` say so). Restart the bot afterwards, and end the test lock.
-5. Your real lock: a self-lock (not a test lock) with the same two permissions, the **hygiene opening** extension and a short timer. The coach
+5. Your real lock: a self-lock (not a test lock) with the same three permissions, the **hygiene opening** extension and a short timer. The coach
    recognises it by itself.
 
 ## 7. Trust domains

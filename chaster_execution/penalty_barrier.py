@@ -52,7 +52,7 @@ class PenaltyBarrierExecutor:
                  read_lock: Callable[[str], dict] | None, lock_id: str | None, resolver=None, single_account: bool = False) -> None:
         """`read_lock(lock_id)` returns the raw lock as the connected account sees it (GET /locks/{id}). `enabled` False is the dry run: the
         queue only logs what would happen. `single_account` (owner, 2026-12-05): the account wears the lock itself, so instead of the
-        keyholder role the read must confirm his self-lock whose permissions let the wearer freeze and unfreeze (chaster/self_lock.py)."""
+        keyholder role the read must confirm his self-lock whose permissions let the wearer freeze, unfreeze and edit extensions (chaster/self_lock.py)."""
         self._single = single_account
         self._core = core if core is not None else CoreDatabase(Path(db_path))
         # `resolver` (system/owner_lock.py, owner 2026-11-13): the owner's recognised lock instead of a fixed id; with none recognised, intents wait.
@@ -134,7 +134,7 @@ class PenaltyBarrierExecutor:
         if self._single:
             from chaster.self_lock import SelfLockCheck, check_self_lock
             if check_self_lock(raw, lock_id=self._lock_id) not in (SelfLockCheck.OK, SelfLockCheck.NOT_LOCKED):
-                return self._skip(intent_id, now, "not his self-lock with the wearer's freeze and unfreeze permissions: enforced by the "
+                return self._skip(intent_id, now, "not his self-lock with the wearer's freeze, unfreeze and extension permissions: enforced by the "
                                                   "redemption hold only")
         elif role != "keyholder":
             return self._skip(intent_id, now, "the account is not this lock's keyholder: enforced by the redemption hold only")

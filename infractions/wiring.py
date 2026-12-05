@@ -28,6 +28,7 @@ from infractions.health_claims import EmergencyWatch
 from infractions.judge import ExplanationJudge
 from infractions.hygiene import HygieneWatch, OpeningNotAvailable
 from infractions.lock_claims import LockClaimWatch
+from infractions.self_extension_edit import SelfExtensionEditWatch
 from infractions.self_unfreeze import SelfUnfreezeWatch
 from infractions.signals import EVIDENCE, RULE_GROUPS, InfractionSignals, Signal, SignalKind
 from trust_manager.models import ConfirmationSource, CooperationAssessment, IncidentConfirmation
@@ -48,6 +49,7 @@ class DetectorWiring:
     lock_claims: LockClaimWatch | None = None
     emergencies: EmergencyWatch | None = None
     self_unfreeze: SelfUnfreezeWatch | None = None          # single-account mode (owner, 2026-12-05)
+    self_extension_edit: SelfExtensionEditWatch | None = None   # single-account mode (D123)
     interval_seconds: int = 120
     notes: list[str] = field(default_factory=list)
     core: CoreDatabase | None = None
@@ -64,7 +66,7 @@ class DetectorWiring:
     def run(self, now: datetime) -> list[str]:
         """One pass. Each step on its own, so one failure never silences the other, and a read problem is only reported."""
         problems: list[str] = []
-        for watch in (self.hygiene, self.lock_claims, self.emergencies, self.self_unfreeze):
+        for watch in (self.hygiene, self.lock_claims, self.emergencies, self.self_unfreeze, self.self_extension_edit):
             if watch is None:
                 continue
             try:
@@ -106,10 +108,10 @@ def overrun_signal(signals: InfractionSignals, *, trust_domain: str):
 
 
 def build_detectors(config, core: CoreDatabase, *, token_manager, lock_client, connections, vacation=None, complete=None, stayed_locked=None,
-                    lock_of=None, bot_actions=None) -> DetectorWiring:
+                    lock_of=None, bot_actions=None, first_seen=None, bot_extension_writes=None) -> DetectorWiring:
     """`complete(system_prompt, user_message) -> raw model text` judges the wearer's explanations; None: only health and safety answers are judged (by code).
     Single-account mode (CHASTER_SINGLE_ACCOUNT): `lock_of(now)` (his recognised lock) and `bot_actions(since)` (the bot's own freezes and
-    unfreezes) add the self-unfreeze watch."""
+    unfreezes) add the self-unfreeze watch; `first_seen(lock_id)` and `bot_extension_writes(since)` add the self-edit watch (D123)."""
     out = DetectorWiring(interval_seconds=max(60, int(getattr(config, "detector_poll_seconds", 120) or 120)), core=core)
     want_hygiene = bool(getattr(config, "enable_hygiene_watch", False))
     want_claims = bool(getattr(config, "enable_lock_claim_watch", False))
@@ -198,6 +200,14 @@ def build_detectors(config, core: CoreDatabase, *, token_manager, lock_client, c
             out.self_unfreeze = SelfUnfreezeWatch(user_id=account, trust_domain=honesty, signals=out.signals, lock_of=lock_of,
                                                   read_history=lock_history, bot_actions=bot_actions)
             out.notes.append("Self-unfreeze watch enabled: an unfreeze of his lock the bot did not do is asked about, then judged (SYSTEM_TAMPERING).")
+        if trust.get_domain_state(honesty) is None or lock_of is None or first_seen is None or bot_extension_writes is None:
+            out.notes.append("Single-account mode: the self-edit watch is NOT active: it needs the Trust domain "
+                             f"'{honesty}', the owner's recognised lock (lock ids `auto`) and the release engine.")
+        else:
+            out.self_extension_edit = SelfExtensionEditWatch(user_id=account, trust_domain=honesty, signals=out.signals, lock_of=lock_of,
+                                                             read_history=lock_history, first_seen=first_seen, bot_writes=bot_extension_writes)
+            out.notes.append("Self-edit watch enabled: an extension change on his lock the bot did not make is asked about, then judged "
+                             "(SYSTEM_TAMPERING); the extension guard puts its settings back.")
     return out
 
 

@@ -65,13 +65,17 @@ class ChasterHttpTransport:
         keyholder_user_id: str,
         clock: Clock,
         send: Callable[..., requests.Response] = send_with_ordered_headers,
+        journal: Callable[[str, "datetime"], None] | None = None,
     ) -> None:
+        """`journal(lock_id, at)` (D123, chaster_execution/extension_journal.py): records each extension edit before it is sent; when it
+        raises, nothing is sent (NOT_SENT)."""
         if not keyholder_user_id or not keyholder_user_id.strip():
             raise ValueError("keyholder_user_id must be non-empty")
         self._tokens = token_manager
         self._keyholder_user_id = keyholder_user_id
         self._clock = clock
         self._send = send            # injectable so tests never touch the network
+        self._journal = journal
 
     def remove_remaining_time(self, *, lock_id: str, seconds: int) -> TransportResult:
         """Owner, 2026-11-28: the pick-up timer to 0. Always a negative duration; nothing here can add time."""
@@ -95,6 +99,12 @@ class ChasterHttpTransport:
         if (not isinstance(lock_id, str) or not _LOCK_ID.match(lock_id) or not isinstance(body, dict)
                 or set(body) != {"extensions"} or not isinstance(body["extensions"], list) or not body["extensions"]):
             return TransportResult(outcome=TransportOutcome.NOT_SENT)
+        if self._journal is not None:
+            try:
+                self._journal(lock_id, self._clock.now())
+            except Exception:
+                logger.exception("The extension edit could not be journaled, so it was not sent.")
+                return TransportResult(outcome=TransportOutcome.NOT_SENT)
         return self._post(lock_id, "extensions", body, ok=(200, 201, 204))
 
     def _post(self, lock_id: str, endpoint: str, body: dict, *, ok: tuple[int, ...] = (204,)) -> TransportResult:

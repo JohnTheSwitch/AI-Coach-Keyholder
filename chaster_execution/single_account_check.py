@@ -1,7 +1,7 @@
 """
 chaster_execution/single_account_check.py
 
-Single-account mode (owner, 2026-12-05, "Own account + permissions"). Whether Chaster lets a WEARER's own token freeze and unfreeze his
+Single-account mode (owner, 2026-12-05, "Own account + permissions"). Whether Chaster lets a WEARER's own token freeze, unfreeze and edit the extensions of his
 self-lock when the lock's permission contract allows it has not been tried on the real API (only keyholder freezes were, 2026-11-04). So
 before the bot acts on a lock through the wearer's own account, this check must pass once on a TEST lock (operator-only:
 `python -m cli single-account-check <test lock id> --owner-id <id> --yes`). Until a check has passed for the connected Chaster account, the
@@ -10,11 +10,14 @@ bot's lock actions stay off in single-account mode (system/single_account.py): t
 The check, in order (the first failure ends it; every run writes one `single_account_checks` row, migration 113, and one event):
   1. owner and --yes, like `freeze-lock`; 2. the runtime halt is clear (an unreadable control counts as halted);
   3. the connected account is known (its Chaster account id);
-  4. a fresh read shows a TEST lock (`isTestLock` true), worn by this account with no keyholder, whose contract lets the wearer freeze AND
-     unfreeze, locked, with a known frozen state;
+  4. a fresh read shows a TEST lock (`isTestLock` true), worn by this account with no keyholder, whose contract lets the wearer freeze,
+     unfreeze AND edit extensions (D123), locked, with a known frozen state and the hygiene opening extension;
   5. it flips the frozen state and reads it back, then flips it back and reads it back. Each call must answer OK and each read must show
      the new state. The lock ends as it started; an ambiguous answer stops the check and says to look at the test lock in Chaster.
-It only ever freezes or unfreezes, and only that one test lock. Real locks are never touched here.
+  6. D123 (owner, 2026-12-05: "When it is a self lock, the system has to be able to change the extensions how it needs"): the same for the
+     extensions: the hygiene opening's length one minute longer, read back, then back to what it was, read back (the late-relock penalty
+     becomes 0, as the coach always keeps it).
+It only ever freezes, unfreezes or edits the hygiene opening's length, and only on that one test lock. Real locks are never touched here.
 
 Read APIs (other modules use these only through the composition layer):
   `get_single_account_check(core, account_user_id, chaster_account_id)`: the newest passed check for that pair, or None.
@@ -98,13 +101,17 @@ class SingleAccountCheck:
         if shape == SelfLockCheck.NOT_SELF_LOCK:
             return end("refused", "this lock is not your own self-lock (it must be worn by the connected account, with no keyholder)")
         if shape == SelfLockCheck.NO_PERMISSION:
-            return end("refused", "the lock's permissions do not let the wearer freeze AND unfreeze: set them in the lock's permissions")
+            return end("refused", "the lock's permissions do not let the wearer freeze, unfreeze AND edit extensions: set them in the lock's "
+                                  "permissions")
         if shape == SelfLockCheck.NOT_LOCKED:
             return end("refused", "the lock is not locked")
         start = raw.get("isFrozen")
         if not isinstance(start, bool):
             return end("refused", "the lock's frozen state is unknown")
-        steps.append(f"read: test self-lock, permissions ok, {'frozen' if start else 'not frozen'}")
+        opening, why = _opening_time(raw)
+        if opening is None:
+            return end("refused", why)
+        steps.append(f"read: test self-lock, permissions ok, {'frozen' if start else 'not frozen'}, hygiene opening {opening} s")
         for target in (not start, start):
             word = "freeze" if target else "unfreeze"
             if self._halted():
@@ -125,8 +132,30 @@ class SingleAccountCheck:
             steps.append(f"read: {'frozen' if seen is True else 'not frozen' if seen is False else 'unknown'}")
             if seen is not target:
                 return end("failed", f"after the {word} the lock did not read as {'frozen' if target else 'not frozen'}; check the test lock in Chaster")
-        return end("passed", "Chaster lets your own account freeze and unfreeze your self-lock. Restart the bot: lock actions are now on in "
-                             "single-account mode (still under the runtime halt).")
+        for target in (opening + 60, opening):
+            if self._halted():
+                return end("failed", "the runtime halt came on before the extension edit; check the test lock in Chaster")
+            current, why = self._lock(lock_id)
+            plan = _opening_plan(current, target)
+            if isinstance(plan, str):
+                return end("failed", f"the extension edit could not be prepared ({plan}); check the test lock in Chaster")
+            try:
+                outcome = self._transport.set_extensions(lock_id=lock_id, body=plan.body).outcome
+            except Exception:
+                logger.exception("The single-account check's extension edit raised.")
+                outcome = TransportOutcome.UNKNOWN
+            steps.append(f"extensions (opening {target} s): {outcome.value}")
+            if outcome is not TransportOutcome.OK:
+                hint = (" Chaster did not allow it for the wearer's own account: single-account mode cannot work with this lock." if outcome in
+                        (TransportOutcome.FORBIDDEN, TransportOutcome.NOT_ELIGIBLE) else " Check the test lock in Chaster.")
+                return end("failed", f"the extension edit answered {outcome.value}.{hint}")
+            after, _why = self._lock(lock_id)
+            seen = _opening_time(after)[0] if after is not None else None
+            steps.append(f"read: opening {seen if seen is not None else 'unknown'} s")
+            if seen != target:
+                return end("failed", "after the extension edit the hygiene opening did not read as changed; check the test lock in Chaster")
+        return end("passed", "Chaster lets your own account freeze, unfreeze and edit the extensions of your self-lock. Restart the bot: lock "
+                             "actions are now on in single-account mode (still under the runtime halt).")
 
     def _halted(self) -> bool:
         try:
@@ -156,6 +185,31 @@ class SingleAccountCheck:
                                         payload={"check_id": row_id, "outcome": result.outcome, "lock_id": lock_id[:64]}, occurred_at=now))
 
         apply_transition(self._core, write=write, events=events)
+
+
+def _opening_time(raw) -> tuple[int | None, str]:
+    """The hygiene opening's `openingTime` (seconds) on a lock body, or None and why."""
+    from chaster.extension_config import parse_lock_configuration
+    config = parse_lock_configuration(raw)
+    extension = config.extension("temporary-opening") if config is not None else None
+    if extension is None:
+        return None, "the test lock needs the hygiene opening extension (the check edits its length): add it in Chaster"
+    value = extension.config.get("openingTime")
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return None, "the hygiene opening's length could not be read"
+    return value, ""
+
+
+def _opening_plan(raw, seconds: int):
+    """The complete extension list with only the hygiene opening's length changed (chaster/extension_plan.py), or why not."""
+    from chaster.extension_config import parse_lock_configuration
+    from chaster.extension_plan import plan_opening_settings
+    config = parse_lock_configuration(raw)
+    extension = config.extension("temporary-opening") if config is not None else None
+    if extension is None:
+        return "no hygiene opening"
+    plan = plan_opening_settings(config, opening_seconds=seconds, regularity=extension.regularity)
+    return plan.refusal or plan
 
 
 def get_single_account_check(core: CoreDatabase, account_user_id: str | None, chaster_account_id: str | None) -> datetime | None:

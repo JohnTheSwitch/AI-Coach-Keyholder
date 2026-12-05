@@ -134,6 +134,7 @@ def build_review_consent_dm(config, core, *, token_manager, lock_client, connect
     from chaster.extension_config import LockConfigurationReader
     from chaster.lock_directory import LockDirectory
     from chaster_execution.control import ExecutionControl
+    from chaster_execution.extension_journal import ExtensionJournal
     from chaster_execution.transport import ChasterHttpTransport
 
     account = getattr(config, "chaster_execution_keyholder_user_id", None)
@@ -144,7 +145,7 @@ def build_review_consent_dm(config, core, *, token_manager, lock_client, connect
     service = ExtensionReviewService(
         config.db_path, core=core, control=ExecutionControl(config.db_path, core=core),
         reader=LockConfigurationReader(token_manager=token_manager, lock_client=lock_client),
-        transport=ChasterHttpTransport(token_manager=token_manager, keyholder_user_id=account, clock=clock),
+        transport=ChasterHttpTransport(token_manager=token_manager, keyholder_user_id=account, clock=clock, journal=ExtensionJournal(core)),
         owner_user_id=owner, account_user_id=account, clock=clock, consents=ledger)
     directory = LockDirectory(token_manager=token_manager, lock_client=lock_client, connections=connections)
 

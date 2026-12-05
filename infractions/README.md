@@ -150,3 +150,14 @@ Single-account mode only. The wearer's lock lets him freeze and unfreeze, so `se
 one SELF_UNFREEZE signal (rule group SYSTEM_TAMPERING, minor evidence) per `lock_unfrozen` entry that came after the bot's own freeze, with no
 unfreeze by the bot within 5 minutes and not marked as a keyholder's, an extension's or the system's. He is asked first, like every detector
 finding; health or safety clears it, an approved exemption or vacation excuses it.
+
+
+## Self-made extension changes (D123, owner 2026-12-05: "Finding + put back"; migration 114)
+
+Single-account mode only. His self-lock lets the wearer edit extensions (the bot needs that to set them), so `self_extension_edit.py` reads
+the lock's Chaster history and raises one SELF_EXTENSION_EDIT signal (SYSTEM_TAMPERING, minor evidence) per `extension_enabled`,
+`extension_updated` or `extension_disabled` entry after the bot first saw the lock that no edit of the bot's explains (the bot journals each
+edit before sending it; an entry from 5 minutes after one down to 1 minute before it is the bot's). A change he made just before the extension
+guard put it back still counts. The guard restores what the coach enforces.
+
+Also (2026-12-05): the self-unfreeze watch reads the bot's own freezes a year back (was 14 days), so a lock frozen for weeks stays the bot's.

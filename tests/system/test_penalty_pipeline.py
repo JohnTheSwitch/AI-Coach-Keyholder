@@ -416,7 +416,7 @@ class TestHisOwnSelfLock:
 
     def test_his_self_lock_is_frozen(self, tmp_path) -> None:
         w = World(tmp_path, role="wearer", single=True)
-        self._self_lock(w, ["lock.freeze", "lock.unfreeze"])
+        self._self_lock(w, ["lock.freeze", "lock.unfreeze", "lock.extensions.edit"])
         w.open_window()
         assert w.transport.calls == [(LOCK, True)] and w.intents() == [("freeze", "window_started", "executed")]
 

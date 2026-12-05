@@ -187,9 +187,16 @@ def build_extension_guard(config, core, *, notifications, token_manager, lock_cl
 
     return ExtensionGuard(config.db_path, core=core, control=_WithGlobalHalt(ExecutionControl(config.db_path, core=core), halt_source),
                           reader=LockConfigurationReader(token_manager=token_manager, lock_client=lock_client),
-                          transport=ChasterHttpTransport(token_manager=token_manager, keyholder_user_id=account, clock=source),
+                          transport=ChasterHttpTransport(token_manager=token_manager, keyholder_user_id=account, clock=source,
+                                                         journal=_extension_journal(core)),
                           account_user_id=account, list_lock_ids=list_lock_ids, notify=notify, owner_lock_id=owner_lock_id,
                           hygiene_score=hygiene_score)
+
+
+def _extension_journal(core):
+    """D123: every extension edit the bot sends is recorded first (chaster_execution/extension_journal.py)."""
+    from chaster_execution.extension_journal import ExtensionJournal
+    return ExtensionJournal(core)
 
 
 def _owner_lock_resolver(config, core, *, kh_tokens, lock_client, notifications, clock, out):
@@ -232,7 +239,8 @@ def build_exemption_opening(config, core, *, token_manager, lock_client, halt_so
     source = clock or SystemClock()
     return ExemptionOpening(lock_id=None if resolver else lock_id, resolver=resolver, account_user_id=account, control=_WithGlobalHalt(ExecutionControl(config.db_path, core=core), halt_source),
                             reader=LockConfigurationReader(token_manager=token_manager, lock_client=lock_client),
-                            transport=ChasterHttpTransport(token_manager=token_manager, keyholder_user_id=account, clock=source),
+                            transport=ChasterHttpTransport(token_manager=token_manager, keyholder_user_id=account, clock=source,
+                                                           journal=_extension_journal(core)),
                             token_manager=token_manager, lock_client=lock_client, send=send_with_ordered_headers, clock=source)
 
 
@@ -257,7 +265,8 @@ def build_tenant_exemption_opening(cfg, core, *, token_manager, lock_client, loc
     return ExemptionOpening(lock_id=None, resolver=_TenantLock(), account_user_id=account,
                             control=_WithGlobalHalt(ExecutionControl(cfg.db_path, core=core), halt_source),
                             reader=LockConfigurationReader(token_manager=token_manager, lock_client=lock_client),
-                            transport=ChasterHttpTransport(token_manager=token_manager, keyholder_user_id=account, clock=source),
+                            transport=ChasterHttpTransport(token_manager=token_manager, keyholder_user_id=account, clock=source,
+                                                           journal=_extension_journal(core)),
                             token_manager=token_manager, lock_client=lock_client, send=send_with_ordered_headers, clock=source)
 
 

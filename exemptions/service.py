@@ -156,6 +156,12 @@ def _hours(value: int) -> str:
     return f"{value // 24} day{'s' if value >= 48 else ''}" if value >= 24 else f"{value} hours"
 
 
+def _length_buttons(exemption_id: str, pick: int | None) -> tuple[ActionSpec, ...]:
+    """D123: the length buttons; the judge's pick (if any) is the highlighted one."""
+    return tuple(ActionSpec(action_id=f"exemption:h{hours}:{exemption_id}", label=_hours(hours), style="primary" if hours == pick else "secondary")
+                 for hours in DURATIONS)
+
+
 def _length(row) -> str:
     return f"{row['minutes']} minutes" if row["minutes"] else _hours(row["hours"])
 
@@ -283,8 +289,9 @@ class ExemptionService:
             return self._running_card(ident)
         if health:
             decision("exemptions", "Exemption asked for with a clear health reason: the category is Health without asking.", exemption_id=ident)
-            return OutgoingMessage(text=f"That's a health need, so no need to pick what it's for. How long do you need? {SAFETY_LINE}",
-                                   actions=tuple(ActionSpec(action_id=f"exemption:h{hours}:{ident}", label=_hours(hours)) for hours in DURATIONS))
+            pick = self._pick(ident, "health", said, now)
+            return OutgoingMessage(text=f"That's a health need, so no need to pick what it's for. How long do you need?{self._pick_line(pick)} "
+                                        f"{SAFETY_LINE}", actions=_length_buttons(ident, pick))
         ask = "Of course. Pick what it's for and how long; I'll go by what you already told me." if said else "Of course. What is it for?"
         return OutgoingMessage(text=f"{ask} {SAFETY_LINE}",
                                actions=tuple(ActionSpec(action_id=f"exemption:cat_{code}:{ident}", label=label) for code, label in CATEGORIES.items()))
@@ -464,13 +471,24 @@ class ExemptionService:
         if code not in CATEGORIES:
             return OutgoingMessage(text="That isn't one of the options.")
 
-        def write(tx: Transaction, _s: object) -> bool:
-            return tx.execute("UPDATE wear_exemptions SET category = ? WHERE id = ? AND user_id = ? AND status = 'draft'", (code, exemption_id, user_id)).rowcount == 1
+        def write(tx: Transaction, _s: object) -> str | None:
+            """The reason so far ("" when none), or None when the request is no longer open."""
+            if tx.execute("UPDATE wear_exemptions SET category = ? WHERE id = ? AND user_id = ? AND status = 'draft'", (code, exemption_id, user_id)).rowcount != 1:
+                return None
+            row = tx.fetch_one("SELECT reason FROM wear_exemptions WHERE id = ?", (exemption_id,))
+            if self._judge is not None and not row["reason"]:
+                tx.execute("UPDATE wear_exemptions SET reason_asked_at = ? WHERE id = ?", (_iso(now), exemption_id))
+            return row["reason"] or ""
 
-        if not apply_transition(self._core, write=write):
+        reason = apply_transition(self._core, write=write)
+        if reason is None:
             return self._no_longer_open(user_id, exemption_id)
-        return OutgoingMessage(text="How long do you need?",
-                               actions=tuple(ActionSpec(action_id=f"exemption:h{hours}:{exemption_id}", label=_hours(hours)) for hours in DURATIONS))
+        if self._judge is not None and not reason:
+            # D123 (owner, 2026-12-05, "Reason first"): the judge needs the reason to suggest a length, so it is asked before the length.
+            decision("exemptions", "Exemption asked for: the reason comes before the length.", exemption_id=exemption_id)
+            return OutgoingMessage(text=REASON_QUESTION)
+        pick = self._pick(exemption_id, code, reason, now)
+        return OutgoingMessage(text=f"How long do you need?{self._pick_line(pick)}", actions=_length_buttons(exemption_id, pick))
 
     def choose_hours(self, user_id: str, exemption_id: str, hours: int, now: datetime) -> OutgoingMessage:
         if hours not in DURATIONS:
@@ -529,14 +547,41 @@ class ExemptionService:
             if row is None:
                 return None
             reason = words if row["follow_up"] is None else f"{row['reason'] or ''}\n---\n{words}"
+            if row["hours"] is None and row["minutes"] is None and row["kind"] == "exemption":
+                # D123, "Reason first": the reason is kept and the length comes next (its press sends it to the judge).
+                tx.execute("UPDATE wear_exemptions SET reason = ?, reason_asked_at = NULL WHERE id = ?", (reason, row["id"]))
+                return ("length", row["id"], row["category"], reason)
             tx.execute("UPDATE wear_exemptions SET reason = ?, status = 'requested', requested_at = ? WHERE id = ?", (reason, _iso(now), row["id"]))
-            return row["id"]
+            return ("rule", row["id"], None, None)
 
-        ident = apply_transition(self._core, write=write)
-        if ident is None:
+        step = apply_transition(self._core, write=write)
+        if step is None:
             return None
+        what, ident, category, reason = step
+        if what == "length":
+            pick = self._pick(ident, category, reason, now)
+            return OutgoingMessage(text=f"How long do you need?{self._pick_line(pick)}", actions=_length_buttons(ident, pick))
         text_out, actions = self._rule(ident, now)
         return OutgoingMessage(text=text_out, actions=actions)
+
+    def _pick(self, exemption_id: str, category: str | None, reason: str | None, now: datetime) -> int | None:
+        """D123: the judge's suggested length for the buttons, or None. Never a ruling: any length can be pressed. A health or safety need
+        gets plain buttons at once: it never waits for a model."""
+        from infractions.judge import is_health_or_safety
+        if self._judge is None or not reason or not hasattr(self._judge, "suggest_hours") or category == "health" or is_health_or_safety(reason):
+            return None
+        try:
+            pick = self._judge.suggest_hours(what=f"an exemption ({CATEGORIES.get(category or '', 'something else')})", reason=reason, options=DURATIONS)
+        except Exception:
+            logger.exception("The judge's length suggestion failed; the buttons stay plain.")
+            return None
+        if pick is not None:
+            decision("exemptions", "The judge suggested a length (only highlighted; any length can be pressed).", exemption_id=exemption_id, hours=pick)
+        return pick
+
+    @staticmethod
+    def _pick_line(pick: int | None) -> str:
+        return f" From what you told me, I'd say {_hours(pick)} (highlighted); pick what you need." if pick is not None else ""
 
     def void_decline(self, exemption_id: str, *, reason: str, now: datetime) -> bool:
         """Owner, 2026-12-01 (claude_ops `exemption-void`): a judge's decline that rested on a system error (live: a confession glued onto the

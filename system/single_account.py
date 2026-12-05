@@ -8,9 +8,10 @@ How it differs from the usual two accounts (his own, wearing; the coach's, holdi
 
 - One Chaster account, his own, connected with `chaster connect`. The bot acts through it. CHASTER_EXECUTION_KEYHOLDER_USER_ID defaults to
   OWNER_USER_ID and OWNER_CHASTER_ACCOUNT_ID to the connected account.
-- His lock is a SELF-lock whose permissions let the wearer freeze and unfreeze (chaster/self_lock.py). The bot freezes it, keeps it frozen
+- His lock is a SELF-lock whose permissions let the wearer freeze, unfreeze and edit extensions (chaster/self_lock.py). The bot freezes it, keeps it frozen
   and unfreezes it for a release, exactly as it does with a keyholder lock; the timer to 0 stays keyholder-only (he sets a short timer).
-- He can unfreeze himself in the Chaster app, so an unfreeze the bot did not do is a detector finding (infractions/self_unfreeze.py).
+- He can unfreeze himself and edit the extensions in the Chaster app, so an unfreeze or an extension change the bot did not make is a
+  detector finding (infractions/self_unfreeze.py, infractions/self_extension_edit.py); the extension guard puts its settings back.
 - No Chaster chat, keyholder inbox, keyholder activity watch or other wearers: each needs the coach's own account. Discord only.
 - Fail closed: lock actions (the barrier, the penalty barrier, the extension guard, exemption openings) stay OFF until
   `python -m cli single-account-check <test lock id>` has passed for the connected account (chaster_execution/single_account_check.py),
@@ -22,7 +23,7 @@ returns the lines to log.
 
 from __future__ import annotations
 
-__all__ = ["apply", "bot_lock_actions", "CHECK_COMMAND"]
+__all__ = ["apply", "bot_lock_actions", "bot_extension_writes", "CHECK_COMMAND"]
 
 CHECK_COMMAND = "python -m cli single-account-check <test lock id> --owner-id <OWNER_USER_ID> --yes"
 
@@ -79,3 +80,9 @@ def bot_lock_actions(core):
     reached through this wiring layer)."""
     from chaster_execution.single_account_check import get_bot_lock_actions
     return lambda since: get_bot_lock_actions(core, since)
+
+
+def bot_extension_writes(core):
+    """D123: `since -> [time]`: when the bot itself sent an extension edit (chaster_execution/extension_journal.py), for the self-edit watch."""
+    from chaster_execution.extension_journal import get_bot_extension_writes
+    return lambda since: get_bot_extension_writes(core, since)
