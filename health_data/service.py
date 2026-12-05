@@ -301,6 +301,15 @@ class HealthData:
 
     # ------------------------------------------------------------------ reads
 
+    def get_last_delivery_at(self) -> datetime | None:
+        """Read-only (D112): when the export last delivered anything (a screenshot's own row does not count), or None."""
+        from infrastructure.time_format import parse_iso
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT MAX(at) AS at FROM (SELECT received_at AS at FROM health_sleep WHERE user_id = ? "
+                               "AND COALESCE(source, '') NOT LIKE 'Apple Sleep Score%' UNION ALL SELECT received_at FROM health_workouts "
+                               "WHERE user_id = ?)", (self.user_id, self.user_id))
+        return parse_iso(row["at"]) if row is not None and row["at"] else None
+
     def get_sleep_hours(self, night_date: date) -> float | None:
         """Read-only: hours asleep in the night that ended on `night_date` (local), or None when nothing arrived."""
         with self._core.transaction() as tx:

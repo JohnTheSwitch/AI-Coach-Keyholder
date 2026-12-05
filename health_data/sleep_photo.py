@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from typing import Callable
 
 from infrastructure.database import Database as CoreDatabase
@@ -101,6 +101,12 @@ def duration_hours(text: object) -> float | None:
 
 
 EXPORT_WAIT = time(10, 30)        # owner, 2026-12-05: the export from home only; nothing by then and the screenshot is asked for
+EXPORT_FRESH = timedelta(hours=6)  # D112, owner 2026-12-05 ("pause this ... just use the photo sending"): the export counts as running only
+                                   # when it delivered this recently (hourly syncs at home); otherwise the morning question as before
+
+
+def export_running(receiver_on: bool, last_delivery: datetime | None, now: datetime) -> bool:
+    return receiver_on and last_delivery is not None and now - last_delivery <= EXPORT_FRESH
 
 
 def screenshot_needed(now: datetime, *, zone, export_running: bool, hours_of: Callable[[date], float | None]) -> bool:

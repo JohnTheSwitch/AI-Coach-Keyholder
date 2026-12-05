@@ -1703,10 +1703,12 @@ def main() -> None:
             from health_data.sleep_photo import SleepPhoto
             from system.sleep_photo_wiring import SLEEP_PHOTO_MODEL, ollama_reader
             from zoneinfo import ZoneInfo as _Zone
-            from health_data.sleep_photo import screenshot_needed
+            from health_data.sleep_photo import export_running, screenshot_needed
 
             def _ask_for_screenshot(b=bot, h=health, zone=_Zone(config.app_timezone)):
-                return screenshot_needed(clock.now(), zone=zone, export_running=b.health_receiver is not None, hours_of=h.get_sleep_hours)
+                now = clock.now()      # D112: only an export that is actually delivering replaces the morning question
+                running = export_running(b.health_receiver is not None, h.get_last_delivery_at(), now)
+                return screenshot_needed(now, zone=zone, export_running=running, hours_of=h.get_sleep_hours)
             sleep_photo = SleepPhoto(core, health, read=ollama_reader(config.ollama_host, SLEEP_PHOTO_MODEL),
                                      today=obedience._ports.today, active=_ask_for_screenshot)
             application_service.sleep_photo = sleep_photo

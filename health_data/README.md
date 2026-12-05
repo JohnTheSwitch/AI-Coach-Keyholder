@@ -41,3 +41,9 @@ Owner, 2026-12-01: Apple Health through the iPhone app **Health Auto Export** (R
   Entries in an unknown shape are skipped and their field names (never values) logged.
 - A screenshot question still waiting for quiet hours to end is withdrawn when the night's score or the export arrives first
   (`notifications.queue.withdraw_in_transaction`; live: the 09:14 screenshot, then the 00:05 question at 10:01).
+
+## Paused export: the screenshot again (owner, 2026-12-05, D112)
+
+"Let's pause this for the time being and just use the photo sending": the phone's uploads stopped reaching the PC. The export counts as
+running only when it delivered within the last 6 hours (`export_running`, `HealthData.get_last_delivery_at`; a screenshot's own row is not a
+delivery). Otherwise the morning question goes out as before, whether or not the receiver listens. A working export takes over by itself.

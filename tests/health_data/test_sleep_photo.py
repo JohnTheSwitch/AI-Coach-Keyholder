@@ -132,3 +132,17 @@ def test_a_question_still_waiting_is_taken_back_when_the_answer_comes_first(core
     night = {"date": "x", "totalSleep": 7.0, "sleepStart": "2026-12-03 23:00:00 +0100", "sleepEnd": "2026-12-04 06:00:00 +0100"}
     health.ingest({"data": {"metrics": [{"name": "sleep_analysis", "data": [night]}]}}, NOW + timedelta(days=1))
     assert waiting() == []                                                       # the export brought the night
+
+
+def test_only_an_export_that_is_delivering_replaces_the_morning_question(core) -> None:  # noqa: F811
+    """D112 (owner, 2026-12-05: "pause this ... just use the photo sending"): the receiver alone is not enough."""
+    from health_data.sleep_photo import export_running
+    photo, health = _photo(core, {})
+    assert health.get_last_delivery_at() is None and not export_running(True, None, NOW)
+    health.record_apple_score(_today(NOW), 71, asleep_hours=None, sleep_start=None, now=NOW)
+    assert health.get_last_delivery_at() is None                               # a screenshot is not a delivery
+    night = {"date": "x", "totalSleep": 7.0, "sleepStart": "2026-12-01 23:00:00 +0100", "sleepEnd": "2026-12-02 06:00:00 +0100"}
+    health.ingest({"data": {"metrics": [{"name": "sleep_analysis", "data": [night]}]}}, NOW)
+    last = health.get_last_delivery_at()
+    assert last == NOW and export_running(True, last, NOW + timedelta(hours=5))
+    assert not export_running(True, last, NOW + timedelta(hours=7)) and not export_running(False, last, NOW)
