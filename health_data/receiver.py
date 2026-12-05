@@ -136,8 +136,23 @@ class HealthReceiver:
             logger.warning("A health post was refused: missing or wrong token.")
             return web.json_response({"error": "unauthorized"}, status=401)
         try:
-            payload = await request.json()
+            body = await request.read()
+        except web.HTTPRequestEntityTooLarge:
+            # Live, 2026-12-05: unsummarized exports with every metric selected went over MAX_BODY and were answered "not JSON".
+            logger.warning("A health post was too large (over %d MB): select only Sleep Analysis, or keep Summarize Data on.", MAX_BODY // 2**20)
+            return web.json_response({"error": "too large: export only Sleep Analysis"}, status=413)
         except Exception:
+            return web.json_response({"error": "unreadable body"}, status=400)
+        try:
+            import json
+            payload = json.loads(body.decode("utf-8-sig"))
+        except Exception:
+            # Live, 2026-12-05 10:14: posts refused as "not JSON" with nothing to go on. The shape only, never the content.
+            first = body[:1]
+            kind = ("empty" if not body else "gzip" if body[:2] == b"\x1f\x8b" else "zip" if body[:2] == b"PK" else
+                    "text starting with a letter" if first.isalpha() else f"starting with {first!r}")
+            logger.warning("A health post was not JSON: content type %s, %d bytes, %s.",
+                           (request.content_type or "none")[:60], len(body), kind)
             return web.json_response({"error": "not JSON"}, status=400)
         try:
             counts = await self._on_payload(payload)

@@ -94,6 +94,12 @@ def enqueue_in_transaction(tx: Transaction, *, user_id: str, kind: str, dedupe_k
     return cursor.rowcount == 1
 
 
+def withdraw_in_transaction(tx: Transaction, dedupe_key: str) -> bool:
+    """Live, 2026-12-05: a question held for quiet hours went out after he had already answered it. A notice still waiting (never claimed or
+    tried) whose point has passed is taken back; True when one was."""
+    return tx.execute("DELETE FROM notifications WHERE dedupe_key = ? AND status = 'pending' AND attempts = 0", (dedupe_key,)).rowcount > 0
+
+
 class NotificationQueue:
     def __init__(self, db_path: str | Path | None = None, *, core: CoreDatabase | None = None) -> None:
         self._core = core if core is not None else CoreDatabase(Path(db_path))

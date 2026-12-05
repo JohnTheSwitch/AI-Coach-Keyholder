@@ -28,6 +28,16 @@ Owner, 2026-12-01: Apple Health through the iPhone app **Health Auto Export** (R
    through Windows Firewall on port 8790 for Private networks, and allow Health Auto Export "Local Network" access on the iPhone.
    (Or Tailscale on the PC and the iPhone, same account: then it works away from home too.)
 2. `py -m cli health-token --owner-id <OWNER_USER_ID>` shows the URL and the header (a secret: for the owner's eyes).
-3. In Health Auto Export: Automations, new **REST API** automation: that URL; Data Type **Health Metrics** with only **Sleep Analysis**,
-   plus **Workouts**; Export Format **JSON**, Export Version **2**, **Summarize Data on**; HTTP header `Authorization` = `Bearer <token>`;
+3. In Health Auto Export: Automations, new **REST API** automation: that URL; Data Type **Health Metrics** with only **Sleep Analysis**
+   (a second automation, duplicated, for **Workouts**: one data type each); Export Format **JSON**, Export Version **2**, **Summarize Data
+   off** (D111: each sleep stage separately, so a nap is never counted into the night; summarized days are still read); HTTP header `Authorization` = `Bearer <token>`;
    Date Range: since the last sync (or the last 7 days); a sync every few hours.
+
+## Naps and stale questions (2026-12-05, D111)
+
+- The first real export (summarized) counted a 17:14 nap into the next night: bedtime 17:14, its hours added. With Summarize Data off,
+  stage entries are grouped into sessions (a gap over 90 min splits), and each morning keeps its longest session with at least 2 h asleep
+  as the night. The oldest session of a post is left out when later ones exist (the date range may cut it; an earlier post brought it).
+  Entries in an unknown shape are skipped and their field names (never values) logged.
+- A screenshot question still waiting for quiet hours to end is withdrawn when the night's score or the export arrives first
+  (`notifications.queue.withdraw_in_transaction`; live: the 09:14 screenshot, then the 00:05 question at 10:01).

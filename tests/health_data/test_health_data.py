@@ -145,3 +145,70 @@ def test_apple_score_entered_by_claude_is_the_nights_score_and_an_export_keeps_i
     if handler is not None:
         assert "76" not in handler({"night_date": "2026-12-06", "score": "88", "asleep_hours": "-", "sleep_start": "-"}, "r", NOW)
         assert get_sleep_score(core, "u", "2026-12-06", local) == 88
+
+
+class TestSleepStages:
+    """D111 (owner, 2026-12-05): with Summarize Data off, a nap is never the night and never adds to it."""
+
+    @staticmethod
+    def _seg(start, end, value):
+        return {"startDate": f"2026-12-{start} +0100", "endDate": f"2026-12-{end} +0100", "value": value, "qty": 0, "source": "Watch"}
+
+    def _post(self, core, segs):  # noqa: F811
+        h = HealthData(core, user_id="u", local_date=_local)
+        out = h.ingest({"data": {"metrics": [{"name": "sleep_analysis", "data": segs}]}}, datetime(2026, 12, 5, 10, tzinfo=timezone.utc))
+        return h, out
+
+    def test_the_night_is_the_longest_session_and_the_nap_is_left_out(self, core) -> None:  # noqa: F811
+        segs = [self._seg("03 22:30:00", "04 05:30:00", "Core"),                                      # Thursday night (oldest: dropped)
+                self._seg("04 17:14:00", "04 18:10:00", "Core"),                                      # the nap
+                self._seg("04 23:40:00", "05 03:00:00", "Core"), self._seg("05 03:00:00", "05 03:15:00", "Awake"),
+                self._seg("05 03:15:00", "05 05:00:00", "Deep"), self._seg("05 05:00:00", "05 07:00:00", "REM")]
+        h, out = self._post(core, segs)
+        assert out["nights"] == 1 and h.get_sleep_hours(date(2026, 12, 5)) == 7.08            # 23:40 -> 07:00 minus 15 min awake
+        assert h.get_sleep_hours(date(2026, 12, 4)) is None                                    # the cut-off oldest session is not stored
+
+    def test_an_unknown_shape_is_skipped_and_named(self, core) -> None:  # noqa: F811
+        h, out = self._post(core, [{"value": "Core", "from": "x"}])
+        assert out == {"nights": 0, "workouts": 0, "skipped": 1}
+
+
+def test_a_post_that_is_not_json_is_described_by_its_shape_only(caplog) -> None:
+    from aiohttp.test_utils import TestClient, TestServer
+
+    async def store(payload):
+        return {}
+    receiver = HealthReceiver(bind_host="127.0.0.1", token="t" * 40, on_payload=store)
+
+    async def run():
+        async with TestClient(TestServer(receiver.build_app())) as client:
+            r = await client.post("/health", data="date,sleep\nsecret-value,7", headers={"Authorization": "Bearer " + "t" * 40, "Content-Type": "text/csv"})
+            assert r.status == 400
+            ok = await client.post("/health", data=b"\xef\xbb\xbf{\"data\": {}}", headers={"Authorization": "Bearer " + "t" * 40})
+            assert ok.status == 200                                                   # a byte-order mark is fine
+    with caplog.at_level("WARNING", logger="ai_coach_keyholder.health_data"):
+        asyncio.run(run())
+    text = caplog.text
+    assert "text/csv" in text and "text starting with a letter" in text and "secret-value" not in text
+
+
+def test_a_post_over_the_limit_is_answered_too_large(caplog) -> None:
+    """Live, 2026-12-05: every metric unsummarized went over the limit and was answered "not JSON"."""
+    from aiohttp.test_utils import TestClient, TestServer
+    import health_data.receiver as r
+
+    async def store(payload):
+        return {}
+    receiver = HealthReceiver(bind_host="127.0.0.1", token="t" * 40, on_payload=store)
+    old, r.MAX_BODY = r.MAX_BODY, 1024
+
+    async def run():
+        async with TestClient(TestServer(receiver.build_app())) as client:
+            resp = await client.post("/health", data="{" + " " * 5000 + "}", headers={"Authorization": "Bearer " + "t" * 40})
+            assert resp.status == 413
+    try:
+        with caplog.at_level("WARNING", logger="ai_coach_keyholder.health_data"):
+            asyncio.run(run())
+    finally:
+        r.MAX_BODY = old
+    assert "too large" in caplog.text

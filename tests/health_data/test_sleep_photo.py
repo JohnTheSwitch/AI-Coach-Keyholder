@@ -117,3 +117,18 @@ def test_with_the_export_running_the_screenshot_is_asked_only_when_the_night_did
     assert not screenshot_needed(early, zone=zone, export_running=True, hours_of=none)       # still waiting for the export
     assert screenshot_needed(late, zone=zone, export_running=True, hours_of=none)            # it never came
     assert not screenshot_needed(late, zone=zone, export_running=True, hours_of=some)        # it came
+
+
+def test_a_question_still_waiting_is_taken_back_when_the_answer_comes_first(core) -> None:  # noqa: F811
+    """Live, 2026-12-05: the screenshot came at 09:14 in quiet hours; the 00:05 question still went out at 10:01."""
+    def waiting():
+        with core.transaction() as tx:
+            return [r["kind"] for r in tx.fetch_all("SELECT kind FROM notifications WHERE status = 'pending'")]
+    photo, health = _photo(core, {})
+    assert photo.ask_tick(NOW) and waiting() == ["sleep_photo"]
+    health.record_apple_score(_today(NOW), 71, asleep_hours=None, sleep_start=None, now=NOW, entered_by="read by the image model")
+    assert waiting() == []
+    photo.ask_tick(NOW + timedelta(days=1))                                      # the next day's question
+    night = {"date": "x", "totalSleep": 7.0, "sleepStart": "2026-12-03 23:00:00 +0100", "sleepEnd": "2026-12-04 06:00:00 +0100"}
+    health.ingest({"data": {"metrics": [{"name": "sleep_analysis", "data": [night]}]}}, NOW + timedelta(days=1))
+    assert waiting() == []                                                       # the export brought the night
