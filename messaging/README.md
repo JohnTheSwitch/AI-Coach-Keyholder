@@ -54,3 +54,19 @@ words, newest message's options only, 24 hours) is pressed through `ActionDispat
 anything else goes to `ApplicationService.handle_message_as` (onboarding, commands, check-in replies, conversation). Replies, notices
 (`notifications/delivery.py`) and check-in prompts (`bot/checkin_sender.chaster_send`) go to Chaster, buttons as numbered options.
 `handle_conversation_only` remains for callers that only chat.
+
+## Pictures and whole replies in Chaster chat (D117, owner 2026-12-05)
+
+"If it needs to send chart and chaster doesn't support that, let it send as a picture": Chaster chat takes image attachments (API 0.35.0:
+`POST /files/upload`, multipart `files[]` and `type=messaging`, returns a token that the send body carries as `attachments`;
+`ChasterConversationClient.upload_pictures`, our own cap 8 MB). Every drawn card (`visuals.cards.render`) therefore goes there as a picture:
+
+- **Notices** (`NotificationDelivery(picture_for=...)`): the notice's own card (the Sunday review's charts, milestones), or the card of its
+  kind (`style_for`, e.g. a task card), exactly as on Discord; an embed's fields become text lines.
+- **Replies** (`messaging/chaster_reply.py`, used by `bot/discord_bot._chaster_turn` and the tenant chat turn): the reply and its follow-ups
+  are one Chaster message, their buttons one numbered list (`TypedActions.offer` keeps only the newest options, so they must not be offered
+  one by one), their cards attached (at most 4).
+- **The adapter** uploads once and attaches the pictures to the first chunk of a long text; a failed upload, or a client without uploads,
+  sends the text alone. `MessageRouter.send_to_user(pictures=...)` passes pictures to Chaster only (Discord draws its own cards).
+
+Not built: pictures the wearer sends in Chaster chat are not read (on Discord only the owner's Sleep Score screenshot uses them).

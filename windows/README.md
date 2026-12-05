@@ -227,3 +227,12 @@ startup without a login (S4U, no stored password): "AI Coach Ollama" (`ollama se
 30 s after boot). It moves the Startup-folder `AI_Coach_Bot.vbs` aside so the bot does not start twice; `-Uninstall` undoes both.
 `restart_bot_hidden.ps1` starts the bot through the task when it exists. The bot itself refuses to run twice
 (`infrastructure/single_instance.py`, localhost port 8429).
+
+## Keeping the keyholder account online (D120, owner 2026-12-05)
+
+Chaster shows every wearer "Your keyholder is inactive" with "Unlock now" once the keyholder account has not been online for more than 7
+days, and the bot's API calls don't count. `keyholder_browser.ps1` keeps chaster.app open in a separate Edge profile
+(`%LOCALAPPDATA%\AICoachKeyholder\keyholder-edge`, its own sign-in) and `-Install` registers the task "AI Coach Keyholder Browser" for the
+current user (at login after 1 minute, and daily at 05:00 if the window was closed; no admin needed). Sign in there once as the keyholder
+account. A browser needs a logged-in Windows session, so after a reboot it opens when you log in. The bot's keyholder activity watch
+(`system/keyholder_activity.py`) warns from day 5 if the account still isn't online. `-Uninstall` removes the task (the profile stays).

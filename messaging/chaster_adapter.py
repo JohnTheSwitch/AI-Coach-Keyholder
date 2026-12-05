@@ -6,8 +6,10 @@ ChasterMessagingAdapter (v0.39 dual-role, Phase C): the Chaster chat channel beh
 OUTBOUND  `send_message(conversation_id, text)` -> `POST /conversations/{id}` with the bot (keyholder) account's token, scope
           `messaging`. Long text is split into conservative chunks (Chaster documents no length limit). Best effort: returns False,
           never raises. Runs the blocking HTTP call on a worker thread.
+          D117 (owner, 2026-12-05): `pictures` (drawn cards and charts, PNG) are uploaded first (`POST /files/upload`) and attached to
+          the first chunk; a failed upload sends the text alone, so a picture never costs the message.
 INBOUND   `handle_incoming_message(unified)` passes a normalised message to the injected handler and replies on the same
-          conversation. The handler is the application's CONVERSATION-ONLY entry: a Chaster message is untrusted text and is never
+          conversation; the handler may return text or a `ChasterReply` (text plus pictures, messaging/chaster_reply.py). The handler is the application's CONVERSATION-ONLY entry: a Chaster message is untrusted text and is never
           matched against commands, onboarding or approvals (see ApplicationService.handle_conversation_only).
 
 Secrecy: this module imports nothing from the release engine, the rules engine or the Trust Manager (AST-guarded in tests), so no
@@ -26,6 +28,7 @@ from chaster.repository import ChasterConnectionRepository
 from chaster.token_manager import ChasterTokenManager
 from infrastructure.clock import Clock
 from messaging.adapter import BaseMessagingAdapter
+from messaging.chaster_reply import ChasterReply
 from messaging.discord_adapter import FAILURE_REPLY, split_message
 from messaging.models import ChannelType, UnifiedMessage
 
@@ -42,7 +45,7 @@ class ChasterMessagingAdapter(BaseMessagingAdapter):
     def __init__(
         self, *, token_manager: ChasterTokenManager, client: ChasterConversationClient,
         connections: ChasterConnectionRepository, bot_user_id: str, clock: Clock,
-        handler: Callable[[UnifiedMessage], Awaitable[str | None]] | None = None,
+        handler: Callable[[UnifiedMessage], Awaitable[str | ChasterReply | None]] | None = None,
     ) -> None:
         if not bot_user_id or not bot_user_id.strip():
             raise ValueError("bot_user_id must be a non-empty string.")
@@ -53,10 +56,10 @@ class ChasterMessagingAdapter(BaseMessagingAdapter):
         self._clock = clock
         self._handler = handler
 
-    async def send_message(self, target_id: str, content: str) -> bool:
+    async def send_message(self, target_id: str, content: str, *, pictures: tuple[bytes, ...] = ()) -> bool:
         if not isinstance(target_id, str) or not target_id.strip() or not isinstance(content, str) or not content.strip():
             return False
-        return await asyncio.to_thread(self._send_sync, target_id, content)
+        return await asyncio.to_thread(self._send_sync, target_id, content, tuple(pictures or ()))
 
     def unify(self, *, user_id: str, conversation_id: str, message: dict) -> UnifiedMessage:
         async def respond(text: str) -> bool:
@@ -77,28 +80,49 @@ class ChasterMessagingAdapter(BaseMessagingAdapter):
         except Exception:
             logger.exception("The message handler failed for a Chaster message.")
             text = FAILURE_REPLY
+        if isinstance(text, ChasterReply):
+            conversation_id = (payload.raw_payload or {}).get("chaster_conversation_id")
+            if text.pictures and conversation_id:
+                await self.send_message(conversation_id, text.text, pictures=text.pictures)
+                return
+            text = text.text
         if text:
             await payload.reply(text)
 
-    def send_now(self, conversation_id: str, content: str) -> bool:
+    def send_now(self, conversation_id: str, content: str, *, pictures: tuple[bytes, ...] = ()) -> bool:
         """Blocking send for worker threads (check-in prompts of additional wearers, owner 2026-11-28)."""
         if not isinstance(conversation_id, str) or not conversation_id.strip() or not isinstance(content, str) or not content.strip():
             return False
-        return self._send_sync(conversation_id, content)
+        return self._send_sync(conversation_id, content, tuple(pictures or ()))
 
     # ------------------------------------------------------------------ internals
 
-    def _send_sync(self, conversation_id: str, content: str) -> bool:
+    def _upload(self, pictures: tuple[bytes, ...]) -> str | None:
+        """D117: the attachment token for these pictures, or None (no pictures, a client without uploads, or a failed upload)."""
+        upload = getattr(self._client, "upload_pictures", None)
+        if not pictures or upload is None:
+            return None
+        try:
+            return self._tokens.call_with_token(self._bot_user_id, now=self._clock.now(),
+                                                operation=lambda token: upload(access_token=token, pictures=pictures))
+        except Exception as exc:
+            logger.warning("A picture for Chaster chat could not be uploaded (%s); the text goes alone.", type(exc).__name__)
+            return None
+
+    def _send_sync(self, conversation_id: str, content: str, pictures: tuple[bytes, ...] = ()) -> bool:
         try:
             connection = self._connections.get(self._bot_user_id)
             if connection is None or MESSAGING_SCOPE not in connection.granted_scopes:
                 logger.warning("Chaster messaging is unavailable: the bot account has no connection with the messaging scope.")
                 return False
+            attachment = self._upload(pictures)
             for chunk in split_message(content, CHASTER_CHUNK_CHARS):
+                extra = {"attachments": attachment} if attachment else {}
+                attachment = None                                     # the pictures go with the first chunk only
                 self._tokens.call_with_token(
                     self._bot_user_id, now=self._clock.now(),
-                    operation=lambda token, c=chunk: self._client.send_message(
-                        access_token=token, conversation_id=conversation_id, message=c))
+                    operation=lambda token, c=chunk, x=extra: self._client.send_message(
+                        access_token=token, conversation_id=conversation_id, message=c, **x))
             return True
         except Exception as exc:
             logger.warning("Chaster delivery failed (%s).", type(exc).__name__)

@@ -6,8 +6,9 @@ Owner, 2026-11-17 ("I want all of these"): how the bot looks on Discord. Pure: n
 
 - **Coloured cards** (`style.py`, `KIND_STYLE`). A notification of a listed kind is sent as a coloured card when it goes to Discord anyway:
   a notice with buttons or an embed, or a plain notice for a user who reads notices on Discord. The heading (icon and name) is the message
-  text, so a phone notification still says what it is; the card carries the whole text. A plain notice for a user who reads them in Chaster
-  chat stays plain there: a card never moves a message to another channel. Unknown kinds and texts over 4,000 characters stay plain.
+  text, so a phone notification still says what it is; the card carries the whole text. A notice for a user who reads them in Chaster
+  chat stays there: a card never moves a message to another channel. Since D117 (2026-12-05) its drawn picture (task, week, milestone)
+  goes to Chaster chat as an image attachment (`messaging/README.md`). Unknown kinds and texts over 4,000 characters stay plain.
   A decided outcome is coloured by what it is (declined red, approved or verified green), whatever its kind.
 - **Task cards** (`cards.py`, type `task`). An offer (a notice with buttons) of an obedience task, temptation, board, recovery task or
   training gets a picture: its name and its reward when it has exactly one.

@@ -5,6 +5,8 @@ MessageRouter (Phase B): picks the adapter for a user from the stored channel pr
 send is the user's Discord id; the target of a Chaster send is the stored conversation id. A preference whose adapter is not
 registered (for example `chaster` before phase C) is NOT silently redirected: the send simply reports False and is logged,
 unless `fallback_to_discord` is switched on. `send_blocking` is the bridge for worker threads (the periodic cycle).
+D117 (owner, 2026-12-05): `pictures` (drawn cards, PNG) go with a Chaster send; Discord draws its own cards (notifications/delivery.py), so a
+Discord send, and the fallback to Discord, carry the text only.
 """
 
 from __future__ import annotations
@@ -36,9 +38,10 @@ class MessageRouter:
         """The channel this user's plain notices go to (owner, 2026-11-17: only a Discord one is drawn as a card)."""
         return self._routes.get_route(user_id, None).channel
 
-    async def send_to_user(self, user_id: str, content: str, *, chaster_lock_id: str | None = None) -> bool:
+    async def send_to_user(self, user_id: str, content: str, *, chaster_lock_id: str | None = None,
+                           pictures: tuple[bytes, ...] = ()) -> bool:
         route = self._routes.get_route(user_id, chaster_lock_id)
-        if await self._deliver(route.channel, user_id, content, route.chaster_conversation_id):
+        if await self._deliver(route.channel, user_id, content, route.chaster_conversation_id, pictures):
             return True
         if self._fallback and route.channel is not ChannelType.DISCORD:
             logger.warning("Delivery on %s failed; falling back to Discord.", route.channel.value)
@@ -58,7 +61,8 @@ class MessageRouter:
             logger.exception("Routed delivery failed unexpectedly.")
             return False
 
-    async def _deliver(self, channel: ChannelType, user_id: str, content: str, conversation_id: str | None) -> bool:
+    async def _deliver(self, channel: ChannelType, user_id: str, content: str, conversation_id: str | None,
+                       pictures: tuple[bytes, ...] = ()) -> bool:
         adapter = self._adapters.get(channel)
         if adapter is None:
             logger.warning("No messaging adapter is registered for channel %s.", channel.value)
@@ -67,6 +71,8 @@ class MessageRouter:
         if not target:
             return False
         try:
+            if pictures and channel is ChannelType.CHASTER:
+                return bool(await adapter.send_message(target, content, pictures=tuple(pictures)))
             return bool(await adapter.send_message(target, content))
         except Exception:
             logger.exception("A messaging adapter raised; treating the message as not delivered.")

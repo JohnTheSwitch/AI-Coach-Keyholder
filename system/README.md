@@ -163,3 +163,11 @@ that abstraction is deferred until it's needed a few more times, not
 designed speculatively now. If a future module's signature change here
 breaks silently, that's the concrete cost of this deferral — accepted
 consciously, not overlooked.
+
+## Keyholder activity watch (D120, owner 2026-12-05)
+
+`keyholder_activity.py`: every 3 hours, the keyholder account's last online time (chaster/README.md, "The keyholder account's activity").
+From 5 days without being online the owner gets one notice a day (kind `keyholder_activity`) to sign in to chaster.app as that account;
+from 7 days, when Chaster already shows every wearer "Your keyholder is inactive", the notice also comes in quiet hours. A hidden online
+status is unknown and says nothing. Wired in `bot/discord_bot.py` for the owner's bot only (one keyholder account serves every wearer). What keeps the account online is
+`windows/keyholder_browser.ps1` (owner's choice); this watch is the check that it still works.

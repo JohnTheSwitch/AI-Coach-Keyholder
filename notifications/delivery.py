@@ -2,7 +2,7 @@
 notifications/delivery.py
 
 The one channel decision for proactive messages. A plain notice follows the user's stored channel preference through `MessageRouter`, Chaster chat included.
-A card with buttons or an embed always goes to Discord: Chaster chat can show neither, and a decision the user cannot press is worse than a later one.
+Since 2026-11-28 a user who reads notices in Chaster chat gets them all there, buttons as numbered answers (`typed`), cards as pictures (D117).
 
 The channel objects are injected, so this module imports no Discord type (`embed_for` and `view_for` turn the neutral specs into the channel's own).
 
@@ -10,6 +10,10 @@ Owner, 2026-11-17 ("I want all of these"): with `style_for` (visuals/style.py), 
 Discord anyway: one that already goes there (buttons or an embed), or a plain one whose user reads notices on Discord. A plain notice for a
 user who reads them in Chaster chat stays plain text there; the card never moves a message to another channel. `rich_for(spec, heading)`
 builds the channel's card with its drawn picture.
+
+D117 (owner, 2026-12-05: "if it needs to send chart and chaster doesn't support that, let it send as a picture"): a notice for a user who
+reads them in Chaster chat carries the same drawn card as on Discord (the notice's own card, or the card of its kind from `style_for`) as a
+picture (`picture_for`, visuals.cards.render), and the embed's fields as text lines.
 """
 
 from __future__ import annotations
@@ -28,7 +32,8 @@ _RESULT = {DmOutcome.DELIVERED: DeliveryResult.DELIVERED, DmOutcome.UNDELIVERABL
 class NotificationDelivery:
     def __init__(self, *, discord, discord_id_for: Callable[[str], str | None], router=None, embed_for: Callable | None = None,
                  view_for: Callable | None = None, style_for: Callable | None = None, rich_for: Callable | None = None,
-                 heading_for: Callable[[str], str | None] | None = None, typed=None, now: Callable | None = None, chaster_router=None) -> None:
+                 heading_for: Callable[[str], str | None] | None = None, typed=None, now: Callable | None = None, chaster_router=None,
+                 picture_for: Callable[[dict], bytes | None] | None = None) -> None:
         self._discord = discord
         self._discord_id_for = discord_id_for
         self._router = router
@@ -42,6 +47,16 @@ class NotificationDelivery:
         self._typed = typed
         self._now = now
         self._chaster_router = chaster_router      # an additional wearer's own Chaster route (their routes table), when not the main router
+        self._picture_for = picture_for
+
+    def _chaster_parts(self, notification: Notification) -> tuple[str, tuple[bytes, ...]]:
+        """D117: the notice's text for Chaster chat (embed fields included) and its drawn card as a picture."""
+        from messaging.chaster_reply import chaster_text, pictures_of
+        spec = notification.embed
+        if (spec is None or not spec.card) and self._style_for is not None:
+            styled = self._style_for(notification.kind, notification.text, offer=bool(notification.actions))
+            spec = spec if styled is None or not styled.card else styled
+        return chaster_text(notification.text, notification.embed), pictures_of([spec], self._picture_for)
 
     def _on_discord(self, notification: Notification) -> bool:
         if notification.embed is not None or notification.actions or self._router is None:
@@ -63,8 +78,11 @@ class NotificationDelivery:
     async def __call__(self, notification: Notification) -> DeliveryResult:
         if self._on_chaster(notification):
             import asyncio
-            text = await asyncio.to_thread(self._typed.offer, notification.user_id, notification.text, notification.actions, self._now())
-            sent = await (self._chaster_router or self._router).send_to_user(notification.user_id, text)
+            body, pictures = await asyncio.to_thread(self._chaster_parts, notification)
+            text = await asyncio.to_thread(self._typed.offer, notification.user_id, body, notification.actions, self._now())
+            router = self._chaster_router or self._router
+            sent = await (router.send_to_user(notification.user_id, text, pictures=pictures) if pictures
+                          else router.send_to_user(notification.user_id, text))
             return DeliveryResult.DELIVERED if sent else DeliveryResult.UNKNOWN
         spec = notification.embed
         if spec is None and self._style_for is not None and self._on_discord(notification):

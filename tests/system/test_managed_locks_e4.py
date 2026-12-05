@@ -314,3 +314,18 @@ class TestCli:
         assert cli("unpair", e.tenant.id, "--owner-id", OWNER)[0] == 0 and e.reg.get(e.tenant.id).lock_id is None
         e.chaster.keyholder_locks = []
         assert cli("pair", e.tenant.id, "lock-1", "--owner-id", OWNER)[0] == 3
+
+
+def test_lock_days_count_from_the_first_check_that_saw_the_paired_lock_and_stop_when_it_is_gone(e) -> None:
+    """D116 for another wearer (2026-12-05): their lock milestones come from their own paired lock."""
+    e.pair()
+    src = e.source()
+    assert src.lock_days(NOW) is None                                                   # never seen yet
+    src.refresh(NOW + timedelta(minutes=1))
+    src.refresh(NOW + timedelta(days=7, minutes=2))
+    lock_id, days = src.lock_days(NOW + timedelta(days=7, minutes=5))
+    assert lock_id == "lock-1" and 7.0 < days < 7.01
+    e.chaster.keyholder_locks = []                                                      # unlocked or gone
+    src.refresh(NOW + timedelta(days=8))
+    assert src.lock_days(NOW + timedelta(days=8)) is None
+    assert e.w.factory.build(e.tenant.id).lock_source is not None

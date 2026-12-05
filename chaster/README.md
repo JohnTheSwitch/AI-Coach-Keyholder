@@ -612,3 +612,13 @@ Photo check-ins (2026-11-13): `parse_picture_times` / `PeerReviewReader.picture_
 A Chaster app created now rejects the plain scopes (`locks`, `keyholder`, `messaging`: `invalid_scope`) and accepts only the split ones
 (`locks:read locks:write`, ...). `oauth_client.requested_scopes()` splits the configured plain names when requesting, and `effective_scopes()` adds
 a plain name back to the stored grant once both halves were granted, so every existing check keeps working for old and new apps.
+
+## The keyholder account's activity (D120, owner 2026-12-05)
+
+Chaster offers every wearer "Unlock now" or "Convert to self-lock" once their keyholder "has been inactive for more than 7 days"
+(docs.chaster.app/unlock-your-lock). The bot's API calls don't count as activity there; the keyholder account has to be online (signed in to
+chaster.app or the app). `profile_client.py` reads the account's `online` and `lastSeen` through the documented
+`GET /users/profile/by-id/{userId}`, and `system/keyholder_activity.py` tells the owner from day 5 (once a day; at day 7 also in quiet
+hours) to sign in as that account. Chaster's own web app shows presence through a socket login on an undocumented first-party route;
+the bot does NOT use it (not part of the public API, and probing it was refused). Instead (owner, "Browser tab on the PC")
+`windows/keyholder_browser.ps1` keeps Chaster's own website open in a separate Edge profile signed in as the keyholder account.

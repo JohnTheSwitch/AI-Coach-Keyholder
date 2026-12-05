@@ -2,7 +2,8 @@
 system/milestones_wiring.py
 
 D116 (owner, 2026-12-05): wires the milestone cards. The owner's lock age comes from the release engine (when the bot first saw the lock)
-and counts only while a lock search finds him locked; another wearer gets the task milestones (their lock age needs a per-tenant reader).
+and counts only while a lock search finds him locked. Another wearer's comes from their managed lock source (`lock_days`: since the bot first
+saw their paired lock locked, while it still does).
 """
 
 from __future__ import annotations
@@ -25,9 +26,10 @@ def lock_days_from(owner_lock, first_seen_at):
     return lock_days
 
 
-def build_milestones(core, *, user_id: str, owner_lock=None, release_task=None) -> Milestones:
+def build_milestones(core, *, user_id: str, owner_lock=None, release_task=None, lock_days=None) -> Milestones:
     from features.service import get_feature_on
     engine = getattr(release_task, "engine", None)
-    lock_days = lock_days_from(owner_lock, engine.get_first_seen_at) if owner_lock is not None and engine is not None else None
+    if lock_days is None and owner_lock is not None and engine is not None:
+        lock_days = lock_days_from(owner_lock, engine.get_first_seen_at)
     return Milestones(core, user_id=user_id, lock_days=lock_days, tasks_done=lambda: get_tasks_done(core, user_id),
                       on=lambda: get_feature_on(core, user_id, "milestones"))

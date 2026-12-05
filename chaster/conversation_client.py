@@ -7,6 +7,10 @@ ChasterConversationClient (v0.39 dual-role, Phase C): the three Chaster chat ope
 - POST /conversations/{conversationId}   body {message}                      -> 201 MessageForPublic   (send)
 - GET  /conversations/{conversationId}/messages?limit&lastId                 -> 200 {results[], hasMore} (poll)
 - GET  /conversations/by-user/{userId}                                       -> 200 ConversationForPublic (find)
+- POST /files/upload   multipart {files[], type="messaging"}                 -> 201 {token}             (D117, spec 0.35.0, 2026-12-05)
+
+D117 (owner, 2026-12-05: "if it needs to send chart and chaster doesn't support that, let it send as a picture"): a picture goes to Chaster's
+file storage first; the returned attachment token is the send body's `attachments` (a string, per UpdateConversationDto).
 
 NOT specified by the document (so nothing is assumed): the ordering of `results`, the maximum message length, and what
 `lastId` pages over. The poller therefore never relies on ordering. Never logs or raises with the access token.
@@ -22,11 +26,13 @@ from chaster import CHASTER_USER_AGENT
 from chaster._http import send_with_ordered_headers
 from chaster.lock_client import DEFAULT_CONNECT_TIMEOUT_SECONDS, DEFAULT_READ_TIMEOUT_SECONDS, ChasterLockApiError
 
-__all__ = ["ChasterConversationClient", "CONVERSATIONS_URL", "MESSAGING_SCOPE", "MAX_POLL_LIMIT"]
+__all__ = ["ChasterConversationClient", "CONVERSATIONS_URL", "FILES_UPLOAD_URL", "MESSAGING_SCOPE", "MAX_POLL_LIMIT", "MAX_PICTURE_BYTES"]
 
 CONVERSATIONS_URL = "https://api.chaster.app/conversations"
 MESSAGING_SCOPE = "messaging"
 MAX_POLL_LIMIT = 100                       # the documented maximum for `limit`
+FILES_UPLOAD_URL = "https://api.chaster.app/files/upload"
+MAX_PICTURE_BYTES = 8 * 1024 * 1024        # our own cap: the document gives none, and a drawn card is about 100 kB
 
 
 def _path_id(value: str, name: str) -> str:
@@ -36,17 +42,37 @@ def _path_id(value: str, name: str) -> str:
 
 
 class ChasterConversationClient:
-    def send_message(self, *, access_token: str, conversation_id: str, message: str) -> dict:
+    def send_message(self, *, access_token: str, conversation_id: str, message: str, attachments: str | None = None) -> dict:
         """Returns the created MessageForPublic as a raw dict. Raises ChasterLockApiError (a subclass-compatible error that the
-        token manager understands: status 401 triggers one refresh) on any failure."""
+        token manager understands: status 401 triggers one refresh) on any failure. `attachments` is a token from `upload_pictures`."""
         self._check_token(access_token)
         if not isinstance(message, str) or not message.strip():
             raise ValueError("message must be a non-empty string.")
+        payload = {"message": message}
+        if attachments:
+            payload["attachments"] = attachments
         body = self._call("POST", f"{CONVERSATIONS_URL}/{_path_id(conversation_id, 'conversation_id')}",
-                          access_token, json={"message": message}, ok=(200, 201))
+                          access_token, json=payload, ok=(200, 201))
         if not isinstance(body, dict):
             raise ChasterLockApiError("Chaster's send-message endpoint returned an unexpected response shape.")
         return body
+
+    def upload_pictures(self, *, access_token: str, pictures: tuple[bytes, ...] | list[bytes]) -> str:
+        """D117: uploads PNG pictures for a chat message and returns the attachment token. Raises ValueError for no picture or one over
+        MAX_PICTURE_BYTES, ChasterLockApiError on any failure or a response without a token."""
+        self._check_token(access_token)
+        pictures = [p for p in (pictures or ()) if isinstance(p, (bytes, bytearray)) and p]
+        if not pictures:
+            raise ValueError("pictures must hold at least one non-empty picture.")
+        if any(len(p) > MAX_PICTURE_BYTES for p in pictures):
+            raise ValueError("A picture is too large to send.")
+        files = [("files", (f"picture{i}.png", bytes(p), "image/png")) for i, p in enumerate(pictures, 1)]
+        files.append(("type", (None, "messaging")))
+        body = self._call("POST", FILES_UPLOAD_URL, access_token, files=files, ok=(200, 201))
+        token = body.get("token") if isinstance(body, dict) else None
+        if not isinstance(token, str) or not token.strip():
+            raise ChasterLockApiError("Chaster's file upload returned no attachment token.")
+        return token
 
     def list_messages(self, *, access_token: str, conversation_id: str, limit: int = 50) -> list[dict]:
         """The newest page Chaster returns (no `lastId`), as raw dicts. Order is NOT assumed."""
@@ -94,10 +120,10 @@ class ChasterConversationClient:
 
     @staticmethod
     def _call(method: str, url: str, access_token: str, *, ok: tuple[int, ...], params: dict | None = None,
-              json: object | None = None):
+              json: object | None = None, files: list | None = None):
         try:
             response = send_with_ordered_headers(
-                method, url, params=params, json=json,
+                method, url, params=params, json=json, **({"files": files} if files else {}),
                 headers={"Authorization": f"Bearer {access_token}", "User-Agent": CHASTER_USER_AGENT},
                 timeout=(DEFAULT_CONNECT_TIMEOUT_SECONDS, DEFAULT_READ_TIMEOUT_SECONDS),
             )

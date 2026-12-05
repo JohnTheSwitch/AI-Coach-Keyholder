@@ -108,3 +108,15 @@ which never forwards a wearer's own chat). `accept_chaster` / `leave_chaster` mi
 wearer a `chaster` identity, sets their route to their Chaster conversation once, and sends their notices (`NotificationDelivery`
 `chaster_router`) and check-in prompts (`chaster_send`) there, buttons as numbered answers; their messages are handled in full
 (`handle_message_as`, `ActionDispatcher` over the runtime's own `dm_actions`).
+
+## Readiness check (D119, owner 2026-12-05: "I want multi wearer to be completely functional")
+
+`tests/system/test_chaster_wearer_e2e.py` drives a wearer who joined over Chaster only through the real tenant runtime: their route is
+Chaster from the start; onboarding, the gateway commands (`timezone`, `halt`, ...), wearer commands and the conversation are answered
+there; a notice with buttons arrives with its card as a picture (D117, `messaging/README.md`) and its numbered answer presses the button;
+nothing goes to Discord. Fixed by the audit: the gateway commands over Chaster (`shared.chaster_pre`) are wired whenever the gateway exists,
+no longer only with the keyholder inbox watch; lock-day milestones for every wearer (`milestones/README.md`).
+
+To switch it on live: `ENABLE_MULTI_WEARER=true` in `.env`, restart, then `py -m cli tenants list` (see
+`docs/operations/multi_wearer_runbook.md`). A stranger who messages the keyholder account on Chaster then comes to the owner with
+Approve / Ignore; a Discord wearer is invited with `invite <discord id> <name>`.

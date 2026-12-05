@@ -34,12 +34,18 @@ OFFER_FOR = timedelta(hours=1)
 STEP = timedelta(minutes=15)
 # Owner, 2026-11-25: "how am I supposed to edge myself with it on?" -> caged edging said plainly; and "I want it to be controlled by the system in
 # every single task having it" -> once he accepts, the bot can run the Deep Diver for the 15 minutes (a teasing pattern, Pause and Stop).
-OFFER = ("Temptation: 15 minutes of caged edging. The Deep Diver in, let it work you up, hands only around the cage, right to the edge as often "
-         "as you like, no cumming. {price} Offer ends at {until}.")
+# D118 (owner, 2026-12-05: "Make temptations allow something like a vibrator on the cage to edge"): his offer has a second way to accept, a
+# vibrator held or strapped against the cage (the Deep Diver too); the same 15 minutes, the same cost, the same rules.
+OFFER = ("Temptation: 15 minutes of caged edging, with the Deep Diver in or a vibrator on the cage. Let it work you up, hands only around the "
+         "cage, right to the edge as often as you like, no cumming. {price} Offer ends at {until}.")
 ACCEPTED = ("Accepted. 15 minutes of caged edging: the Deep Diver in, hands only around the cage, right to the edge as often as you like, and "
             "you do not cum. If you slip, you tell me.")
+ACCEPTED_CAGE = ("Accepted. 15 minutes of caged edging with a vibrator on the cage: hold it or strap it against the cage, hands only around "
+                 "the cage, right to the edge as often as you like, and you do not cum. If you slip, you tell me.")
 TOY_MINUTES = 15
 TOY_OFFER = " Press \"It's in: run it\" once it's in and I'll run it."
+TOY_OFFER_CAGE = " If it's the Deep Diver, press \"It's on: run it\" once it's against the cage and I'll run it."
+ACCEPT_LABEL, ACCEPT_CAGE_LABEL = "Accept: Deep Diver in", "Accept: vibrator on the cage"
 TOY_STARTED = "Connected: you should have felt a short buzz. I'll take you up and let you drop, again and again. Don't cum."
 TOY_DONE = "That's your 15 minutes. If you slipped, tell me."
 TOY_PROBLEM = ("I couldn't reach your Deep Diver (Intiface on the PC, the toy on and not connected to your phone?). Press Try again, or do it "
@@ -292,8 +298,12 @@ class Temptations:
                               (_iso(until), own, r["id"])).rowcount:
                     write_event(tx, DomainEvent(event_type="temptations.offered", source_module="temptations", occurred_at=now,
                                                 payload={"offer_id": r["id"], "free": Decimal(r["cost"]) == 0}))
+                    # D118: his own offer can be accepted with the Deep Diver in or a vibrator on the cage; another wearer's is their own text.
+                    buttons = ((ActionSpec(action_id=f"temptation:accept:{r['id']}", label="Accept"),) if own else
+                               (ActionSpec(action_id=f"temptation:accept:{r['id']}", label=ACCEPT_LABEL),
+                                ActionSpec(action_id=f"temptation:acceptcage:{r['id']}", label=ACCEPT_CAGE_LABEL)))
                     enqueue_in_transaction(tx, user_id=self.user_id, kind="temptation", dedupe_key=f"temptation:{r['id']}", now=now, immediate=True,
-                                           text=text, actions=(ActionSpec(action_id=f"temptation:accept:{r['id']}", label="Accept"),))
+                                           text=text, actions=buttons)
 
             apply_transition(self._core, write=write)
 
@@ -303,13 +313,13 @@ class Temptations:
         for r in rows:
             self._set(r["id"], "expired", now)
 
-    def _set(self, offer_id: str, status: str, now: datetime) -> bool:
+    def _set(self, offer_id: str, status: str, now: datetime, *, way: str | None = None) -> bool:
         def write(tx: Transaction, _s: object) -> bool:
             done = tx.execute("UPDATE temptation_offers SET status = ?, decided_at = ? WHERE id = ? AND status IN ('planned', 'offered')",
                               (status, _iso(now), offer_id)).rowcount
             if done:
                 write_event(tx, DomainEvent(event_type=f"temptations.{status}", source_module="temptations", occurred_at=now,
-                                            payload={"offer_id": offer_id}))
+                                            payload={"offer_id": offer_id, **({"way": way} if way else {})}))
             return bool(done)
 
         return bool(apply_transition(self._core, write=write))
@@ -358,9 +368,9 @@ class Temptations:
     def press(self, *, user_id: str, row_id: str, action: str, now: datetime):
         if user_id == self.user_id and action in ("edge", "edgestop", "edgepause", "edgego", "edgeyes", "edgeno"):
             return self._edge_press(row_id, action, now)
-        if user_id != self.user_id or action not in ("accept", "toy", "toystop", "toypause", "toygo"):
+        if user_id != self.user_id or action not in ("accept", "acceptcage", "toy", "toystop", "toypause", "toygo"):
             return "That button isn't for you."
-        if action != "accept":
+        if action not in ("accept", "acceptcage"):
             with self._core.transaction() as tx:
                 row = tx.fetch_one("SELECT * FROM temptation_offers WHERE id = ? AND user_id = ?", (row_id, user_id))
             if row is None or row["status"] != "accepted":
@@ -370,15 +380,21 @@ class Temptations:
             row = tx.fetch_one("SELECT * FROM temptation_offers WHERE id = ? AND user_id = ?", (row_id, user_id))
         if row is None or row["status"] != "offered" or now > _parse_iso(row["expires_at"]):
             return "That offer is gone."
-        if not self._set(row_id, "accepted", now):
+        own = "text" in row.keys() and row["text"]
+        cage = action == "acceptcage" and not own
+        if not self._set(row_id, "accepted", now, way="cage_vibrator" if cage else None):
             return "That offer is gone."
-        if "text" in row.keys() and row["text"]:
+        if own:
             return f"Accepted: {row['text']} If you slip, you tell me."
+        if cage:
+            from infrastructure.decision_log import decision
+            decision("temptations", "Accepted the temptation with a vibrator on the cage.", offer_id=row_id)
         if self.toy is not None:
             from application.models import OutgoingMessage
-            return OutgoingMessage(text=ACCEPTED + TOY_OFFER, actions=(ActionSpec(action_id=f"temptation:toy:{row_id}", label="It's in: run it",
-                                                                                  style="success"),))
-        return ACCEPTED
+            return OutgoingMessage(text=(ACCEPTED_CAGE + TOY_OFFER_CAGE) if cage else (ACCEPTED + TOY_OFFER),
+                                   actions=(ActionSpec(action_id=f"temptation:toy:{row_id}", label="It's on: run it" if cage else "It's in: run it",
+                                                       style="success"),))
+        return ACCEPTED_CAGE if cage else ACCEPTED
 
     async def loop(self, clock, *, interval_seconds: float = 120.0) -> None:
         import asyncio

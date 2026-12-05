@@ -208,3 +208,46 @@ def test_no_release_edging_without_a_fresh_release(tmp_path) -> None:
     t.last_release = lambda: None
     t.tick(NOW)
     assert TestTemptations()._rows(db, "SELECT * FROM release_edges") == []
+
+
+def test_his_offer_can_be_accepted_with_a_vibrator_on_the_cage(tmp_path) -> None:
+    """D118 (owner, 2026-12-05): "Make temptations allow something like a vibrator on the cage to edge"."""
+    import json
+    from datetime import timedelta
+    from application.models import OutgoingMessage
+    from temptations.service import ACCEPT_CAGE_LABEL, ACCEPTED_CAGE, OFFER, get_temptation_costs
+
+    class Toy:
+        def __init__(self):
+            self.started = []
+
+        def start(self, minutes, mode, *, profile, base, on_problem, on_done, on_started):
+            self.started.append(minutes)
+            return True
+
+    assert "vibrator on the cage" in OFFER and "hands only around the cage" in OFFER and "no cumming" in OFFER
+    db = core(tmp_path)
+    helper = TestTemptations()
+    t = helper._t(db, rolls=[0.0, 0.9])
+    t.tick(NOW)
+    offer = helper._rows(db, "SELECT * FROM temptation_offers")[0]
+    now = datetime.fromisoformat(offer["offer_at"].replace("Z", "+00:00"))
+    t.tick(now)
+    labels = [a["label"] for a in json.loads(helper._rows(db, "SELECT actions_json FROM notifications WHERE kind = 'temptation'")[0]["actions_json"])]
+    assert labels == ["Accept: Deep Diver in", ACCEPT_CAGE_LABEL]
+    assert t.press(user_id=U, row_id=offer["id"], action="acceptcage", now=now) == ACCEPTED_CAGE           # no toy: the plain text
+    assert t.press(user_id=U, row_id=offer["id"], action="accept", now=now) == "That offer is gone."         # accepted once
+    assert get_temptation_costs(db, U, (now - timedelta(days=1)).isoformat(), (now + timedelta(days=1)).isoformat()) == Decimal("0.05")
+    events = helper._rows(db, "SELECT payload_json FROM domain_events WHERE event_type = 'temptations.accepted'")
+    assert json.loads(events[0]["payload_json"])["way"] == "cage_vibrator"
+    # With the toy: the Deep Diver on the cage can be run by the bot, the same 15 minutes.
+    db2 = core(tmp_path / "b")
+    t2 = helper._t(db2, rolls=[0.0, 0.9])
+    t2.tick(NOW)
+    offer2 = helper._rows(db2, "SELECT * FROM temptation_offers")[0]
+    at = datetime.fromisoformat(offer2["offer_at"].replace("Z", "+00:00"))
+    t2.tick(at)
+    t2.toy, t2.toy_level, t2.notify = Toy(), lambda: 0.5, lambda key, text, actions: None
+    reply = t2.press(user_id=U, row_id=offer2["id"], action="acceptcage", now=at)
+    assert isinstance(reply, OutgoingMessage) and reply.actions[0].label == "It's on: run it" and "strap it against the cage" in reply.text
+    assert isinstance(t2.press(user_id=U, row_id=offer2["id"], action="toy", now=at), OutgoingMessage) and t2.toy.started == [15]

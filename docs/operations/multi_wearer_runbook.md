@@ -76,6 +76,12 @@ A tester's settings are never loosened because they asked the operator directly 
 through the bot's own rules (the 24-hour wait and the second question), exactly as for the owner. Tightening or a health or safety need is
 always immediate.
 
+### Keep the keyholder account active (D120)
+
+Chaster offers every wearer "Unlock now" once the keyholder account has not been online for more than 7 days, and the bot's API calls
+don't count. `windows/keyholder_browser.ps1 -Install` keeps chaster.app open on the bot PC in its own Edge profile; sign in there once as the
+keyholder account. If that stops working, the bot reminds you from day 5 (`system/keyholder_activity.py`).
+
 ## 4. Stopping things
 
 | Want | Command | Who can undo |

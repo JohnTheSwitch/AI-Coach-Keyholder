@@ -149,9 +149,10 @@ def _build_discord_card(spec: EmbedSpec, heading: str | None = None):
 
 def _styled_delivery(**kwargs):
     """The notification delivery with the cards of visuals/style.py (owner, 2026-11-17)."""
+    from visuals.cards import render
     from visuals.style import heading_for, style_for
     return NotificationDelivery(embed_for=_build_discord_embed, rich_for=_build_discord_card, style_for=style_for, heading_for=heading_for,
-                                view_for=actions_view, **kwargs)
+                                view_for=actions_view, picture_for=render, **kwargs)
 
 
 class CoachKeyholderBot(discord.Client):
@@ -212,6 +213,7 @@ class CoachKeyholderBot(discord.Client):
         self.health_data = None                  # health_data.service.HealthData (owner, 2026-12-03: Claude enters Apple's Sleep Score)
         self.sleep_photo_loop = None             # health_data.sleep_photo.SleepPhoto.loop: the morning Sleep Score question (owner, 2026-12-03)
         self.milestones_loop = None              # milestones.service.Milestones.loop: milestone cards (D116, owner 2026-12-05)
+        self.keyholder_activity_loop = None      # system.keyholder_activity.KeyholderActivityWatch.loop (D120, owner 2026-12-05)
         self.health_receiver = None              # health_data.receiver.HealthReceiver: Apple Health over Tailscale (owner, 2026-12-01)
         self._extension_guard_task: asyncio.Task | None = None
         self.dm_actions: dict = {}               # scope -> facade behind bot.action_buttons.DmActionButton
@@ -306,6 +308,8 @@ class CoachKeyholderBot(discord.Client):
             self._sleep_photo_task = asyncio.create_task(self.sleep_photo_loop, name="sleep-photo")
         if self.milestones_loop is not None:
             self._milestones_task = asyncio.create_task(self.milestones_loop, name="milestones")
+        if self.keyholder_activity_loop is not None:
+            self._keyholder_activity_task = asyncio.create_task(self.keyholder_activity_loop, name="keyholder-activity")
         if self.dm_actions:
             from bot.action_buttons import DmActionButton
             self.add_dynamic_items(DmActionButton)
@@ -1116,14 +1120,17 @@ def main() -> None:
         typed_actions = TypedActions(core)
         action_dispatcher = ActionDispatcher(lambda: getattr(bot, "dm_actions", {}), lambda: getattr(bot, "coach_dm", None))
 
-        def _chaster_turn(user_id: str, text: str, message_id: str | None) -> str | None:
+        def _chaster_turn(user_id: str, text: str, message_id: str | None):
+            from messaging.chaster_log import log_chaster_exchange
+            from messaging.chaster_reply import chaster_reply
+            from visuals.cards import render
             now = clock.now()
             picked = typed_actions.match(user_id, text, now)
             out = (action_dispatcher.press(user_id, picked) if picked is not None
                    else application_service.handle_message_as(user_id, text, now, external_message_id=message_id))
-            reply = None if out is None or not out.text else typed_actions.offer(user_id, out.text, out.actions, now)
-            from messaging.chaster_log import log_chaster_exchange
-            log_chaster_exchange(db, now=now, text=text, reply=reply, conversation_id=None, message_id=message_id)
+            # D117: the follow-ups and their buttons in the same message, the cards as pictures.
+            reply = chaster_reply(out, typed=typed_actions, user_id=user_id, now=now, picture_for=render)
+            log_chaster_exchange(db, now=now, text=text, reply=reply.text if reply else None, conversation_id=None, message_id=message_id)
             return reply
 
         async def chaster_handler(unified):
@@ -1164,6 +1171,10 @@ def main() -> None:
                 keyholder_connections=chaster_connections, keyholder_user_id=config.chaster_execution_keyholder_user_id, clock=clock,
                 wearer_account_of=wearer_account_lookup(platform.tenant_dir)))
         bot.invitations = InvitationNotifier(registry=platform.registry, send=discord_adapter.send_message, clock=clock)
+        # A wearer's gateway commands over Chaster (halt, resume, leave, timezone, lock, ...; owner 2026-11-28) never depend on the inbox
+        # watch below (2026-12-05: `halt` must always work).
+        shared.chaster_pre["fn"] = lambda tenant_id, text, _gw=bot.gateway: asyncio.run_coroutine_threadsafe(
+            _gw.chaster_command(tenant_id, text), bot.loop).result(timeout=120)
         # Owner, 2026-11-28 ("You approve first"): a stranger's message to the keyholder account comes to him with Approve / Ignore; an
         # invited wearer answers `accept` in Chaster; a wearer's own chat is never forwarded to him.
         if keyholder_inbox_coro is not None and chat_ready:
@@ -1182,8 +1193,6 @@ def main() -> None:
                     _a.send_now(conversation_id, reply)
 
             inbox.tenant_status = _tenant_status
-            shared.chaster_pre["fn"] = lambda tenant_id, text, _gw=bot.gateway: asyncio.run_coroutine_threadsafe(
-                _gw.chaster_command(tenant_id, text), bot.loop).result(timeout=120)
             inbox.on_invited = _on_invited
             inbox.join = JoinRequests(
                 core, owner_user_id=config.owner_user_id, resolve_user=_join_resolver(core),
@@ -1733,6 +1742,19 @@ def main() -> None:
             logger.info("Milestone cards are active (`milestones off` stops them).")
         except Exception:
             logger.exception("Milestone cards could not be set up; NOT active.")
+    # D120 (owner, 2026-12-05: Chaster showed "Your keyholder is inactive ... Unlock now"): the keyholder account's last online time, read
+    # through the documented public profile; the owner is told to sign in as it from day 5.
+    if config.owner_user_id and config.chaster_execution_keyholder_user_id and chaster_token_manager is not None:
+        try:
+            from chaster.profile_client import ChasterProfileClient
+            from system.keyholder_activity import KeyholderActivityWatch
+            bot.keyholder_activity_loop = KeyholderActivityWatch(
+                owner_user_id=config.owner_user_id, keyholder_user_id=config.chaster_execution_keyholder_user_id,
+                connections=chaster_connections, tokens=background_tokens or chaster_token_manager, client=ChasterProfileClient(),
+                queue=notification_queue).loop(clock)
+            logger.info("Keyholder activity watch is active (warns from day 5 without a sign-in to the keyholder account).")
+        except Exception:
+            logger.exception("The keyholder activity watch could not be set up; NOT active.")
     # Owner, 2026-12-01 ("Make yourself tools to control and correct things ... something like an api"): Claude's queued commands.
     try:
         from system.claude_ops_wiring import build_claude_ops

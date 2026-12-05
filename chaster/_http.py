@@ -45,7 +45,7 @@ __all__ = ["send_with_ordered_headers"]
 def send_with_ordered_headers(
     method: str, url: str, *,
     params: dict | None = None, data: dict | None = None, json: object | None = None,
-    headers: dict | None = None, timeout: tuple[float, float] | float,
+    headers: dict | None = None, timeout: tuple[float, float] | float, files: list | None = None,
 ) -> requests.Response:
     """Sends a request through `requests`, with the final header set
     reordered so `Authorization` comes first and `User-Agent` comes
@@ -54,9 +54,9 @@ def send_with_ordered_headers(
     any body-related headers from `data`) is preserved unchanged,
     just moved after those two. Never touches TLS/certificate
     verification, retry behavior, or any setting beyond the header
-    order itself."""
+    order itself. `files` is a multipart upload (D117: a picture for Chaster chat)."""
     session = requests.Session()
-    request = requests.Request(method, url, params=params, data=data, json=json, headers=headers or {})
+    request = requests.Request(method, url, params=params, data=data, json=json, files=files, headers=headers or {})
     prepared = session.prepare_request(request)
 
     ordered: CaseInsensitiveDict = CaseInsensitiveDict()

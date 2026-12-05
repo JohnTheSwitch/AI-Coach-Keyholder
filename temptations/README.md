@@ -21,6 +21,14 @@ version waits for the Deep Diver control (P6).
 
 The offer says it plainly: caged edging, the Deep Diver in, hands only around the cage. After **Accept**, "It's in: run it" (`temptation:toy:<id>`, within an hour of accepting) runs the Deep Diver for 15 minutes on the `tease` profile (toy_control), with Pause / Continue / Stop; the toy's own button always works. Wired in bot/discord_bot.py from the obedience toy (one session at a time). Honour-based as before: a slip is told.
 
+## A vibrator on the cage (D118, owner 2026-12-05)
+
+"Make temptations allow something like a vibrator on the cage to edge": the owner's offer has two buttons, **Accept: Deep Diver in**
+(`temptation:accept`) and **Accept: vibrator on the cage** (`temptation:acceptcage`: held or strapped against the cage, hands only around the
+cage, no cumming). Same 15 minutes and the same cost; one accept per offer. With the toy wired, the cage way offers "It's on: run it" (the
+Deep Diver against the cage, the same `toy` action). The `temptations.accepted` event carries `way: cage_vibrator`, and the decision log
+notes it. Another wearer's offer keeps its single **Accept** (their own approved text).
+
 
 ## Edging during a release (owner, 2026-11-28)
 

@@ -109,6 +109,21 @@ class ManagedLockObservationSource:
             end_date=_time(row["end_date"]), frozen_at=_time(row["frozen_at"]),
         )
 
+    def lock_days(self, now: datetime) -> tuple[str, float] | None:
+        """D116 for another wearer (2026-12-05): (lock id, days since the bot first saw the paired lock locked under the current pairing),
+        while the newest check still sees it locked; None otherwise. Read-only."""
+        tenant = self._ready_tenant()
+        if tenant is None or self.get_latest() is None:
+            return None
+        since = _iso(tenant.pairing_confirmed_at) if tenant.pairing_confirmed_at is not None else ""
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT MIN(fetched_at) AS first FROM managed_lock_observations WHERE lock_id = ? AND outcome = ? "
+                               "AND wearer_chaster_id = ? AND fetched_at >= ?",
+                               (tenant.lock_id, LockCheck.OBSERVED, tenant.chaster_account_id, since))
+        if row is None or not row["first"]:
+            return None
+        return tenant.lock_id, max(0.0, (now - _parse_iso(row["first"])).total_seconds() / 86400)
+
     def refresh(self, now: datetime) -> str | None:
         """Fetches and records one observation of the paired lock. Returns the outcome, or None when nothing could be read
         (not ready, no bot account, both sources failed): then nothing is recorded and the last state simply goes stale."""

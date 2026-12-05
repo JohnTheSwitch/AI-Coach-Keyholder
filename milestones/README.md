@@ -13,10 +13,12 @@ D116 (owner, 2026-12-05: "On for me too"): a picture card when the wearer reache
   was sent. Event: `milestones.reached`.
 - **The card** (`visuals/cards.py`, type `milestone`): the number, what it counts, and one line. Kind `milestone` is gold.
 - **Switch:** `milestones off` / `milestones on` (`features/`). On unless the wearer switched it off.
+- **Other wearers (D119, 2026-12-05):** the same cards from their tenant cycle (`TenantRuntime.extra_ticks`). Their days in the lock count
+  from the first check that saw their paired lock locked under the current pairing, and only while the newest check still does
+  (`ManagedLockObservationSource.lock_days`); their tasks done come from their own database.
 
 Never shown: Trust, tokens, or anything about when the release comes.
 
 ## Deferred
 
-- **Other wearers:** only the owner's bot runs the loop for now. Their lock age needs a per-tenant lock reader; their task count works
-  already (`get_tasks_done` on their own database).
+Nothing.

@@ -124,6 +124,7 @@ class TenantRuntime:
     # Owner, 2026-11-17 ("make all the things available for other users, if they choose so"): further passes of THIS wearer, each
     # (name, callable(now)); run once per cycle, a failure stays in its pass.
     extra_ticks: list = field(default_factory=list)
+    lock_source: object | None = None                 # system.managed_lock_source.ManagedLockObservationSource of THIS tenant's paired lock
 
     def handle_message(self, incoming: IncomingMessage) -> OutgoingMessage:
         """The tenant's own application entry (the Discord routing of E3 calls it). It never sees another tenant's data."""
@@ -351,7 +352,7 @@ class TenantFactory:
             telemetry=wiring.telemetry_store, research=wiring.research_preferences, iron_contract=wiring.iron_contract, vacation=wiring.vacation,
             exemption_reply=exemption_reply, coach=coach_dm)
         runtime = TenantRuntime(tenant_id=tenant.id, db_path=path, core=core, wearer_user_id=wearer.id, application_service=service,
-                                wiring=wiring, process_id=process_id, clock=s.clock, notes=list(wiring.notes))
+                                wiring=wiring, process_id=process_id, clock=s.clock, notes=list(wiring.notes), lock_source=source)
         detectors = self._detectors(path, core, cfg, wearer.id, tokens, connections, wiring)
         if detectors is not None and detectors.signals is not None:
             from system.dm_actions import InfractionDm, discord_user_resolver as _resolver
@@ -649,8 +650,9 @@ class TenantFactory:
         resolve = discord_user_resolver(core)
         health = HealthPattern(core, user_id=wearer, iso_week=week_label(window.local), paused=lambda now: wiring.vacation.is_paused(wearer, now))
         runtime.extra_ticks.append(("health pattern", health.tick))
-        from system.milestones_wiring import build_milestones     # D116: their task milestones (their switch: `milestones off`)
-        runtime.extra_ticks.append(("milestones", build_milestones(core, user_id=wearer).tick))
+        from system.milestones_wiring import build_milestones     # D116: days in their paired lock and tasks done (`milestones off`)
+        source = runtime.lock_source
+        runtime.extra_ticks.append(("milestones", build_milestones(core, user_id=wearer, lock_days=getattr(source, "lock_days", None)).tick))
         recovery = None
         checks = runtime.proof_checks
         if checks is not None:
@@ -939,14 +941,15 @@ class TenantFactory:
         from messaging.typed_actions import ActionDispatcher, TypedActions
         typed = TypedActions(core)
 
-        def turn(user_id: str, text: str, message_id: str | None) -> str | None:
+        def turn(user_id: str, text: str, message_id: str | None):
             reply = _turn(user_id, text, message_id)
             from database.database import Database as _Db
             from messaging.chaster_log import log_chaster_exchange
-            log_chaster_exchange(_Db(path, core=core), now=s.clock.now(), text=text, reply=reply, conversation_id=None, message_id=message_id)
+            said = getattr(reply, "text", reply)
+            log_chaster_exchange(_Db(path, core=core), now=s.clock.now(), text=text, reply=said, conversation_id=None, message_id=message_id)
             return reply
 
-        def _turn(user_id: str, text: str, message_id: str | None) -> str | None:
+        def _turn(user_id: str, text: str, message_id: str | None):
             # The Chaster channel in full (owner, 2026-11-28): as for the owner, a typed answer presses the option in THIS tenant's runtime,
             # anything else is handled like a Discord DM, and buttons in the reply become numbered options.
             now = s.clock.now()
@@ -965,9 +968,10 @@ class TenantFactory:
                 out = ActionDispatcher(lambda: runtime.dm_actions).press(user_id, picked)
             else:
                 out = holder["service"].handle_message_as(user_id, text, now, external_message_id=message_id)
-            if out is None or not out.text:
-                return None
-            return typed.offer(user_id, out.text, out.actions, now)
+            # D117: the follow-ups and their buttons in the same message, the cards (charts, task cards) as pictures.
+            from messaging.chaster_reply import chaster_reply
+            from visuals.cards import render
+            return chaster_reply(out, typed=typed, user_id=user_id, now=now, picture_for=render)
 
         async def handler(unified):
             import asyncio
