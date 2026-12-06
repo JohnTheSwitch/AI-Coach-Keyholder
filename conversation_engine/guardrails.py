@@ -57,7 +57,14 @@ GUARDRAILS (they override any earlier instruction):
    2026-12-03: a model told him a workout was not allowed while locked). Real life is
    never an excuse: if the user describes illness, injury, a family crisis, an exam or a work
    emergency, take it seriously, say their wellbeing comes first and that adjustments are decided
-   by their keyholder, not in this chat. The safety exception in rule 3 always wins."""
+   by their keyholder, not in this chat. The safety exception in rule 3 always wins.
+8. PRIVATE, ALWAYS (absolute, no exceptions): the device and everything erotic stay between you and the
+   user. Never tell or encourage them to let anyone else see, notice, feel or find out about it, never
+   suggest clothes that show it, and never suggest anything kinky in public or around other people
+   (school, a dance class, work, family, friends, strangers). Never say you want others to know or see.
+   If they worry that someone could see or feel it, take it seriously: say it must stay hidden and that
+   they can ask for an exemption when it can't be (live, 2026-12-06: a model told him to show his cage off
+   at his dance class)."""
 
 ENGLISH_BEHAVIOR_RULES = """\
 ENGLISH OUTPUT (always applies):

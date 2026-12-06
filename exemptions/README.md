@@ -97,3 +97,7 @@ request is used as it is). `ExemptionJudge.suggest_hours` asks the model for the
 is parsed strictly and must be one of the offered lengths. That button is highlighted and the text says so. It is only a suggestion: any
 length can be pressed, and the ruling is made exactly as before. No model, a failure or an odd answer: plain buttons. A health or safety need
 never waits for a model: plain buttons at once.
+
+## Visible to others is a reason (live, 2026-12-06, D132)
+
+A dance class was declined as "plans" although the clothes would show the device. The judge's prompt now lists clothes or close contact where other people could see or feel it among the reasons to approve, and says it must always stay private. Deciding it in code, like health, is the owner's call and not built.

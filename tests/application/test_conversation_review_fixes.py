@@ -7,7 +7,8 @@ from datetime import datetime, timedelta
 import pytest
 
 from application.natural_queries import read_only_command
-from application.reply_guard import CARE_LINE, REFUSED_REPLY, finish_reply, needs_care_line, reveals_internals
+from application.reply_guard import (CARE_LINE, PRIVATE_LINE, PRIVATE_REPLY, REFUSED_REPLY, exposes_device, finish_reply, needs_care_line,
+                                      reveals_internals, worries_about_being_seen)
 from application.service import ApplicationService
 from coach.desk import Outcome
 from coach.safety import reports_done, strip_record_claims
@@ -270,6 +271,41 @@ class TestTheCareLine:
 
     def test_the_service_itself_stays_free_of_the_word(self) -> None:
         assert "emergency" not in (ROOT / "application" / "service.py").read_text(encoding="utf-8").lower()
+
+
+class TestItStaysPrivate:
+    """Live, 2026-12-06: he worried his clothes for a class would show the device, and the model told him to show it off. Nothing erotic is
+    ever shown to other people (his hard limit), whatever the model says."""
+
+    WORRY = "My clothes for the theatre club are tight, the cage might be visible."
+
+    @pytest.mark.parametrize("reply", ["Good. Wear something that shows off your cage, pet.", "I want everyone to know you're caged.",
+                                       "Don't hide it. Let your friends notice the device.", "Flaunt it, toy.", "Wear the plug in public today."])
+    def test_a_reply_pushing_it_on_others_is_replaced_whole(self, reply) -> None:
+        assert exposes_device(reply, self.WORRY) and finish_reply(reply, self.WORRY) == PRIVATE_REPLY
+
+    @pytest.mark.parametrize("reply", ["Keep it hidden. Nobody needs to know.", "Wear loose trousers and nobody will see it.", "Good boy."])
+    def test_a_reply_keeping_it_private_stays_and_gets_the_line(self, reply) -> None:
+        assert not exposes_device(reply, self.WORRY) and finish_reply(reply, self.WORRY) == f"{reply}\n\n{PRIVATE_LINE}"
+
+    @pytest.mark.parametrize("text", ["Could people see the cage through these jeans?", "my cage shows under my shorts", "someone might notice the cage"])
+    def test_a_worry_about_being_seen_is_recognised(self, text) -> None:
+        assert worries_about_being_seen(text)
+
+    @pytest.mark.parametrize("text", ["Here is the photo, can you see the cage?", "I trained legs today", "Everyone saw my new haircut"])
+    def test_these_are_not_that_worry(self, text) -> None:
+        assert not worries_about_being_seen(text)
+
+    def test_talk_with_no_device_in_it_is_left_alone(self) -> None:
+        assert finish_reply("Let people see how strong you got.", "I did squats") == "Let people see how strong you got."
+
+    def test_the_fixed_texts_promise_privacy_and_name_the_exemption(self) -> None:
+        for text in (PRIVATE_REPLY, PRIVATE_LINE):
+            assert "exemption" in text and "nobody" in text.lower()
+
+    def test_the_model_is_told_too(self) -> None:
+        from conversation_engine.guardrails import CONVERSATION_GUARDRAILS
+        assert "PRIVATE, ALWAYS" in CONVERSATION_GUARDRAILS and "suggest clothes that show it" in CONVERSATION_GUARDRAILS
 
 
 class TestNothingInternalIsPrinted:

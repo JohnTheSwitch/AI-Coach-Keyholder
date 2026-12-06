@@ -731,3 +731,5 @@ description stays out. A confession gets a keyholder's reaction; the self-report
 startup. Same interface as Ollama (text, structured JSON, read-only tools); every exchange goes to `logs/model.log`. A refusal or a blocked
 prompt is an `LLMGenerationError`, so a model failure is never a verdict. Tell any wearer of such an install: their chats, judge
 explanations and lock state go to that provider, and providers' usage policies may refuse explicit content.
+
+D132 (live, 2026-12-06): guardrail 8, "PRIVATE, ALWAYS": the device and everything erotic stay between the model and the user; never encourage letting anyone see, notice, feel or find out about it. `application/reply_guard.py` enforces it after the model (a reply that does is replaced whole), so it never depends on the model obeying.
