@@ -140,6 +140,9 @@ Some findings are reviewed by Claude, never by the wearer or the local model (`c
 lists and decides them): tamper findings (48 h, then SYSTEM_TAMPERING), owner commands that cleared a consequence (raised as tamper findings),
 a health button pressed after he owned up or lost (`late_health`: cleared at once and counted in G2; Claude may count it as a false health
 claim; unreviewed it stays cleared), and an answer the model could not judge for JUDGE_GIVE_UP (`unjudged`: unreviewed in 48 h = unexplained).
+Owner, 2026-12-06 (D131, too many DMs; chose "Claude's review notices"): a tamper finding sends no DM when raised, confirmed or cleared by
+Claude (it was never his to explain, and most are Claude's own work); he hears of one only when it counts (rejected, or not confirmed in
+48 h), and that DM starts with what it was.
 The judge gets the bot's own records for the window (`system.keyholder_lock_source.describe_records`): a claimed outage they do not show is
 not an explanation.
 

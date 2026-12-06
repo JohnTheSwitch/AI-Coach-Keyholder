@@ -413,11 +413,12 @@ class LineService:
                        (lock_id, task_id, _iso(now), row["id"]))
             write_event(tx, DomainEvent(event_type="lines.sheet_assigned", source_module="lines", occurred_at=now,
                                         payload={"line_assignment_id": row["id"]}))
-            enqueue_in_transaction(tx, user_id=self.user_id, kind="lines", dedupe_key=f"lines:sheet:{row['id']}:{task_id}", now=now,
-                                   text=(f"Your swats are in Chaster now: {swats_for(left)} light swats, counted aloud, then a photo of the skin only, "
-                                         "within 2 hours." if row.get("mode") == "swats" else
-                                         f"Your lines are in Chaster now: write \"{row['sentence']}\" {left} times by hand, then submit a photo of the "
-                                         "sheet with Chaster's code in the task."))
+            # Owner, 2026-12-06 (too many DMs; chose "Lines 'back in Chaster' too"): a sheet going into Chaster sends nothing, Chaster shows
+            # it. Swats keep their DM: their 2 hours start now.
+            if row.get("mode") == "swats":
+                enqueue_in_transaction(tx, user_id=self.user_id, kind="lines", dedupe_key=f"lines:sheet:{row['id']}:{task_id}", now=now,
+                                       text=(f"Your swats are in Chaster now: {swats_for(left)} light swats, counted aloud, then a photo of the skin "
+                                             "only, within 2 hours."))
 
         apply_transition(self._core, write=write)
         decision("lines", "A sheet of lines was put on Chaster as a task.", line_assignment_id=row["id"], lines=left)
@@ -468,9 +469,7 @@ class LineService:
             tx.execute("UPDATE line_assignments SET lock_id = NULL, task_id = NULL, task_assigned_at = NULL WHERE id = ? AND task_id = ?", (row["id"], task_id))
             write_event(tx, DomainEvent(event_type="lines.sheet_yielded", source_module="lines", occurred_at=now,
                                         payload={"line_assignment_id": row["id"]}))
-            enqueue_in_transaction(tx, user_id=self.user_id, kind="lines", dedupe_key=f"lines:yielded:{row['id']}:{task_id}", now=now, immediate=True,
-                                   text=("Your lines sheet stepped aside in Chaster for another task. Keep writing: it comes back to "
-                                         "Chaster when that task is done, and then you send the photo of the sheet."))
+            # Owner, 2026-12-06 (too many DMs; chose "Lines step-aside notices"): stepping aside sends nothing.
 
         apply_transition(self._core, write=write)
         decision("lines", "A lines sheet stepped aside for a task he started.", line_assignment_id=row["id"])

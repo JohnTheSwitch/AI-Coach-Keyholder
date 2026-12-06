@@ -126,6 +126,9 @@ CLAUDE_REVIEW = timedelta(hours=48)
 TAMPER_NOTICE = ("This goes to Claude's review, not to you: unless Claude confirms within 48 hours that it was its own work or a mistake, "
                  "it counts as an incident.")
 _TAMPER_UNCONFIRMED = "Claude didn't confirm it within 48 hours, so it counts as an incident in two hours."
+# Owner, 2026-12-06 ("There is a lot of messages from discord that I don't think I need to get"; chose "Claude's review notices"): a tamper
+# finding is raised and confirmed without a DM (it was never his to explain, and most are Claude's own work). He hears of one only when it
+# goes against him (not confirmed in time, or rejected), and that DM says what it was.
 
 ASK_TEXT = ("Press **Explain** and tell me what happened in your next message; you have twelve hours. If it was a health or safety need, press that button "
             "instead and that's the end of it.")
@@ -299,9 +302,7 @@ class InfractionSignals:
             return False
         if tamper:
             decision("infractions", "Tamper finding: it goes to Claude's review.", kind=kind.value, detail=detail, facts=facts, review_by=_iso(deadline))
-            enqueue_in_transaction(tx, user_id=user_id, kind="infraction_wearer", dedupe_key=f"infraction:wearer:{signal_id}",
-                                   text=f"{detail}\n\n{TAMPER_NOTICE}", now=now)
-            return True
+            return True                                      # no DM (owner, 2026-12-06): he hears of it only if it counts
         decision("infractions", "Detector finding: the wearer is asked to explain.", kind=kind.value, detail=detail, facts=facts,
                  answer_by=_iso(now + GRACE))
         claim = kind is SignalKind.HEALTH_CLAIM
@@ -525,14 +526,17 @@ class InfractionSignals:
                 return None
             self._tell(signal_id, "claude", OutgoingMessage(text=f"Claude reviewed your appeal and did not accept it: {reason} It counts now."), now)
             return "counts"
+        tamper = row["kind"] == SignalKind.TAMPERING.value
         if confirmed:
             if not self._clear(signal_id, "claude_confirmed", now, note=f"Claude: {reason}"):
                 return None
-            self._tell(signal_id, "claude", OutgoingMessage(text=f"Claude reviewed it: {reason} It doesn't count."), now)
+            if not tamper:                                   # owner, 2026-12-06: a confirmed tamper finding sends nothing
+                self._tell(signal_id, "claude", OutgoingMessage(text=f"Claude reviewed it: {reason} It doesn't count."), now)
             return "cleared"
         if row["status"] == "decided" or not self._decide(signal_id, "not_explained", f"Claude: {reason}", _signal(row).rule_group, now):
             return None
-        self._tell(signal_id, "claude", OutgoingMessage(text=f"Claude reviewed it and did not confirm it: {reason} It counts as an incident in two hours."), now)
+        lead = f"{row['detail']}\n" if tamper else ""
+        self._tell(signal_id, "claude", OutgoingMessage(text=f"{lead}Claude reviewed it and did not confirm it: {reason} It counts as an incident in two hours."), now)
         return "counts"
 
     def clear_by_claude(self, signal_id: str, *, reason: str, now: datetime) -> bool:
@@ -543,7 +547,8 @@ class InfractionSignals:
         reason = (reason or "").strip()[:300]
         if not self._clear(signal_id, "claude_cleared", now, note=f"Claude: {reason}"):
             return False
-        self._tell(signal_id, "claude", OutgoingMessage(text=f"Claude reviewed it: {reason} It doesn't count."), now)
+        if row["kind"] != SignalKind.TAMPERING.value:       # owner, 2026-12-06: a tamper finding he never heard of sends nothing
+            self._tell(signal_id, "claude", OutgoingMessage(text=f"Claude reviewed it: {reason} It doesn't count."), now)
         return True
 
     def count_by_claude(self, signal_id: str, *, reason: str, now: datetime) -> bool:
@@ -731,7 +736,7 @@ class InfractionSignals:
             return
         if signal.kind is SignalKind.TAMPERING:              # owner, 2026-11-30: Claude did not confirm it in time
             if self._decide(signal.id, "silence", "Claude did not confirm it within 48 hours.", RULE_GROUPS[SignalKind.TAMPERING], now):
-                self._tell(signal.id, "silence", OutgoingMessage(text=_TAMPER_UNCONFIRMED), now)
+                self._tell(signal.id, "silence", OutgoingMessage(text=f"{signal.detail}\n{_TAMPER_UNCONFIRMED}"), now)
             return
         if self._decide(signal.id, "silence", "No answer by the deadline.", group, now):
             self._tell(signal.id, "silence", OutgoingMessage(text=_SILENCE, actions=_appeal_buttons(signal.id)), now)

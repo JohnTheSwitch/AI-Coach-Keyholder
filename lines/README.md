@@ -24,6 +24,9 @@ check or recovery task goes first); once the oldest sheet has waited 3 hours wit
 lines never hold hygiene forever. Typed lines otherwise get "Lines go on paper". The community review watch leaves these photos alone.
 Chaster's own "Typing Lines" extension is a partner extension: with it on the lock the bot could no longer rewrite the extension list
 (hygiene openings, the extension guard, the relock picture), so it is not used.
+Owner, 2026-12-06 ("There is a lot of messages from discord that I don't think I need to get"; D131): a sheet going into Chaster or
+stepping aside for another task sends no DM (Chaster shows it); the first DM with the sentence and the count stays, and swats keep their
+"in Chaster now" DM because their 2 hours start then.
 
 
 ## Swats instead, and the written request (owner, 2026-11-15/16; autonomous queue B1, B2; migration 083)

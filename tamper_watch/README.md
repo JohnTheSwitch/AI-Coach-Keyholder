@@ -3,7 +3,7 @@
 Owner, 2026-11-16: "the worst thing is ... that I can always go and unlock myself through the system". He is the wearer and the operator,
 so changing the system cannot be prevented; the tamper watch makes it visible.
 
-At every start (60 s after the bot is up) it checks, and raises each finding on the detectors' one path (`SignalKind.TAMPERING`: asked to
+At every start it compares (the git status and, since a bug fix of 2026-12-06, the history fingerprint, read the moment the bot starts: compared 60 s later, a Claude command the running bot carried out 30 s after start looked like history edited while it was off) and, 60 s after the bot is up, raises each finding on the detectors' one path (`SignalKind.TAMPERING`: asked to
 explain, judged on the explanation, unexplained = `SYSTEM_TAMPERING`, a moderate Incident in the Honesty domain; silence is the usual
 warning; 10 lines "I never change my keyholder's system behind its back."):
 

@@ -100,15 +100,20 @@ class TamperWatch:
         # (or dated before the last fingerprint without being in it) was written while the bot was off.
         self._last_alive, self._booted_at = last_alive, booted_at
         self._start_status: str | None = None      # read the moment the bot starts (bug fix 2026-11-16: read 60 s later it saw Claude's next edits)
+        # Bug fix 2026-12-06: the history fingerprint is compared the moment the bot starts too. Compared 60 s later, a Claude command the
+        # running bot carried out 30 s after start (it changed today's task) was asked about as history edited while the bot was off.
+        self._start_findings: list[Finding] | None = None
 
     # ------------------------------------------------------------------ at start
 
     def check_at_start(self, now: datetime) -> list[Finding]:
-        try:
-            findings = self._findings(now)
-        except Exception:
-            logger.exception("The tamper watch could not check this start; nothing is raised.")
-            return []
+        findings, self._start_findings = self._start_findings, None
+        if findings is None:
+            try:
+                findings = self._findings(now)
+            except Exception:
+                logger.exception("The tamper watch could not check this start; nothing is raised.")
+                return []
         for finding in findings:
             try:
                 self._raise(finding, now)
@@ -210,6 +215,10 @@ class TamperWatch:
         """The start check once (after the bot is up), then a fingerprint every PASS."""
         import asyncio
         self._start_status = await asyncio.to_thread(self._git, "status", "--porcelain", "--untracked-files=no") or ""
+        try:
+            self._start_findings = await asyncio.to_thread(self._findings, clock.now())     # compared now, raised once the bot is up
+        except Exception:
+            logger.exception("The tamper watch could not check this start; it is checked again after the delay.")
         await asyncio.sleep(initial_delay_seconds)
         await asyncio.to_thread(self.check_at_start, clock.now())
         while True:

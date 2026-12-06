@@ -176,6 +176,7 @@ class TestOnPaper:
         assert "by hand on paper" in rows(db, "SELECT text FROM notifications WHERE kind = 'lines'")[0]["text"]
         s.paper_tick(NOW)
         assert chaster.assigned == ['20 handwritten lines: "My keyholder trusts me with my breaks, and I use them only for hygiene." Photo of the sheet only.']
+        assert rows(db, "SELECT 1 FROM notifications WHERE dedupe_key LIKE 'lines:sheet:%'") == []   # owner, 2026-12-06: Chaster shows it
         assert s.is_lines_task("t1") and s.has_open_task()
         s.paper_tick(NOW)                                                   # nothing submitted yet: still open
         assert s.open_lines(U) == 20

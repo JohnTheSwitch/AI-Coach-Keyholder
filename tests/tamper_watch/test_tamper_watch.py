@@ -122,3 +122,28 @@ def test_without_a_trusted_upstream_every_commit_not_by_claude_is_asked_about(tm
     watch.check_at_start(NOW)
     git.head, git.log = "b" * 40, "b" * 40 + "\x1fpushed then pulled\x1fpushed then pulled\n\x1e"
     assert len(watch.check_at_start(NOW + timedelta(hours=1))) == 1
+
+
+def test_history_is_compared_when_the_bot_starts_not_a_minute_later(tmp_path) -> None:
+    """Bug fix 2026-12-06: compared 60 s after start, a Claude command the running bot carried out 30 s after start (it changed today's
+    task row) was raised as history edited while the bot was off."""
+    import asyncio
+
+    class Clock:
+        def now(self):
+            return NOW
+
+    db, git, raised, watch = world(tmp_path)
+    _event(db, 1)
+    watch.check_at_start(NOW)
+
+    async def run():
+        task = asyncio.create_task(watch.loop(Clock(), initial_delay_seconds=0.2))
+        await asyncio.sleep(0.05)
+        with db.transaction() as tx:                              # the running bot changes a row of the snapshot after the start
+            tx.execute("UPDATE domain_events SET payload_json = '{\"x\": 1}' WHERE id = 'e1'")
+        await asyncio.sleep(0.4)
+        task.cancel()
+
+    asyncio.run(run())
+    assert raised == []

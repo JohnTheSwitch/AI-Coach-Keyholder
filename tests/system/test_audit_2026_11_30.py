@@ -55,8 +55,8 @@ def test_a_tamper_finding_is_claudes_to_review(tmp_path) -> None:
     w = World(tmp_path)
     w.signals.raise_signal(user_id=USER, kind=SignalKind.TAMPERING, subject_id="dirty:1", trust_domain=DOMAIN, now=NOW,
                            detail="The bot started with uncommitted changes to its code.", wearer_text="Did you change me?", facts="f")
-    notice = rows(w.core, "SELECT text, actions_json FROM notifications WHERE dedupe_key LIKE 'infraction:wearer:%'")[0]
-    assert "Claude's review" in notice["text"] and notice["actions_json"] in (None, "[]")
+    # Owner, 2026-12-06 ("There is a lot of messages from discord that I don't think I need to get"): no DM when raised or confirmed.
+    assert rows(w.core, "SELECT text FROM notifications WHERE dedupe_key LIKE 'infraction:%'") == []
     sid = get_open_tamper_findings(w.core)[0]["id"]
     assert "Claude's to review" in w.signals.press(user_id=USER, signal_id=sid, action="explain", now=NOW).text
     w.advance(NOW + timedelta(hours=13))
@@ -64,6 +64,24 @@ def test_a_tamper_finding_is_claudes_to_review(tmp_path) -> None:
     assert w.signals.review_by_claude(sid, confirmed=True, reason="My own uncommitted work.", now=NOW + timedelta(hours=14)) == "cleared"
     assert rows(w.core, "SELECT status, cleared_reason FROM infraction_signals")[0] == {"status": "cleared", "cleared_reason": "claude_confirmed"}
     assert get_open_tamper_findings(w.core) == []
+    assert rows(w.core, "SELECT text FROM notifications WHERE dedupe_key LIKE 'infraction:%'") == []
+
+
+def test_he_hears_of_a_tamper_finding_only_when_it_counts_and_then_what_it_was(tmp_path) -> None:
+    """Owner, 2026-12-06 (chose "Claude's review notices"): a rejected or unconfirmed finding is the only DM, and it says what it was."""
+    from infractions.signals import CLAUDE_REVIEW, get_open_tamper_findings
+    w = World(tmp_path)
+    w.signals.raise_signal(user_id=USER, kind=SignalKind.TAMPERING, subject_id="history:1", trust_domain=DOMAIN, now=NOW,
+                           detail="The bot's stored history changed while it was not running.", wearer_text="Did you edit my database?", facts="f")
+    sid = get_open_tamper_findings(w.core)[0]["id"]
+    assert w.signals.review_by_claude(sid, confirmed=False, reason="A token row was typed in at 03:12.", now=NOW + timedelta(hours=1)) == "counts"
+    [text] = [r["text"] for r in rows(w.core, "SELECT text FROM notifications WHERE dedupe_key LIKE 'infraction:%'")]
+    assert text.startswith("The bot's stored history changed") and "did not confirm it: A token row" in text
+    w.signals.raise_signal(user_id=USER, kind=SignalKind.TAMPERING, subject_id="dirty:9", trust_domain=DOMAIN, now=NOW,
+                           detail="The bot started with uncommitted changes to its code.", wearer_text="Did you change me?", facts="f")
+    w.advance(NOW + CLAUDE_REVIEW + timedelta(minutes=1))
+    texts = [r["text"] for r in rows(w.core, "SELECT text FROM notifications WHERE dedupe_key LIKE 'infraction:silence:%'")]
+    assert texts == ["The bot started with uncommitted changes to its code.\nClaude didn't confirm it within 48 hours, so it counts as an incident in two hours."]
 
 
 def test_an_unconfirmed_tamper_finding_counts_after_48_hours(tmp_path) -> None:
@@ -145,5 +163,6 @@ def test_a_waiting_sheet_steps_aside_unless_a_photo_is_in(tmp_path) -> None:
     assert not lines.yield_sheet("lock", "task-1", NOW) and unassigned == []          # a photo is in: it stays
     entries.clear()
     assert lines.yield_sheet("lock", "task-1", NOW) and unassigned == ["lock"]
+    assert rows(core, "SELECT text FROM notifications WHERE dedupe_key LIKE 'lines:yielded:%'") == []   # owner, 2026-12-06: no DM
     assert rows(core, "SELECT task_id, status FROM line_assignments")[0] == {"task_id": None, "status": "open"}
     assert lines.open_lines("wearer") == 20                                            # still owed
