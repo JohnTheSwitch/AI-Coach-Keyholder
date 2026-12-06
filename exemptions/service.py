@@ -57,7 +57,9 @@ __all__ = ["ExemptionService", "ExemptionDecision", "is_exemption_request", "is_
            "get_partner_releases", "HEALTH_MINUTES", "CATEGORIES", "get_declined_requests", "DURATIONS", "SAFETY_LINE"]
 
 CATEGORIES = {"family": "Family event", "social": "Social occasion", "work_school": "Work or school", "health": "Health", "travel": "Travel", "other": "Something else"}
-DURATIONS = (3, 6, 12, 24, 72, 168)         # hours; a longer absence is what a vacation is for. 3 and 12: live, 2026-11-13, "till evening" had to be 24
+# Hours; a longer absence is what a vacation is for. 3 and 12: live, 2026-11-13, "till evening" had to be 24. 8, 10, 48 and 120: owner,
+# 2026-12-06 (D134, "more options for time between 6 and 12 hours", "Add 2 and 5 days"): two rows of five buttons, hours and days.
+DURATIONS = (3, 6, 8, 10, 12, 24, 48, 72, 120, 168)
 UNJUDGED_LIMIT = timedelta(hours=1)          # a request the judge could not decide this long is closed, never as a decline: "ask again"
 APPEAL_WINDOW = timedelta(hours=24)          # a new request this soon after a declined one is judged as an appeal
 MAX_APPEALS = 1                              # owner, 2026-11-13: one appeal, and it must bring something new; after it, "Take it anyway"

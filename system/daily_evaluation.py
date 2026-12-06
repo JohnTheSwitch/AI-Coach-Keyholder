@@ -293,15 +293,23 @@ class DailyEvaluationTask:
         monday = (day - timedelta(days=6)).isoformat()
         planned = get_planned_sessions(self._core, self._user, monday, day.isoformat())
         outcomes = get_training_outcomes(self._core, self._user, monday, day.isoformat())
-        counted = 0
-        for local_date in planned:
+        counted, shorts_owed, short_done = 0, False, False
+        for local_date, key in planned.items():
             o = outcomes.get(local_date)
             if o is not None and (o["status"] == "cancelled" or (o["status"] == "skipped" and o["outcome"] == "no_free_slot")):
                 continue
-            if o is None or (o["status"], o["outcome"]) != ("passed", "verified"):
+            verified = o is not None and (o["status"], o["outcome"]) == ("passed", "verified")
+            if key.endswith("_short"):
+                # D135 (owner, 2026-12-06, "Full + one short"): of the optional short sessions, one verified is enough. With one short
+                # session a week (other plans) that is the same rule as before.
+                shorts_owed, short_done = True, short_done or verified
+                continue
+            if not verified:
                 return False
             counted += 1
-        return counted >= 2
+        if shorts_owed and not short_done:
+            return False
+        return counted + short_done >= 2
 
     def _trained_before(self, day: date) -> bool:
         from obedience.service import get_verified_training

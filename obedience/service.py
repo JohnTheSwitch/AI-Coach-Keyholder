@@ -124,6 +124,12 @@ SURPRISE_REWARD = "0.05"                 # ...adds this to the token pool, unann
 # pays this when it is verified (instead of a surprise draw). Never in a Penalty Window's first 24 hours.
 EXTRA_REWARD = "0.10"
 EXTRA_WINDOW_WAIT = timedelta(hours=24)
+# D137 (owner, 2026-12-06: "now there aren't that many obedience tasks. I would add 2 optional ones: for Mondays and Thursdays"; chose
+# "Binding once accepted" and "Like a daily task"): an optional erotic task in its own slot on those days. Skip (or no answer by midnight)
+# costs nothing; once he says whether he is alone, it runs and counts like any task, and a verified one earns like the daily task.
+OPTIONAL_SLOT = 3
+OPTIONAL_ASK = ("An optional task today, if you want it. Are you alone right now? Alone gets the full version, not alone a discreet one. "
+                "Skipping costs nothing; once you take it, it counts like any task.")
 PREP_AHEAD = timedelta(minutes=30)      # owner, 2026-11-15: the clean-up heads-up comes this long before an erotic task
 # Owner, 2026-11-16 (queue A0): the heads-up goes out only when the task (chosen at the heads-up) goes in your ass; "may" when only one of
 # its two versions (alone / not alone) does.
@@ -637,7 +643,7 @@ _STATE_WORDS = {"planned": "planned for later today", "asking": "asked whether h
 def get_obedience_today(core: CoreDatabase, user_id: str, local_date: str) -> list[dict]:
     """Read-only (bug fix 2026-11-15): today's tasks and where each stands, in plain words, for the conversation context."""
     with core.transaction() as tx:
-        rows = tx.fetch_all("SELECT catalog_key, text, status, outcome FROM obedience_tasks WHERE user_id = ? AND local_date = ? ORDER BY slot",
+        rows = tx.fetch_all("SELECT catalog_key, text, status, outcome, slot FROM obedience_tasks WHERE user_id = ? AND local_date = ? ORDER BY slot",
                             (user_id, local_date))
     out = []
     for r in rows:
@@ -645,7 +651,8 @@ def get_obedience_today(core: CoreDatabase, user_id: str, local_date: str) -> li
         # optional (Q4c), so the model must know it, and that wanting to do it is not pushback.
         kind = ("optional short training session (his own choice: skipping it costs nothing; wanting to do it deserves encouragement)"
                 if r["catalog_key"].startswith("training:short:") else
-                "training session" if r["catalog_key"].startswith("training:") else (
+                "training session" if r["catalog_key"].startswith("training:") else
+                "optional obedience task (skipping it when asked costs nothing; once he takes it, it counts)" if r["slot"] == OPTIONAL_SLOT else (
             "task-board task" if r["catalog_key"].startswith("board:") else "obedience task"))
         state = _STATE_WORDS.get(r["status"], r["status"])
         if r["status"] == "passed" and r["outcome"] != "verified":
@@ -825,6 +832,10 @@ class ObedienceTasks:
         # (custom_tasks/); None for the owner, whose catalogue is his own.
         self.custom = None
         self.trust_domain: str | None = None        # owner, 2026-11-17: the check-in domain a verified task earns in (None: it earns nothing)
+        # D136 (owner, 2026-12-06: "from now on Tuesdays no obedience tasks, because I wouldn't have time for that"): weekdays (Monday 0)
+        # on which no daily task is planned at all, erotic or workout. Set by the wiring for the owner; empty for anyone else.
+        self.task_free_weekdays: frozenset = frozenset()
+        self.optional_weekdays: frozenset = frozenset()   # D137: weekdays with an optional erotic task (owner: Monday, Thursday)
 
     # ------------------------------------------------------------------ plan and start
 
@@ -844,6 +855,7 @@ class ObedienceTasks:
             except Exception:
                 log_pass_failure(logger, "The training plan's pass failed; tasks go on.")
         self._plan(now)
+        self._plan_optional(now)
         self._prep_notice(now)
         self._start_due(now)
         self.poll(now)
@@ -854,7 +866,8 @@ class ObedienceTasks:
 
     def _plan(self, now: datetime, *, training_only: bool = False) -> None:
         day = self._ports.today(now)
-        if self._row_for(day) is not None or self._ports.paused(now) or not self._ports.free_time(now):
+        if (self._row_for(day) is not None or self._ports.paused(now) or not self._ports.free_time(now)
+                or day.weekday() in self.task_free_weekdays):
             return
         moments, at = [], now + PLAN_STEP
         while self._ports.today(at) == day:
@@ -882,6 +895,33 @@ class ObedienceTasks:
 
         apply_transition(self._core, write=write)
         decision("obedience", "Today's obedience task was planned.", day=day.isoformat(), task=task.key, planned_at=_iso(planned))
+
+    def _plan_optional(self, now: datetime) -> None:
+        """D137: the optional erotic task of an optional weekday (slot OPTIONAL_SLOT), at a random moment of free time, asked like any task."""
+        day = self._ports.today(now)
+        if (day.weekday() not in self.optional_weekdays or day.weekday() in self.task_free_weekdays or self._ports.paused(now)
+                or not self._ports.free_time(now) or not self._ports.feature_on("erotic_tasks")):
+            return
+        with self._core.transaction() as tx:
+            if tx.fetch_one("SELECT 1 FROM obedience_tasks WHERE user_id = ? AND local_date = ? AND slot = ?",
+                            (self.user_id, day.isoformat(), OPTIONAL_SLOT)) is not None:
+                return
+        moments, at = [], now + PLAN_STEP
+        while self._ports.today(at) == day:
+            if self._ports.free_time(at) and self._ports.free_time(at + PHOTO_DEADLINE):
+                moments.append(at)
+            at += PLAN_STEP
+        if not moments:
+            return
+        planned, row_id = self._rng.choice(moments), str(uuid.uuid4())
+
+        def write(tx: Transaction, _s: object) -> bool:
+            return bool(tx.execute("INSERT OR IGNORE INTO obedience_tasks (id, user_id, local_date, catalog_key, text, planned_at, status, created_at, slot) "
+                                   "VALUES (?, ?, ?, ?, '', ?, 'planned', ?, ?)",
+                                   (row_id, self.user_id, day.isoformat(), ASK_KEY, _iso(planned), _iso(now), OPTIONAL_SLOT)).rowcount)
+
+        if apply_transition(self._core, write=write):
+            decision("obedience", "An optional task was planned.", day=day.isoformat(), planned_at=_iso(planned))
 
     def today_open(self, now: datetime) -> bool:
         """Read-only: today's task is not out yet (none planned, or only planned), so an extra training session may still take its place."""
@@ -1171,7 +1211,7 @@ class ObedienceTasks:
             return
         for row in rows:
             day = date.fromisoformat(row["local_date"])
-            picks = {m: (self._pick(day, m, erotic_only=True) if row.get("slot") == 1 else self._pick(day, m)) for m in (ALONE, DISCREET)}
+            picks = {m: (self._pick(day, m, erotic_only=True) if row.get("slot") in (1, OPTIONAL_SLOT) else self._pick(day, m)) for m in (ALONE, DISCREET)}
             anal = [m for m, t in picks.items() if uses_anal(t.text)]
             stored = json.dumps({m: {"key": t.key, "text": t.text, "note": t.dm_note} for m, t in picks.items()})
 
@@ -1200,6 +1240,10 @@ class ObedienceTasks:
         # Owner, 2026-11-16 23:00: no timer on "Are you alone right now?". Once asked, he may answer (and do the task) even in quiet hours;
         # still unanswered when the day ends = a missed task.
         asked = row["catalog_key"] == ASK_KEY and row["status"] == "asking"
+        if asked and row.get("mode") is None and self._ports.today(now).isoformat() != row["local_date"] and row.get("slot") == OPTIONAL_SLOT:
+            if self._close(row, "skipped", "optional_not_taken", now):
+                decision("obedience", "The optional task was not taken; no consequence.", day=row["local_date"])
+            return False
         if asked and row.get("mode") is None and self._ports.today(now).isoformat() != row["local_date"] and not self._ports.paused(now):
             if self._close(row, "failed", "unanswered", now):
                 self._ports.raise_failure(row, "unanswered", now)
@@ -1240,7 +1284,7 @@ class ObedienceTasks:
             if mode is None:
                 return False                                            # waits for his answer (no timer since 2026-11-16)
             prepared = self._prepared(row, mode)
-            task = prepared or (self._pick(self._ports.today(now), mode, erotic_only=True) if row.get("slot") == 1
+            task = prepared or (self._pick(self._ports.today(now), mode, erotic_only=True) if row.get("slot") in (1, OPTIONAL_SLOT)
                                 else self._pick(self._ports.today(now), mode))
             key, text, note = task.key, task.text, task.dm_note
         task_id = self._chaster.assign(lock_id, (text if row.get("details") else chaster_brief(text))[:200])   # training texts are brief already
@@ -1315,6 +1359,8 @@ class ObedienceTasks:
                 f"mandatory. Answer when you can, even in quiet hours; unanswered at midnight counts as a missed task.")
         actions = (ActionSpec(action_id=f"obedience:alone:{row['id']}", label="I'm alone"),
                    ActionSpec(action_id=f"obedience:discreet:{row['id']}", label="Not alone"))
+        if row.get("slot") == OPTIONAL_SLOT:
+            text, actions = OPTIONAL_ASK, actions + (ActionSpec(action_id=f"obedience:skip:{row['id']}", label="Skip"),)
 
         def write(tx: Transaction, _s: object) -> bool:
             done = tx.execute("UPDATE obedience_tasks SET status = 'asking', asked_at = ? WHERE id = ? AND status = 'planned'",
@@ -1684,10 +1730,12 @@ class ObedienceTasks:
             if row["status"] != "assigned":
                 return "That task is already decided."
             return self._run_toy(row, now, minutes=max(1, int(again.group(1))))
-        if action not in ("cannot", "later", "alone", "discreet", "toy", "plans"):
+        if action not in ("cannot", "later", "alone", "discreet", "toy", "plans", "skip"):
             return "That isn't one of the options."
         if row["status"] not in ("planned", "asking", "assigned", "submitted"):
             return "That task is already decided."
+        if action == "skip":
+            return self._skip_optional(row, now)
         if action == "plans":
             return self._plans(row, now)
         if action == "toy":
@@ -1724,6 +1772,17 @@ class ObedienceTasks:
         if row["catalog_key"] in (ASK_KEY, "") or row["catalog_key"].startswith(("workout_", "board:")):
             return PLANS_DONE
         return f"{PLANS_DONE} {moved_line(None, erotic=True)}"
+
+    def _skip_optional(self, row: dict, now: datetime) -> str:
+        """D137: Skip on the optional task, only before he took it (answered whether he is alone)."""
+        if row.get("slot") != OPTIONAL_SLOT:
+            return "That isn't one of the options."
+        if row.get("mode") is not None or row["status"] not in ("planned", "asking"):
+            return "You took this one, so it counts like any task now."
+        if not self._close(row, "skipped", "optional_declined", now):
+            return "That task is already decided."
+        decision("obedience", "The optional task was skipped; no consequence.", day=row["local_date"])
+        return "Skipped. No consequence."
 
     def _landing(self, row: dict) -> date | None:
         """Owner, 2026-12-06: the day an excused full session of `row` is expected back (its original day when `row` is itself a make-up)."""

@@ -70,3 +70,9 @@ anything else goes to `ApplicationService.handle_message_as` (onboarding, comman
   sends the text alone. `MessageRouter.send_to_user(pictures=...)` passes pictures to Chaster only (Discord draws its own cards).
 
 Not built: pictures the wearer sends in Chaster chat are not read (on Discord only the owner's Sleep Score screenshot uses them).
+
+## One list failing (D134, live 2026-12-06)
+
+From 10:49 Chaster answered 403 to the keyholder account's `GET /conversations` and every pass stopped, with only the error type in the log.
+Each list (`pending`, `approved`) is now read on its own: one that fails is named in the warning (type and HTTP status) and the other is still
+forwarded. Both failing still fails the pass, and the first pass ever is the baseline only when both lists were read.

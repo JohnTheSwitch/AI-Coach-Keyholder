@@ -19,7 +19,7 @@ def plan(tmp_path, free=lambda at: 8 <= at.hour < 22, busy=()):
     from dataclasses import replace
 
     from training.plan import OWNER_PLAN
-    return TrainingPlan(core(tmp_path), user_id=U, free_time=free, today=lambda now: now.date(), plan=replace(OWNER_PLAN, legs_day=5, upper_day=6, short_days=(0, 3), busy_days=busy))   # the week these tests were written for
+    return TrainingPlan(core(tmp_path), user_id=U, free_time=free, today=lambda now: now.date(), plan=replace(OWNER_PLAN, legs_day=5, upper_day=6, short_days=(0, 3), busy_days=busy, short_kinds=()))   # the week these tests were written for
 
 
 def test_the_week(tmp_path) -> None:
@@ -291,9 +291,9 @@ def test_tuesday_never_gets_a_make_up_or_an_extra_and_the_limit_counts_usable_da
 def test_his_week_since_2026_12_01(tmp_path) -> None:
     """Owner, 2026-12-01 ("the sessions built rn are good, I just need to change when to do them"): legs Friday, upper Saturday, short Monday
     or Thursday (upper on the Thursday before Friday's legs), never Tuesday, Wednesday or Sunday; a make-up lapses at the next session of its kind."""
-    from training.plan import OWNER_PLAN
-    assert (OWNER_PLAN.legs_day, OWNER_PLAN.upper_day, OWNER_PLAN.short_days, OWNER_PLAN.busy_days) == (4, 5, (0, 3), (1, 2, 6))
-    p = TrainingPlan(core(tmp_path), user_id=U, free_time=lambda at: 8 <= at.hour < 22, today=lambda now: now.date())
+    dec_01 = _dec_01_plan()
+    assert (dec_01.legs_day, dec_01.upper_day, dec_01.short_days, dec_01.busy_days) == (4, 5, (0, 3), (1, 2, 6))
+    p = TrainingPlan(core(tmp_path), user_id=U, free_time=lambda at: 8 <= at.hour < 22, today=lambda now: now.date(), plan=dec_01)
     outcomes = {}
     p.outcome_on = lambda d: outcomes.get(d)
     p.done_on = lambda d: False
@@ -307,7 +307,7 @@ def test_his_week_since_2026_12_01(tmp_path) -> None:
     outcomes[sat.isoformat()] = {"status": "passed", "outcome": "verified"}
     monday = p.day_task(date(2026, 12, 7))
     assert monday is not None and "Make-up" in monday.details               # Friday's legs, made up on Monday
-    p2 = TrainingPlan(core(tmp_path / "b"), user_id=U, free_time=lambda at: 8 <= at.hour < 22, today=lambda now: now.date())
+    p2 = TrainingPlan(core(tmp_path / "b"), user_id=U, free_time=lambda at: 8 <= at.hour < 22, today=lambda now: now.date(), plan=dec_01)
     p2.outcome_on, p2.done_on = (lambda d: {"status": "cancelled", "outcome": "plans"} if d == "2026-12-04" else None), (lambda d: False)
     p2.day_task(fri)
     p2.day_task(sat)
@@ -341,8 +341,16 @@ def test_a_plain_wish_to_train_is_answered_from_the_plan(tmp_path) -> None:
     assert "no-training days, so it can't count" in busy.extra(U, "I want to work out today", tue).text
 
 
+def _dec_01_plan():
+    """His week from 2026-12-01 to 2026-12-06 (legs Friday, upper Saturday, one short session Monday or Thursday): the make-up tests were
+    written for it, and the mechanics they test are the same in the week after it (D135)."""
+    from dataclasses import replace
+    from training.plan import OWNER_PLAN
+    return replace(OWNER_PLAN, upper_day=5, busy_days=(1, 2, 6), short_kinds=())
+
+
 def _his_plan(tmp_path, outcomes):
-    p = TrainingPlan(core(tmp_path), user_id=U, free_time=lambda at: 8 <= at.hour < 22, today=lambda now: now.date())
+    p = TrainingPlan(core(tmp_path), user_id=U, free_time=lambda at: 8 <= at.hour < 22, today=lambda now: now.date(), plan=_dec_01_plan())
     p.outcome_on = lambda d: outcomes.get(d)
     p.done_on = lambda d: outcomes.get(d, {}).get("status") == "passed"
     return p

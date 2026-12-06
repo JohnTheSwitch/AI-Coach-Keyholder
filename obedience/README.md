@@ -200,3 +200,18 @@ works for other things making that day not clean as well." The bot still picks t
 - A full workout an exemption ran out or that found no free time left: one DM, "couldn't happen (...): no consequence", with the day.
 - On the make-up day, one reminder `MOVED_REMIND_BEFORE` (3 h) before its deadline, never in the first hour after it went out: missing it is
   a missed task, and an unexplained one makes the day not clean. Optional short sessions say nothing.
+
+## No task on Tuesdays (D136, owner 2026-12-06)
+
+"From now on Tuesdays no obedience tasks, because I wouldn't have time for that." `task_free_weekdays` (weekdays, Monday 0) stops `_plan`
+on those days, so nothing is planned, asked or assigned. The wiring sets Tuesday for the owner only; another wearer's set is empty. With
+his week from 7 Dec (D135) his erotic task days are Wednesday and Saturday; Monday and Thursday carry the optional short sessions and
+an optional erotic task (D137), Friday and Sunday the full sessions.
+
+## Optional tasks on Monday and Thursday (D137, owner 2026-12-06)
+
+"Now there aren't that many obedience tasks. I would add 2 optional ones: for Mondays and Thursdays." `_plan_optional` files one erotic
+task in slot `OPTIONAL_SLOT` (3) on each of `optional_weekdays` (the wiring: Monday and Thursday, the owner only), at a random moment of
+free time, beside the day's own task. Its question (`OPTIONAL_ASK`) says it is optional and adds a Skip button. Skip, or no answer by
+midnight, closes it as `skipped` (`optional_declined` / `optional_not_taken`): no failure, no incident. Once he answers whether he is alone
+it is binding like any task (his choice, "Binding once accepted"), and a verified one earns like the daily task ("Like a daily task").

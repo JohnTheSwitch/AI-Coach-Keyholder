@@ -101,3 +101,49 @@ class TestTheInbox:
         text = (ROOT / "bot" / "discord_bot.py").read_text(encoding="utf-8")
         assert "KeyholderInboxWatch(" in text and "bot.keyholder_inbox = keyholder_inbox_coro" in text
         assert "send_message" not in (ROOT / "messaging" / "keyholder_inbox.py").read_text(encoding="utf-8")
+
+
+class TestOneListFailing:
+    """Live, 2026-12-06: Chaster answered 403 for the conversations and the whole pass stopped; one list failing no longer hides the other."""
+
+    class Refused(Exception):
+        status_code = 403
+
+    def test_the_other_list_is_still_read_and_the_log_names_the_failed_one(self, world, caplog) -> None:
+        watch, client, told = world
+        watch.run(NOW)                                             # the baseline, both lists read
+        real = client.list_conversations
+
+        def pending_refused(*, access_token, status="approved", limit=50):
+            if status == "pending":
+                raise self.Refused("HTTP 403")
+            return real(access_token=access_token, status=status, limit=limit)
+
+        client.list_conversations = pending_refused
+        client.by_status["approved"] = [conversation("c1", "m1")]
+        with caplog.at_level("WARNING"):
+            assert watch.run(NOW) == 1
+        assert "pending (Refused, status 403)" in caplog.text
+
+    def test_both_failing_still_raises(self, world) -> None:
+        watch, client, _ = world
+        watch.run(NOW)
+        client.fail = True
+        with pytest.raises(RuntimeError):
+            watch.run(NOW)
+
+    def test_no_baseline_from_half_a_pass(self, world) -> None:
+        watch, client, told = world
+        real = client.list_conversations
+
+        def pending_refused(*, access_token, status="approved", limit=50):
+            if status == "pending":
+                raise self.Refused("HTTP 403")
+            return real(access_token=access_token, status=status, limit=limit)
+
+        client.list_conversations = pending_refused
+        with pytest.raises(self.Refused):
+            watch.run(NOW)
+        client.list_conversations = real
+        client.by_status["pending"] = [conversation("c1", "m1", status="pending")]
+        assert watch.run(NOW) == 0 and told == []                  # this full pass is the baseline

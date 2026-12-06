@@ -91,3 +91,11 @@ counted with Claude's `training-credit` (obedience/README.md).
 the owed full session as today's make-up even on a busy day (`set_makeup(..., busy_ok=True)`; `_makeup_for` reads a filed make-up before the
 busy-day rule) and obedience turns today's task into it while it is only planned or the alone question is unanswered. The proof and the
 consequences are a make-up's; it is not owed again later in the week.
+
+## His week from 7 Dec (D135, owner 2026-12-06)
+
+Saturday is for dates now: legs Friday, upper body Sunday, no session on Tuesday, Wednesday or Saturday. `Plan.short_kinds` gives Monday its own
+short leg session and Thursday its own short upper-body one, both optional every week; with it there is no Monday question and no alternating
+kind (a plan without it keeps the one-a-week short session). A make-up takes only a short day of its own kind ("Same split"): a missed leg day
+comes back on Monday, a missed upper day on Thursday. The Sunday week bonus (`system/daily_evaluation.py::_week_complete`) needs every full
+session plus at least one short one; skipping a short session costs nothing else.

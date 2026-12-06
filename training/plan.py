@@ -112,14 +112,21 @@ class Plan:
     upper_day: int = 6                                   # the full upper-body day
     short_days: tuple = (0, 3)                           # the optional short session's candidate days, in week order (one or two)
     busy_days: tuple = ()                                # owner, 2026-12-01: weekdays with no time; never a make-up or an extra session
+    # D135 (owner, 2026-12-06): (weekday, "legs" | "upper") pairs. Each listed day has its OWN optional short session of that kind, every
+    # week, and a make-up there must be of the same kind. Empty: the one-a-week short session on `short_days` as before.
+    short_kinds: tuple = ()
 
 
 # Owner, 2026-12-01 ("I think the sessions built rn are good, I just need to change when to do them"): Tuesday and Wednesday are his
 # longest days, Monday to Thursday he is short of sleep, Sunday is dance school, Saturday is his first free day (and often a date in the
 # evening). The sessions stay; the days move: legs on Friday, upper body on Saturday (it comes at the start of his free time, so it is done
 # before an evening out), the optional short session Monday or Thursday, never a session on Tuesday, Wednesday or Sunday.
+# D135 (owner, 2026-12-06: "On Saturdays I now started having dates ... Sundays are the better option for upper body workouts"; "Mondays are
+# only short legs and Thursdays only short upper"; chose "Both, each optional", make-ups "Same split", week bonus "Full + one short"):
+# legs Friday, upper body Sunday, no session on Tuesday, Wednesday or Saturday; Monday a short leg session and Thursday a short upper-body
+# one, both optional every week (a short leg session the day before Friday's legs would be legs two days running).
 OWNER_PLAN = Plan(EXERCISES, SESSIONS, WARM_UP, ALIASES, return_squat=95.0, harder_bw="slower, or the vest",
-                  legs_day=4, upper_day=5, short_days=(0, 3), busy_days=(1, 2, 6))
+                  legs_day=4, upper_day=6, short_days=(0, 3), busy_days=(1, 2, 5), short_kinds=((0, "legs"), (3, "upper")))
 
 
 def plan_from_json(data: dict) -> Plan:
@@ -185,7 +192,10 @@ def _load(ex: Exercise, load: float) -> str:
 
 def plan_summary(plan: Plan) -> str:
     """The plan as the wearer reads it before approving."""
-    short = (f"One short session on {DAY_NAMES[plan.short_days[0]]} or {DAY_NAMES[plan.short_days[1]]} (you choose on "
+    kinds = dict(plan.short_kinds)
+    short = ("Optional short sessions: " + ", ".join(f"{DAY_NAMES[d]} {'legs' if k == 'legs' else 'upper body'}" for d, k in sorted(kinds.items()))
+             + " (each can be skipped; the week bonus needs one of them)" if kinds else
+             f"One short session on {DAY_NAMES[plan.short_days[0]]} or {DAY_NAMES[plan.short_days[1]]} (you choose on "
              f"{DAY_NAMES[plan.short_days[0]]}; skipping it costs nothing)" if len(plan.short_days) == 2 else
              f"One short session on {DAY_NAMES[plan.short_days[0]]} (skipping it costs nothing)")
     lines = [f"{DAY_NAMES[plan.legs_day]}: the full leg day (A and B alternate). {DAY_NAMES[plan.upper_day]}: the full upper-body day. "

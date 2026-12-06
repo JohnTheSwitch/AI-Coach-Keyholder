@@ -160,7 +160,9 @@ class TrainingPlan:
             example = f"`log {name_} {self.weight(first.key):g} {first.sets}x{first.low}`" if first.unit != "bw" else f"`log {name_} {first.low},{first.low}`"
             lines.append(f"Keep 1-2 reps in reserve on the big lifts; isolation work close to failure. Log your sets here: {example}.")
         if optional:
-            lines.append("This short session is optional: if it doesn't fit today, skip it and go again at the weekend.")
+            lines.append("This short session is optional: if it doesn't fit today, skip it. The week bonus needs one of this week's short "
+                         "sessions." if plan.short_kinds else "This short session is optional: if it doesn't fit today, skip it and go again "
+                         "at the weekend.")
         if made_up is not None:
             lines.insert(1, f"Make-up for the session of {date.fromisoformat(made_up[1]).strftime('%a %d %b')}, which couldn't happen then. "
                             "It isn't optional: missing it counts as a missed task. A health or safety need always cancels it.")
@@ -186,6 +188,16 @@ class TrainingPlan:
             return self._next_legs(day)
         if weekday == plan.upper_day:
             return "upper"
+        fixed = self._fixed_kind(day)
+        if fixed is not None:
+            # D135 (owner, 2026-12-06): this day has its own optional short session of one kind, every week. An owed make-up of the same
+            # kind comes first; no optional session after a short night.
+            made_up = self._makeup_for(day)
+            if made_up is not None:
+                return made_up[0]
+            if self._slept_badly(day):
+                return None
+            return f"{self._next_legs(day)}_short" if fixed == "legs" else "upper_short"
         if weekday in plan.short_days and (len(plan.short_days) == 1
                                            or self._short_day(day) == ("mon" if weekday == plan.short_days[0] else "thu")):
             # Owner, 2026-12-01: with legs on Friday, a short leg session on the Thursday before would be legs two days running; it is
@@ -239,6 +251,9 @@ class TrainingPlan:
             if any(not self._excused(d) for d in tries.get(origin["local_date"], [])):
                 continue                                        # already made up (done, failed or missed): once only
             legs = origin["session_key"].startswith("legs")
+            fixed = self._fixed_kind(day)
+            if fixed is not None and (fixed == "legs") != legs:
+                continue                                        # D135: a short day of the other kind ("Same split")
             # Owner, 2026-12-01: once the next regular full session of the same kind has come, the make-up is no longer owed (no catching
             # up a leg day a week later on top of the new one).
             if any(origin["local_date"] < d and not k.endswith("_short") and k.startswith("legs") == legs for d, k in regular.items()):
@@ -284,6 +299,11 @@ class TrainingPlan:
             row = tx.fetch_one("SELECT makeup_of FROM training_sessions WHERE user_id = ? AND local_date = ? AND makeup_of IS NOT NULL",
                                (self.user_id, day.isoformat()))
         return row["makeup_of"] if row is not None else None
+
+    def _fixed_kind(self, day: date) -> str | None:
+        """D135: "legs" or "upper" when the plan gives this weekday its own short session of that kind, else None."""
+        plan = self.plan
+        return dict(plan.short_kinds).get(day.weekday()) if plan is not None and plan.short_kinds else None
 
     def _slept_badly(self, day: date) -> bool:
         try:
@@ -526,8 +546,9 @@ class TrainingPlan:
 
     def tick(self, now: datetime) -> None:
         day, plan = self._today(now), self.plan
-        if plan is None or len(plan.short_days) < 2 or day.weekday() != plan.short_days[0] or not self._free_time(now):
-            return
+        if (plan is None or plan.short_kinds or len(plan.short_days) < 2 or day.weekday() != plan.short_days[0]
+                or not self._free_time(now)):
+            return                                              # D135: with fixed short days there is nothing to choose
         later = DAY_NAMES[plan.short_days[1]]
         week = f"{day.isocalendar()[0]}-W{day.isocalendar()[1]:02d}"
         row_id = str(uuid.uuid4())

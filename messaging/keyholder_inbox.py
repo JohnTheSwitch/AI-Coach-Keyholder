@@ -65,12 +65,24 @@ class KeyholderInboxWatch:
         """One pass; returns how many messages were forwarded. Raises on a failed read (the loop logs it and tries again later)."""
         own = self._own()
         conversations: list[dict] = []
+        failed: list[tuple[str, Exception]] = []
         for status in _STATUSES:
-            body = self._tokens.call_with_token(self._kh_user, now=now, operation=lambda token, s=status: self._client.list_conversations(
-                access_token=token, status=s))
+            try:
+                body = self._tokens.call_with_token(self._kh_user, now=now, operation=lambda token, s=status: self._client.list_conversations(
+                    access_token=token, status=s))
+            except Exception as exc:
+                # Live, 2026-12-06: Chaster answered 403 from 10:49 and the whole pass stopped. One list failing no longer hides the
+                # other, and the log says which one.
+                failed.append((status, exc))
+                continue
             conversations.extend(c for c in body if isinstance(c, dict))
         with self._core.transaction() as tx:      # the first pass that succeeds is the baseline, even with no conversation at all
             baseline = tx.fetch_one("SELECT 1 FROM keyholder_inbox_seen WHERE conversation_id = ?", (_BASELINE,)) is None
+        if failed and (baseline or len(failed) == len(_STATUSES)):
+            raise failed[-1][1]                   # nothing read, or a baseline that would miss a list: try again next interval
+        if failed:
+            logger.warning("The keyholder inbox read only part of the conversations; failed: %s.", "; ".join(
+                f"{status} ({type(exc).__name__}, status {getattr(exc, 'status_code', None)})" for status, exc in failed))
         forwarded = 0
         for conversation in conversations:
             conversation_id, last = conversation.get("_id"), conversation.get("lastMessage")
