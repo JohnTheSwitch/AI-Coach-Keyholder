@@ -41,6 +41,21 @@ def _path_id(value: str, name: str) -> str:
     return quote(value.strip(), safe="")
 
 
+def _why(response) -> str:
+    """Live, 2026-12-06: GET /conversations answered 403 all day while the app showed the messages; the status alone could not say why.
+    Chaster's own short reason (its JSON `message`), or a note that the answer was an HTML page (a proxy, not the API). Never the request,
+    so never the token."""
+    try:
+        body = response.json()
+    except ValueError:
+        text = (getattr(response, "text", "") or "").lstrip()[:200].lower()
+        return " (an HTML page, not the API: a proxy or bot check)" if text.startswith(("<!doctype", "<html")) else ""
+    message = body.get("message") if isinstance(body, dict) else None
+    if isinstance(message, list):
+        message = "; ".join(str(m) for m in message)
+    return f": {' '.join(str(message).split())[:150]}" if message else ""
+
+
 class ChasterConversationClient:
     def send_message(self, *, access_token: str, conversation_id: str, message: str, attachments: str | None = None) -> dict:
         """Returns the created MessageForPublic as a raw dict. Raises ChasterLockApiError (a subclass-compatible error that the
@@ -131,7 +146,7 @@ class ChasterConversationClient:
             raise ChasterLockApiError("Network error contacting Chaster's conversations endpoint.") from exc
         if response.status_code not in ok:
             raise ChasterLockApiError(
-                f"Chaster's conversations endpoint returned HTTP {response.status_code}.", status_code=response.status_code)
+                f"Chaster's conversations endpoint returned HTTP {response.status_code}{_why(response)}.", status_code=response.status_code)
         try:
             return response.json()
         except ValueError as exc:

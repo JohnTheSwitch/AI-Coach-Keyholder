@@ -76,3 +76,7 @@ Not built: pictures the wearer sends in Chaster chat are not read (on Discord on
 From 10:49 Chaster answered 403 to the keyholder account's `GET /conversations` and every pass stopped, with only the error type in the log.
 Each list (`pending`, `approved`) is now read on its own: one that fails is named in the warning (type and HTTP status) and the other is still
 forwarded. Both failing still fails the pass, and the first pass ever is the baseline only when both lists were read.
+
+D138 (the same day): both lists kept failing with 403 while the Chaster app showed the account's messages as usual; the token still
+holds `messaging:read` and the public spec is unchanged. A refusal now carries Chaster's own reason, or says it was an HTML page from a
+proxy (`chaster/conversation_client.py::_why`).
