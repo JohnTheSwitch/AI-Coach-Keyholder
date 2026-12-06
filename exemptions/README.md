@@ -100,4 +100,4 @@ never waits for a model: plain buttons at once.
 
 ## Visible to others is a reason (live, 2026-12-06, D132)
 
-A dance class was declined as "plans" although the clothes would show the device. The judge's prompt now lists clothes or close contact where other people could see or feel it among the reasons to approve, and says it must always stay private. Deciding it in code, like health, is the owner's call and not built.
+A dance class was declined as "plans" although the clothes would show the device. The judge's prompt now lists clothes or close contact where other people could see or feel it among the reasons to approve, and says it must always stay private. D133 (owner, the same day): it is decided by code. `private.py::is_seen_by_others` reads the reason; a match is approved without a model and before the appeal limits, for at most `PRIVATE_AUTO_HOURS` (24, like health), recorded as `decided_by = 'private'` (not a health use).

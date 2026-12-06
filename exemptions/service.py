@@ -39,6 +39,7 @@ from typing import Callable, Protocol
 from uuid import uuid4
 
 from application.models import ActionSpec, OutgoingMessage
+from exemptions.private import PRIVATE_AUTO_HOURS, is_seen_by_others
 from infrastructure.database import Database as CoreDatabase
 from infrastructure.database import Transaction, apply_transition
 from infrastructure.decision_log import decision
@@ -636,7 +637,12 @@ class ExemptionService:
         if school:
             # Owner, 2026-12-05 (D110): his PE days. Approved by code, never a model (no wrong decline like 1 Dec), until the evening (D108).
             ruling = ExemptionRuling(Ruling.APPROVE, "It's a PE day, so school is approved.", by_code=True)
-        if not school and declined and not health and not is_health_or_safety(row["reason"]):
+        private = not school and not hygiene and not health_like and is_seen_by_others(row["reason"])
+        if private:
+            # D133 (owner, 2026-12-06): "people could see or feel it" is approved by code, never a model, and before the appeal limits: it
+            # always stays private. At most PRIVATE_AUTO_HOURS, like health.
+            ruling = ExemptionRuling(Ruling.APPROVE, "It stays private: if someone could see or feel it there, it comes off.", by_code=True)
+        if not school and not private and declined and not health and not is_health_or_safety(row["reason"]):
             if len(declined) > MAX_APPEALS:
                 ruling = ExemptionRuling(Ruling.DECLINE, "You've already used your appeal today.", by_code=True)
             elif brings_nothing_new(answer if follow_up else first, declined):
@@ -659,6 +665,8 @@ class ExemptionService:
                 span = timedelta(hours=HEALTH_AUTO_HOURS)
         elif health_like and ruling is not None and ruling.by_code:
             span = min(span, timedelta(hours=HEALTH_AUTO_HOURS))
+        elif private:
+            span = min(span, timedelta(hours=PRIVATE_AUTO_HOURS))
         if ruling is None:
             decision("exemptions", "Exemption request not judged yet (no usable answer from the model); retried on the next pass.", exemption_id=exemption_id)
             return f"I can't decide that right now. I'll tell you as soon as I have. {SAFETY_LINE}", ()
@@ -673,7 +681,7 @@ class ExemptionService:
         said = ruling.reason or ("Approved." if approve else "That isn't a reason to take it off.")
         if ruling.ruling is Ruling.UNCLEAR:
             said = "Still not specific enough to take it off."
-        by = "school_day" if school else "judge_health" if ruling.by_code and approve else "judge"
+        by = "school_day" if school else "private" if private else "judge_health" if ruling.by_code and approve else "judge"
 
         def write(tx: Transaction, _s: object) -> bool:
             done = tx.execute("UPDATE wear_exemptions SET status = ?, decided_at = ?, decided_by = ?, expires_at = ?, verdict_reason = ? WHERE id = ? AND status = 'requested'",
