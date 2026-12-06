@@ -34,7 +34,8 @@ def test_i_have_plans_takes_the_task_off_without_consequence(tmp_path) -> None:
     with w.core.transaction() as tx:
         note = tx.fetch_one("SELECT actions_json FROM notifications WHERE dedupe_key LIKE 'obedience:task:%'")
     assert PLANS_LABEL not in note["actions_json"]          # owner, 2026-11-29: never on the card ("It leads me to use it")
-    assert w.tasks.press(user_id=U, row_id=w.row()["id"], action="plans", now=w.due() + timedelta(minutes=3)) == PLANS_DONE
+    reply = w.tasks.press(user_id=U, row_id=w.row()["id"], action="plans", now=w.due() + timedelta(minutes=3))
+    assert reply.startswith(PLANS_DONE) and "comes back once" in reply          # owner, 2026-12-06: it says when it comes back
     assert (w.row()["status"], w.row()["outcome"]) == ("cancelled", "plans") and w.failures == [] and w.chaster.unassigned == 1
     assert get_plans_days(w.core, U, "2026-11-01", "2026-11-30") == [w.row()["local_date"]]
     assert w.tasks.press(user_id=U, row_id=w.row()["id"], action="plans", now=w.due()) == "That task is already decided."

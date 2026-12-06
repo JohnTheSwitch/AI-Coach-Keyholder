@@ -47,6 +47,7 @@ from conversation_engine.fallback import FallbackReason, render_fallback
 from conversation_engine.models import ResponseCategory, UnknownIdentityError
 from application.progress import is_progress_query, read_progress, render_progress
 from application.natural_queries import CAPABILITIES_TEXT, COMMANDS_TEXT, read_only_command
+from training.service import is_log_message as _is_log_message
 from application.reply_guard import finish_reply
 from application.review_consent_query import is_review_consent_query
 from application.terms_notice import TERMS_NOTICE
@@ -415,7 +416,7 @@ class ApplicationService:
                 if extra_reply is not None:
                     return extra_reply
 
-            if self.training_log is not None and (incoming.text or "").strip().lower().startswith("log "):
+            if self.training_log is not None and _is_log_message(incoming.text):
                 try:
                     logged = self.training_log(user.id, incoming.text, incoming.received_at)
                 except Exception:

@@ -39,11 +39,15 @@ EXERCISES: dict[str, Exercise] = {e.key: e for e in (
     Exercise("nordic", "Glute ham raise, as slow as you can down", 3, 3, 6, 0, 0, "bw", "2 min"),   # owner, 2026-11-28: his app's name
     Exercise("seated_calf", "Seated calf raise", 4, 12, 20, 40, 2.5, "kg", "60 s", "weight on the knees"),
     Exercise("bench", "Bench press", 3, 5, 8, 75, 2.5, "kg", "2 min", "superset with pull-ups, ~30 s between"),
-    Exercise("pullups", "Pull-ups", 3, 5, 8, 0, 0, "bw", "2 min", "as now"),
+    # Owner, 2026-12-06 ("make sure that every workout can be fully and properly logged, even the weighted pull ups"): he does them with a
+    # plate (+15 kg on 22 Nov); `log pullups +15 7,6,5` keeps the added weight, and every set at 8 adds 2.5 kg as on the bar.
+    Exercise("pullups", "Pull-ups", 3, 5, 8, 0, 2.5, "bw", "2 min", "as now"),
     Exercise("incline", "Incline dumbbell press", 3, 8, 12, 20, 2.5, "kg/hand", "90 s", "superset with cable rows"),
     Exercise("cable_row", "Cable row", 3, 8, 12, 34, 4, "kg", "90 s"),
     Exercise("triceps", "Triceps pushdown", 2, 8, 12, 18, 4, "kg", "60 s", "superset with curls"),
     Exercise("curl", "Biceps curl", 2, 8, 12, 14, 2, "kg", "60 s"),
+    # Owner, 2026-12-06 ("I added the pec decks myself and want them to be there"; chose "1 x 8-12"): 18 kg x 8 on 22 Nov.
+    Exercise("pec_deck", "Pec deck fly", 1, 8, 12, 18, 4, "kg", "60 s", "your own addition, after the curls"),
     Exercise("lateral", "Lateral raise", 2, 12, 20, 14, 1, "kg", "60 s", "superset with decline crunches"),
     Exercise("crunch", "Decline crunch", 2, 12, 20, 0, 0, "bw", "60 s"),
 )}
@@ -54,7 +58,7 @@ SESSIONS: dict[str, tuple[str, tuple[str, ...]]] = {
     "legs_a_short": ("Leg day A, short (30 min)", ("squat", "calf")),
     "legs_b": ("Leg day B: back of the thighs and glutes", ("rdl", "front_squat", "hip_thrust", "nordic", "seated_calf")),
     "legs_b_short": ("Leg day B, short (30 min)", ("rdl", "hip_thrust")),
-    "upper": ("Upper body in supersets (40-45 min)", ("bench", "pullups", "incline", "cable_row", "triceps", "curl", "lateral", "crunch")),
+    "upper": ("Upper body in supersets (40-45 min)", ("bench", "pullups", "incline", "cable_row", "triceps", "curl", "pec_deck", "lateral", "crunch")),
     "upper_short": ("Upper body, short (25 min): blocks 1 and 2", ("bench", "pullups", "incline", "cable_row")),
 }
 WARM_UP = {"upper": "Warm-up: one set of bench with 60 kg.", "upper_short": "Warm-up: one set of bench with 60 kg."}
@@ -79,6 +83,8 @@ ALIASES: dict[str, str] = {
     "curl": "curl", "biceps": "curl", "biceps curl": "curl",
     "lateral": "lateral", "lateral raise": "lateral", "upažování": "lateral",
     "crunch": "crunch", "decline crunch": "crunch",
+    "pec deck": "pec_deck", "pec decks": "pec_deck", "pec deck fly": "pec_deck", "pec fly": "pec_deck", "peck deck": "pec_deck",
+    "butterfly": "pec_deck", "motýlek": "pec_deck", "motylek": "pec_deck",
 }
 
 
@@ -173,7 +179,8 @@ def _day(name) -> int:
 
 
 def _load(ex: Exercise, load: float) -> str:
-    return {"kg": f"{load:g} kg", "kg/hand": f"{load:g} kg per hand", "plates": f"{load:g} large plates", "bw": "body weight"}[ex.unit]
+    return {"kg": f"{load:g} kg", "kg/hand": f"{load:g} kg per hand", "plates": f"{load:g} large plates",
+            "bw": f"body weight + {load:g} kg" if load > 0 else "body weight"}[ex.unit]
 
 
 def plan_summary(plan: Plan) -> str:

@@ -187,3 +187,22 @@ account is the owner's own). `keyholder_lock_source.py` and `owner_lock.py` take
 `his_install.py`: the startup one-offs about the owner's own days, timetable and locks (the 26-28 Nov corrections, the 29 Nov self-report
 card, his school-day ends and weekend quiet hours, the timer to 0 on his newly picked-up locks) run only when `OWNER_USER_ID` is his. Internal
 ids are random per install, so another person's computer never gets them (tests/system/test_his_install.py checks each call is gated).
+
+
+## The release token's day (D125, owner 2026-12-06)
+
+Owner: "seeing the consequences of my actions does more than the uncertainty" ("Yes, build it"). `release_token_forecast.py` projects the day
+whose midnight evaluation brings the token balance to one release (`TOKEN_COST`), at a clean day's progress (the average of the clean,
+unpaused days of the last 14; else `daily_progress` with no goals). Inside the daily evaluation's own transaction it compares "this day had
+been clean" with what happened and, when the day moved later, queues one DM naming the day, the reason and the old and new day. Clean and
+paused days say nothing. Never the pool, the token count or a release hour. `DailyEvaluationTask.release_forecast` is on for his install only
+(`is_his_install`); other wearers did not make this rule.
+
+
+## A missed workout costs another day (D127, owner 2026-12-06: "1 clean day")
+
+Owner: "I will always eventually get released even if I missed all the workouts, but it will take significantly longer." A missed task is
+warning-only (never a Penalty Window), so release stays reachable; `DailyEvaluationTask._training_forfeits` adds the "longer": each full
+training session whose missed-task finding was confirmed that day (not withdrawn) takes one clean day's progress
+(`release_token_forecast.clean_rate_in_transaction`) off the pool, through the day's `cost`, on top of the day earning nothing. Short
+sessions never cost. `training_miss_cost` is on for his install only.

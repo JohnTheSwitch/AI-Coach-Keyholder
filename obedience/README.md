@@ -90,6 +90,9 @@ task and never past free time; after that the task is done or it fails. No gag t
   and without consequence. A training day inside an exemption is still planned and given at the start of free time (live, 2026-12-04: a
   24-hour exemption for a PE class covered his leg day and nothing planned it); no erotic task is planned or started during an exemption. A session cancelled
   that way before the fix can be counted on the owner's word: `python -m cli obedience-credit-training --owner-id <id> --date YYYY-MM-DD`.
+  Claude's `training-credit` (D128, owner 2026-12-06) also counts one skipped for no free time or cancelled for plans, read from his workout
+  app (`CLAUDE_CREDITABLE`, `review_status = 'claude_credit'`): never a missed one, it earns nothing, a credited session is no longer owed
+  as a make-up, and each use goes to Claude's review.
 - **Clean-up heads-up** (owner, 2026-11-15): 30 minutes (`PREP_AHEAD`) before an erotic task (it may use a plug or a dildo; the task itself is
   chosen only at the alone question), a DM to use the toilet and rinse (plain lukewarm water, no soap; a douche not required). Once per task;
   none before a training session; never during an exemption (no task runs then).
@@ -183,3 +186,14 @@ The task closes as `cancelled` / `plans`, the Chaster task is taken back, nothin
 comes back on his next day (`_carried`: alone only, once, within PLANS_CARRY_DAYS); a training session waits in the plan by itself.
 `get_plans_days` is read by the daily evaluation (a paused day unless something else went wrong) and the weekly review (each use listed).
 `correct_to_plans` turned 28 Nov's missed task into one, once (`system/plans_wiring.py`).
+
+
+## Moved things name their day (D126, owner 2026-12-06: "Bot picks the day, names it")
+
+Owner: "when I move a training because of plans, I want it to remind me the last day I can do it before I would get a not clean day and that
+works for other things making that day not clean as well." The bot still picks the day (the next free one, D114); now it says which:
+- "I have plans" on a full workout: the reply names the day it lands on (`TrainingPlan.next_makeup_day`, a forecast; free time and new plans
+  can still move it); on an erotic task: it comes back once, on his next day without a workout when he is alone.
+- A full workout an exemption ran out or that found no free time left: one DM, "couldn't happen (...): no consequence", with the day.
+- On the make-up day, one reminder `MOVED_REMIND_BEFORE` (3 h) before its deadline, never in the first hour after it went out: missing it is
+  a missed task, and an unexplained one makes the day not clean. Optional short sessions say nothing.

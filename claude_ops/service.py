@@ -54,6 +54,13 @@ COMMANDS: dict[str, Command] = {c.name: c for c in (
     Command("incident-withdraw", ("incident_id",), True, "Withdraw a confirmed incident (Trust, warning and lines go back)."),
     Command("training-makeup", ("date", "session", "origin"), False, "Put a make-up session on a local date (session e.g. legs_b, upper; origin: the missed day)."),
     Command("training-correct", ("date", "session"), False, "Record a leg day as the other leg session (legs_a / legs_b)."),
+    # Owner, 2026-12-06 ("Make the system know about this workout and change everything that would change the behavioral long term").
+    Command("training-log", ("at", "line"), False,
+            "Sets read from his workout app's screenshot, filed for when they were done (at: ISO with offset, e.g. 2026-11-22T13:50+01:00; "
+            "line as after `log `, e.g. `bench 75 5,4`). The current weight follows unless a newer log exists; a past day's raise pays nothing."),
+    Command("training-credit", ("date",), True,
+            "A training session the bot never saw done (skipped for no free time, or cancelled for plans or an exemption) counts as done, "
+            "from his workout app's screenshot. Earns nothing; a credited session is no longer owed as a make-up."),
     Command("penalty-window-end", (), True, "End the running Penalty Window now."),
     Command("lines-drop-withdrawn", ("assignment_id",), True, "Drop open lines whose incident was withdrawn (they should never have been assigned)."),
     Command("sleep-score-record", ("night_date", "score", "asleep_hours", "sleep_start"), True,

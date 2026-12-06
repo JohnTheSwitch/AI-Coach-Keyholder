@@ -13,7 +13,8 @@ session becomes that day's obedience task (obedience/service.py asks `day_task`)
 - Weights: his current weight per exercise (`training_weights`, the plan's start weight until he logs). The first two leg days run the
   plan's return-from-break rule (squat 95 kg, the rest -10 %, one set fewer); every 7th week is a deload week (half the sets).
 - `log squat 105 4x9` or `log squat 105 10,10,9,10` (pull-ups and other body-weight work: `log pullups 8,8,7`): when every set reaches the
-  top of the range, the next session gets +step (2.5 kg on the bar, one plate on the machines).
+  top of the range, the next session gets +step (2.5 kg on the bar, one plate on the machines). Owner, 2026-12-06 (D129): also sets at
+  different weights (`log bench 75x5 75x4 60x10`), added weight (`log pullups +15 7,6,5`), exercises outside the plan, several lines.
 
 Proof: a Chaster photo of the gym after the session (owner, 2026-11-15; Chaster's code shown as usual). Nothing here changes lock time or acts on the lock.
 """
@@ -68,8 +69,6 @@ def wants_to_train(text: str) -> bool:
     return bool(_WANT.match(" ".join((text or "").lower().split()).strip(" .!?")))
 
 
-_LOG = re.compile(r"^\s*log\s+(?P<name>[^\d]+?)\s+(?:(?P<weight>\d+(?:[.,]\d+)?)\s*(?:kg)?\s+)?(?P<reps>\d+\s*[x×]\s*\d+|\d+(?:\s*[,;/ ]\s*\d+)*)\s*$",
-                  re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -153,7 +152,8 @@ class TrainingPlan:
             lines.append("- " + self._line(plan.exercises[key], deload=deload, returning=returning, plan=plan))
         if plan is OWNER_PLAN:
             lines.append("Keep 1-2 reps in reserve on squats, deadlifts and bench; isolation work close to failure. "
-                         "Log your sets here: `log squat 105 4x9`.")
+                         "Log your sets here: `log squat 105 4x9`; different weights: `log bench 75x5 75x4 60x10`; added weight: "
+                         "`log pullups +15 7,6,5`; anything else you do: `log dips 10,8`. Several lines in one message work too.")
         else:
             first = plan.exercises[keys[0]]
             name_ = first.key.replace("_", " ")
@@ -246,6 +246,41 @@ class TrainingPlan:
                 continue
             return (self._next_legs(day) if legs else origin["session_key"]), origin["local_date"]
         return None
+
+    def next_makeup_day(self, origin: str, after: date) -> date | None:
+        """Owner, 2026-12-06 ("Bot picks the day, names it"): read-only, the day after `after` on which the excused full session of `origin` is
+        expected as a make-up, or None (its week runs out, the next session of its kind comes first, or an older make-up takes the days). A
+        forecast: free time and new plans can still move it."""
+        plan = self.plan
+        if plan is None:
+            return None
+        start = date.fromisoformat(origin)
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT session_key FROM training_sessions WHERE user_id = ? AND local_date = ? AND makeup_of IS NULL",
+                               (self.user_id, origin))
+        if row is None or row["session_key"].endswith("_short"):
+            return None
+        legs = row["session_key"].startswith("legs")
+        own_day = plan.legs_day if legs else plan.upper_day
+        for k in range(1, MAKEUP_WINDOW_DAYS + 1):
+            day = after + timedelta(days=k)
+            if (day - start).days > MAKEUP_WINDOW_DAYS:
+                return None
+            if day.weekday() == own_day and day > start:
+                return None                                     # the next regular session of its kind comes first: no longer owed
+            if day.weekday() in (plan.legs_day, plan.upper_day):
+                continue                                        # a day with a full session of its own
+            made = self._makeup_for(day)
+            if made is not None and made[1] == origin:
+                return day
+        return None
+
+    def makeup_origin(self, day: date) -> str | None:
+        """Read-only: the date whose session `day` makes up, or None."""
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT makeup_of FROM training_sessions WHERE user_id = ? AND local_date = ? AND makeup_of IS NOT NULL",
+                               (self.user_id, day.isoformat()))
+        return row["makeup_of"] if row is not None else None
 
     def _slept_badly(self, day: date) -> bool:
         try:
@@ -534,48 +569,175 @@ class TrainingPlan:
     # ------------------------------------------------------------------ logging sets
 
     def log(self, user_id: str, text: str, now: datetime) -> OutgoingMessage | None:
-        """`log <exercise> [<kg>] <sets>x<reps> | <r1>,<r2>,...`. None when the message is not a log line."""
-        if user_id != self.user_id or not text or not text.strip().lower().startswith("log "):
+        """`log <exercise> [<kg>] <sets>x<reps> | <r1>,<r2>,...`, also sets at different weights (`log bench 75x5 75x4 60x10`), added
+        weight on body-weight work (`log pullups +15 7,6,5`), exercises outside the plan (`log dips 10,8`), and several lines in one
+        message (each starting with `log`, or a first line `log` and one exercise per line). None when the message is not a log line."""
+        if user_id != self.user_id or not is_log_message(text):
             return None
         plan = self.plan
         if plan is None:
             return None
-        match = _LOG.match(text.strip())
-        name = match.group("name").strip().lower() if match else ""
-        # Bug fix 2026-11-16: `log cable_row` (the key itself, with an underscore) was not understood.
-        key = plan.aliases.get(name) or plan.aliases.get(name.replace("_", " ")) or (name if name in plan.exercises else None)
-        if match is None or key is None:
+        entries = _log_entries(text)
+        replies = [self._log_one(plan, entry, now) for entry in entries]
+        return OutgoingMessage(text="\n".join(replies))
+
+    def _log_one(self, plan: Plan, entry: str, now: datetime) -> str:
+        parsed = _parse_entry(plan, entry)
+        if parsed is None:
             if plan is OWNER_PLAN:
-                return OutgoingMessage(text="I couldn't read that. Write it like `log squat 105 4x9` or `log pullups 8,8,7`.")
-            return OutgoingMessage(text="I couldn't read that. Write it like `log <exercise> <kg> 4x9` or `log <exercise> 8,8,7`. Exercises: "
-                                        + ", ".join(k.replace("_", " ") for k in plan.exercises) + ".")
-        ex = plan.exercises[key]
-        raw = match.group("reps").lower().replace("×", "x")
-        if "x" in raw:
-            sets, reps = (int(p) for p in raw.split("x"))
-            all_reps = [reps] * sets
-        else:
-            all_reps = [int(p) for p in re.split(r"[,;/ ]+", raw) if p]
-        weight = float(match.group("weight").replace(",", ".")) if match.group("weight") else None
-        if ex.unit != "bw" and weight is None:
-            return OutgoingMessage(text=f"How much weight? Write it like `log {name} {self.weight(key):g} 4x9`.")
-        all_top = bool(all_reps) and all(r >= ex.high for r in all_reps)
-        raised = (weight + ex.step) if all_top and ex.step and weight is not None else None
+                return ("I couldn't read that. Write it like `log squat 105 4x9`, `log bench 75x5 75x4 60x10` (different weights) or "
+                        "`log pullups +15 7,6,5` (added weight).")
+            return ("I couldn't read that. Write it like `log <exercise> <kg> 4x9` or `log <exercise> 8,8,7`. Exercises: "
+                    + ", ".join(k.replace("_", " ") for k in plan.exercises) + ".")
+        key, name, groups = parsed
+        ex = plan.exercises.get(key)
+        if ex is None:
+            self._write_log(key, None, groups, at=now, now=now)
+            listed = "" if plan is OWNER_PLAN else " Exercises: " + ", ".join(k.replace("_", " ") for k in plan.exercises) + "."
+            return f"Logged: {name}. It isn't in your plan, so it's kept in your history with no weight to follow.{listed}"
+        if ex.unit != "bw" and any(w is None for w, _ in groups):
+            return f"How much weight? Write it like `log {name} {self.weight(key):g} 4x9`."
+        all_top, raised = self._write_log(key, ex, groups, at=now, now=now)
+        return _logged_text(plan, ex, groups, all_top, raised)
+
+    def _write_log(self, key: str, ex: Exercise | None, groups: list[tuple[float | None, list[int]]], *, at: datetime, now: datetime,
+                   reason: str | None = None) -> tuple[bool, float | None]:
+        """One log row per weight at `at`. The heaviest weight's sets decide the progression (lighter sets are warm-up or back-off). The
+        current weight follows unless a later log of the exercise exists (a past workout filed late never overrides a newer one); an
+        exercise outside the plan has no current weight. Returns (every working set at the top, the raised weight or None)."""
+        working, reps = _working(groups)
+        all_top = ex is not None and bool(reps) and all(r >= ex.high for r in reps)
+        raised = (working + ex.step) if all_top and ex.step and working is not None else None
+        follow = None
+        if ex is not None:
+            follow = raised if raised is not None else working if working is not None else (0.0 if ex.unit == "bw" else None)
 
         def write(tx: Transaction, _s: object) -> None:
-            tx.execute("INSERT INTO training_logs (id, user_id, logged_at, exercise, weight, reps, all_top, raised_to) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                       (str(uuid.uuid4()), user_id, _iso(now), key, weight, ",".join(map(str, all_reps)), 1 if all_top else 0, raised))
-            if weight is not None:
+            for weight, group_reps in groups:
+                top = ex is not None and all(r >= ex.high for r in group_reps)
+                tx.execute("INSERT INTO training_logs (id, user_id, logged_at, exercise, weight, reps, all_top, raised_to) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                           (str(uuid.uuid4()), self.user_id, _iso(at), key, weight, ",".join(map(str, group_reps)), 1 if top else 0,
+                            raised if weight == working else None))
+            later = tx.fetch_one("SELECT 1 FROM training_logs WHERE user_id = ? AND exercise = ? AND logged_at > ?", (self.user_id, key, _iso(at)))
+            if follow is not None and later is None:
                 tx.execute("INSERT INTO training_weights (user_id, exercise, weight, updated_at) VALUES (?, ?, ?, ?) "
                            "ON CONFLICT(user_id, exercise) DO UPDATE SET weight = excluded.weight, updated_at = excluded.updated_at",
-                           (user_id, key, raised if raised is not None else weight, _iso(now)))
-            write_event(tx, DomainEvent(event_type="training.sets_logged", source_module="training", occurred_at=now,
-                                        payload={"exercise": key, "weight": weight, "reps": all_reps, "raised_to": raised}))
+                           (self.user_id, key, follow, _iso(now)))
+            payload = {"exercise": key, "weight": working, "reps": reps, "raised_to": raised, "in_plan": ex is not None}
+            if len(groups) > 1:
+                payload["sets"] = [{"weight": w, "reps": r} for w, r in groups]
+            if at != now:
+                payload |= {"logged_for": _iso(at), "reason": reason}
+            write_event(tx, DomainEvent(event_type="training.sets_logged", source_module="training", occurred_at=now, payload=payload))
 
         apply_transition(self._core, write=write)
+        return all_top, raised
+
+    def log_past(self, at: datetime, line: str, *, reason: str, now: datetime) -> str | None:
+        """Owner, 2026-12-06 ("Make the system know about this workout and change everything that would change the behavioral long term"):
+        Claude files sets from his workout app's screenshot for the moment they were done (`line` as after `log `, e.g. `bench 75 5,4`,
+        `bench 75x5 75x4 60x10`, `pullups +15 7,6,5`, `dips 10,8`). Never later than now. The weight follows unless a newer log
+        exists; a raise filed for a past day pays nothing, because the day's evaluation has already run. None when not understood."""
+        plan = self.plan
+        parsed = _parse_entry(plan, line) if plan is not None else None
+        if parsed is None or at > now:
+            return None
+        key, _name, groups = parsed
+        ex = plan.exercises.get(key)
+        if ex is not None and ex.unit != "bw" and any(w is None for w, _ in groups):
+            return None
+        _top, raised = self._write_log(key, ex, groups, at=at, now=now, reason=reason)
+        decision("training", "Claude filed logged sets for an earlier workout.", exercise=key, logged_for=_iso(at))
+        sets = "; ".join(f"{'' if w is None else f'{w:g} x '}{','.join(map(str, r))}" for w, r in groups)
+        now_txt = f"; now {self.weight(key):g}" if ex is not None else " (not in the plan)"
+        return f"{key} {sets} at {_iso(at)}{now_txt}" + (f" (raised to {raised:g})" if raised is not None else "")
+
+
+# ---------------------------------------------------------------------------------------------------------- reading a `log` line
+
+_NUM = r"\d+(?:[.,]\d+)?"
+_PAIR = rf"(\+?\s*{_NUM})\s*(kg)?\s*[x×*]\s*(\d+)"
+_ENTRY = re.compile(r"^\s*(?P<name>[^\d+]+?)\s+(?P<body>[+\d].*?)\s*$")
+_PAIRS = re.compile(rf"^{_PAIR}(?:\s*[,;/ ]\s*{_PAIR})+$", re.IGNORECASE)
+_ONE_PAIR = re.compile(rf"^{_PAIR}$", re.IGNORECASE)
+_PLAIN = re.compile(rf"^(?:(?P<weight>\+?\s*{_NUM})\s*(?:kg)?\s+)?(?P<reps>\d+\s*[x×]\s*\d+|\d+(?:\s*[,;/ ]\s*\d+)*)$", re.IGNORECASE)
+_LOG_START = re.compile(r"^\s*log(?:\s|:|$)", re.IGNORECASE)
+
+
+def is_log_message(text: str | None) -> bool:
+    """A DM that logs sets: `log ...`, or a first line `log` followed by one exercise per line."""
+    return bool(text) and bool(_LOG_START.match(text)) and bool(_log_entries(text))
+
+
+def _log_entries(text: str) -> list[str]:
+    lines = [line.strip() for line in (text or "").strip().splitlines() if line.strip()]
+    if not lines or not _LOG_START.match(lines[0]):
+        return []
+    if lines[0].lower().rstrip(":").strip() == "log":
+        return [_LOG_START.sub("", line, count=1).strip() if _LOG_START.match(line) else line for line in lines[1:]]
+    return [_LOG_START.sub("", line, count=1).strip() if _LOG_START.match(line) else line for line in lines]
+
+
+def _weight(raw: str) -> float:
+    return float(raw.replace("+", "").replace(" ", "").replace(",", "."))
+
+
+def _parse_entry(plan: Plan, entry: str) -> tuple[str, str, list[tuple[float | None, list[int]]]] | None:
+    """(exercise key, the name he wrote, [(weight or None, reps), ...] merged by weight in order) or None. A single `AxB` is sets x reps
+    (`3x8`) unless A can only be a weight (over 10, a decimal, `+` or `kg`): `75x5` is one set of 5 at 75."""
+    m = _ENTRY.match(entry or "")
+    if m is None:
+        return None
+    name = " ".join(m.group("name").strip().lower().rstrip(":").split())
+    body = m.group("body").replace("×", "x")
+    if not name:
+        return None
+    sets: list[tuple[float | None, int]] = []
+    if _PAIRS.match(body):
+        sets = [(_weight(p.group(1)), int(p.group(3))) for p in re.finditer(_PAIR, body, re.IGNORECASE)]
+    elif (one := _ONE_PAIR.match(body)) and ("+" in one.group(1) or one.group(2) or re.search(r"[.,]", one.group(1)) or _weight(one.group(1)) > 10):
+        sets = [(_weight(one.group(1)), int(one.group(3)))]
+    elif plain := _PLAIN.match(body):
+        weight = _weight(plain.group("weight")) if plain.group("weight") else None
+        raw = plain.group("reps").lower()
+        if "x" in raw:
+            n, reps = (int(p) for p in raw.split("x"))
+            sets = [(weight, reps)] * n
+        else:
+            sets = [(weight, int(p)) for p in re.split(r"[,;/ ]+", raw) if p]
+    if not sets or any(r <= 0 or r > 200 for _w, r in sets) or len(sets) > 30:
+        return None
+    key = plan.aliases.get(name) or plan.aliases.get(name.replace("_", " ")) or (name if name in plan.exercises else None) \
+        or (name.replace(" ", "_") if name.replace(" ", "_") in plan.exercises else None) or name
+    groups: dict[float | None, list[int]] = {}
+    for w, r in sets:
+        groups.setdefault(w, []).append(r)
+    return key, name, list(groups.items())
+
+
+def _working(groups: list[tuple[float | None, list[int]]]) -> tuple[float | None, list[int]]:
+    """The heaviest weight and its reps (body weight counts as 0)."""
+    return max(groups, key=lambda g: g[0] or 0.0)
+
+
+def _logged_text(plan: Plan, ex: Exercise, groups, all_top: bool, raised: float | None) -> str:
+    working, _reps = _working(groups)
+    if ex.unit == "bw":
+        added = (lambda w: f"body weight + {w:g} kg")
+        if raised is not None:
+            text = f"Logged: {ex.name}. Every set at the top of the range: next time {added(raised)}."
+        elif all_top and not working:
+            text = f"Logged: {ex.name}. Every set at the top of the range: make it harder next time ({plan.harder_bw})."
+        elif working:
+            text = f"Logged: {ex.name} at {added(working)}. Stay at this weight until every set reaches {ex.high}."
+        else:
+            text = f"Logged: {ex.name}. Stay at this weight until every set reaches {ex.high}."
+    else:
         unit = " per hand" if ex.unit == "kg/hand" else " plates" if ex.unit == "plates" else " kg"
         if raised is not None:
-            return OutgoingMessage(text=f"Logged: {ex.name}. Every set at the top of the range: next time {raised:g}{unit}.")
-        if all_top and ex.unit == "bw":
-            return OutgoingMessage(text=f"Logged: {ex.name}. Every set at the top of the range: make it harder next time ({plan.harder_bw}).")
-        return OutgoingMessage(text=f"Logged: {ex.name}. Stay at this weight until every set reaches {ex.high}.")
+            text = f"Logged: {ex.name}. Every set at the top of the range: next time {raised:g}{unit}."
+        else:
+            text = f"Logged: {ex.name}. Stay at this weight until every set reaches {ex.high}."
+    if len(groups) > 1:
+        text += f" The sets at {working or 0:g} count; the lighter ones are kept as warm-up or back-off sets."
+    return text

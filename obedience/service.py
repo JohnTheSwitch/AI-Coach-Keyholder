@@ -50,7 +50,7 @@ from infrastructure.pass_errors import log_pass_failure
 
 logger = logging.getLogger("ai_coach_keyholder.obedience")
 
-__all__ = ["ObedienceTasks", "Ports", "get_verified_training", "get_training_outcomes", "get_plans_days", "is_plans_mention", "PLANS_LABEL", "plan_extra_task", "credit_training", "plan_board_task", "get_obedience_state", "CATALOG", "Task", "PHOTO_DEADLINE", "WORKOUT_SHARE", "GEAR", "DEFAULT_OWNED", "ALL_GEAR"]
+__all__ = ["ObedienceTasks", "Ports", "get_verified_training", "get_training_outcomes", "get_plans_days", "get_task_keys", "is_plans_mention", "PLANS_LABEL", "plan_extra_task", "credit_training", "CLAUDE_CREDITABLE", "plan_board_task", "get_obedience_state", "CATALOG", "Task", "PHOTO_DEADLINE", "WORKOUT_SHARE", "GEAR", "DEFAULT_OWNED", "ALL_GEAR"]
 
 PHOTO_DEADLINE = timedelta(minutes=60)
 # Owner, 2026-11-29 11:35: "I know that in an emergency it will unlock me, I just don't need to be tempted." The task cards carry no
@@ -69,6 +69,26 @@ PLANS_DONE = ("Enjoy it. No consequence: the task comes off, today counts as a p
 # D114 (owner, 2026-12-05, "Plans move it"): a full training session is not dropped for plans; it moves (training.service, make-ups).
 PLANS_DONE_TRAINING = ("Enjoy it. No consequence: today counts as a paused day (your streak stays, no token), and the workout moves to your "
                        "next free day. It keeps moving until it's done, for up to a week.")
+# Owner, 2026-12-06 ("when I move a training because of plans, I want it to remind me the last day I can do it before I would get a not clean
+# day and that works for other things making that day not clean as well"; chose "Bot picks the day, names it"): whatever moves says the day it
+# lands on, and that day brings one reminder MOVED_REMIND_BEFORE its deadline.
+MOVED_REMIND_BEFORE = timedelta(hours=3)
+MOVED_REMIND_AFTER_START = timedelta(hours=1)        # not right on top of the task's own message
+
+
+def _day_name(d: date) -> str:
+    return f"{d:%A} {d.day} {d:%b}"
+
+
+def moved_line(landing: date | None, *, erotic: bool = False) -> str:
+    if erotic:
+        return ("It comes back once, on your next day without a workout when you're alone. Missing it then counts as a missed task, and an "
+                "unexplained one makes that day not clean.")
+    if landing is None:
+        return ("It comes back on your next free day within the week, unless the next session of its kind comes first. I'll say when it's "
+                "there.")
+    return (f"It lands on {_day_name(landing)}, due by the end of your free time that day. Missing it then counts as a missed task, and an "
+            "unexplained one makes that day not clean. If plans come up that day, it moves again.")
 _PLANS_WORDS = re.compile(
     r"\b(a date|on a date|my date|dating|date (?:today|tonight|later|this)|rande|going out|go out|out with|party|p[aá]rty|plans|pl[aá]ny|"
     r"oslav\w*|wedding|svatb\w*|dinner with|ve[čc]e[řr]\w* s|friends|k[aá]mar[aá]d\w*|birthday|narozenin\w*|family (?:visit|dinner)|n[aá]v[šs]t[eě]v\w*)\b",
@@ -658,6 +678,16 @@ def get_training_outcomes(core: CoreDatabase, user_id: str, start: str, end: str
     return {r["local_date"]: {"catalog_key": r["catalog_key"], "status": r["status"], "outcome": r["outcome"]} for r in rows}
 
 
+def get_task_keys(core: CoreDatabase, user_id: str, task_ids: list[str]) -> dict[str, str]:
+    """Read-only (owner, 2026-12-06): obedience task id -> its catalogue key, for the given ids."""
+    if not task_ids:
+        return {}
+    marks = ",".join("?" for _ in task_ids)
+    with core.transaction() as tx:
+        rows = tx.fetch_all(f"SELECT id, catalog_key FROM obedience_tasks WHERE user_id = ? AND id IN ({marks})", (user_id, *task_ids))
+    return {r["id"]: r["catalog_key"] or "" for r in rows}
+
+
 def get_plans_days(core: CoreDatabase, user_id: str, start: str, end: str) -> list[str]:
     """Read-only (owner, 2026-11-29): the local dates from `start` to `end` (inclusive) on which a task came off for "I have plans"."""
     with core.transaction() as tx:
@@ -742,23 +772,34 @@ def get_obedience_state(core: CoreDatabase, row_id: str) -> tuple[str, str | Non
     return None if row is None else (row["status"], row["outcome"])
 
 
-def credit_training(core: CoreDatabase, user_id: str, local_date: str, now: datetime) -> bool:
+# Owner, 2026-12-06 ("Make the system know about this workout"): Claude may also count a session the bot never saw done (the PC slept
+# through 22 Nov's upper day, so it was skipped for no free time; his workout app shows it). Never a missed or health-cancelled one.
+CLAUDE_CREDITABLE = (("cancelled", "exemption"), ("skipped", "no_free_slot"), ("cancelled", "plans"))
+
+
+def credit_training(core: CoreDatabase, user_id: str, local_date: str, now: datetime, *,
+                    creditable: tuple[tuple[str, str], ...] = (("cancelled", "exemption"),), by: str = "owner_credit",
+                    reason: str | None = None) -> bool:
     """Owner, 2026-11-15 (`python -m cli obedience-credit-training`): a training session a wear exemption cancelled before its photo (the bug
-    fixed the same day) counts as verified on the owner's word. Only such a row; True when one was credited."""
+    fixed the same day) counts as verified on the owner's word. Only such a row; True when one was credited. Claude's `training-credit`
+    (2026-12-06) passes CLAUDE_CREDITABLE and by="claude_credit". The day's evaluation has already run, so a credit earns nothing."""
+    pairs = " OR ".join("(status = ? AND outcome = ?)" for _ in creditable)
+
     def write(tx: Transaction, _s: object) -> str | None:
         row = tx.fetch_one("SELECT id FROM obedience_tasks WHERE user_id = ? AND local_date = ? AND catalog_key LIKE 'training:%' "
-                           "AND status = 'cancelled' AND outcome = 'exemption'", (user_id, local_date))
+                           f"AND ({pairs})", (user_id, local_date, *(v for p in creditable for v in p)))
         if row is None:
             return None
-        tx.execute("UPDATE obedience_tasks SET status = 'passed', outcome = 'verified', review_status = 'owner_credit', decided_at = ? WHERE id = ?",
-                   (_iso(now), row["id"]))
-        write_event(tx, DomainEvent(event_type="obedience.training_credited", source_module="obedience", occurred_at=now,
-                                    payload={"obedience_task_id": row["id"]}))
+        tx.execute("UPDATE obedience_tasks SET status = 'passed', outcome = 'verified', review_status = ?, decided_at = ? WHERE id = ?",
+                   (by, _iso(now), row["id"]))
+        payload = {"obedience_task_id": row["id"]} | ({"by": by, "reason": reason} if by != "owner_credit" else {})
+        write_event(tx, DomainEvent(event_type="obedience.training_credited", source_module="obedience", occurred_at=now, payload=payload))
         return row["id"]
 
     ident = apply_transition(core, write=write)
     if ident:
-        decision("obedience", "A training session cancelled by an exemption was credited as verified by the owner.", day=local_date)
+        decision("obedience", "A training session was credited as verified." if by != "owner_credit" else
+                 "A training session cancelled by an exemption was credited as verified by the owner.", day=local_date, by=by)
     return bool(ident)
 
 
@@ -806,6 +847,10 @@ class ObedienceTasks:
         self._prep_notice(now)
         self._start_due(now)
         self.poll(now)
+        try:
+            self._remind_moved(now)
+        except Exception:
+            log_pass_failure(logger, "The moved-workout reminder pass failed; tasks go on.")
 
     def _plan(self, now: datetime, *, training_only: bool = False) -> None:
         day = self._ports.today(now)
@@ -1092,6 +1137,7 @@ class ObedienceTasks:
                 logger.exception("A training task could not be taken back in Chaster.")
             if self._close(row, "cancelled", "exemption", now):
                 decision("obedience", "A training session ran out during a wear exemption: cancelled quietly, no consequence.", task=row["catalog_key"])
+                self._tell_moved(row, "your exemption covered it", now)
 
     def _prep_notice(self, now: datetime) -> None:
         """PREP_AHEAD before an erotic task its two versions are chosen (owner, 2026-11-16, A0), and the clean-up heads-up goes out only when
@@ -1143,7 +1189,8 @@ class ObedienceTasks:
             return False
         if (self._ports.today(now).isoformat() != row["local_date"] or (not anytime and not asked and not self._ports.free_time(now + PHOTO_DEADLINE))
                 or self._ports.paused(now)):
-            self._close(row, "skipped", "no_free_slot", now)            # the free time is over: no task today, no consequence
+            if self._close(row, "skipped", "no_free_slot", now) and not self._ports.paused(now):   # the free time is over: no task today, no consequence
+                self._tell_moved(row, "no free time was left", now)
             return False
         if row["catalog_key"] == KNEEL_KEY and now > _parse_iso(row["planned_at"]) + KNEEL_START_BY:
             self._close(row, "skipped", "no_free_slot", now)            # rung 6: the slot stayed taken, so the kneel is skipped, never missed
@@ -1652,7 +1699,55 @@ class ObedienceTasks:
             return "That task is already decided."
         decision("obedience", "A task came off for the wearer's plans; no consequence.", task=row["catalog_key"])
         full_training = row["catalog_key"].startswith("training:") and not row["catalog_key"].startswith("training:short:")
-        return PLANS_DONE_TRAINING if full_training else PLANS_DONE
+        if full_training:
+            return f"{PLANS_DONE_TRAINING} {moved_line(self._landing(row))}"
+        if row["catalog_key"] in (ASK_KEY, "") or row["catalog_key"].startswith(("workout_", "board:")):
+            return PLANS_DONE
+        return f"{PLANS_DONE} {moved_line(None, erotic=True)}"
+
+    def _landing(self, row: dict) -> date | None:
+        """Owner, 2026-12-06: the day an excused full session of `row` is expected back (its original day when `row` is itself a make-up)."""
+        plan = getattr(self, "training", None)
+        if plan is None or not hasattr(plan, "next_makeup_day"):
+            return None
+        try:
+            day = date.fromisoformat(row["local_date"])
+            origin = plan.makeup_origin(day) or row["local_date"]
+            return plan.next_makeup_day(origin, day)
+        except Exception:
+            logger.exception("The make-up day could not be forecast; the reply leaves it out.")
+            return None
+
+    def _tell_moved(self, row: dict, why: str, now: datetime) -> None:
+        """A full training session that came off without his doing (an exemption, no free time): one DM naming the day it lands on."""
+        key = row.get("catalog_key") or ""
+        if not key.startswith("training:") or key.startswith("training:short:"):
+            return
+        text = f"Today's workout couldn't happen ({why}): no consequence. {moved_line(self._landing(row))}"
+        apply_transition(self._core, write=lambda tx, _s: enqueue_in_transaction(
+            tx, user_id=self.user_id, kind="obedience_task", dedupe_key=f"obedience:moved:{row['id']}", text=text, now=now))
+
+    def _remind_moved(self, now: datetime) -> None:
+        """Owner, 2026-12-06: a make-up session still open MOVED_REMIND_BEFORE its deadline gets one reminder that missing it costs the day."""
+        plan = getattr(self, "training", None)
+        if plan is None or not hasattr(plan, "makeup_origin"):
+            return
+        with self._core.transaction() as tx:
+            rows = [dict(r) for r in tx.fetch_all("SELECT id, local_date, deadline, planned_at FROM obedience_tasks WHERE user_id = ? AND status = 'assigned' "
+                                                  "AND catalog_key LIKE 'training:%' AND catalog_key NOT LIKE 'training:short:%' AND deadline IS NOT NULL",
+                                                  (self.user_id,))]
+        for row in rows:
+            deadline = _parse_iso(row["deadline"])
+            if now >= deadline or now < deadline - MOVED_REMIND_BEFORE or now < _parse_iso(row["planned_at"]) + MOVED_REMIND_AFTER_START:
+                continue
+            origin = plan.makeup_origin(date.fromisoformat(row["local_date"]))
+            if origin is None:
+                continue
+            text = (f"Reminder: today's workout is the one moved from {_day_name(date.fromisoformat(origin))}, due by "
+                    f"{self._ports.local_clock(deadline)}. Missing it counts as a missed task, and an unexplained one makes today not clean. "
+                    "If plans come up, tell me and it moves again.")
+            apply_transition(self._core, write=lambda tx, _s, r=row, t=text: enqueue_in_transaction(
+                tx, user_id=self.user_id, kind="obedience_task", dedupe_key=f"obedience:moved_remind:{r['id']}", text=t, now=now, immediate=True))
 
     def _take_back(self, row: dict) -> None:
         try:

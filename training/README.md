@@ -19,6 +19,15 @@ on 2026-11-14 in his workout chat (`plan.py`: exercises, sets, rep ranges, start
 - **Progression:** `log squat 105 4x9` or `log squat 105 10,10,9,10` (`log pullups 8,8,7` for body weight). Every set at the top of the
   range = +2.5 kg next time (one plate on the leg machines, 4 kg on the cable stack); body-weight work: "make it harder". The first two
   leg days run the return-from-break rule (squat 95 kg, the rest -10 %, one set fewer); every 7th week is a deload week (half the sets).
+- **Everything he does can be logged (D129, owner 2026-12-06: "make sure that every workout can be fully and properly logged, even the
+  weighted pull ups"):** sets at different weights (`log bench 75x5 75x4 60x10`: one `training_logs` row per weight; the heaviest weight's
+  sets decide the progression, lighter ones are warm-up or back-off sets; a single `3x8` is still sets x reps unless the first number can
+  only be a weight: over 10, a decimal, `+` or `kg`); added weight on body-weight work (`log pullups +15 7,6,5`: the session shows "body
+  weight + 15 kg", every set at 8 adds 2.5 kg, a log without a weight means body weight only); exercises outside the plan (`log dips
+  10,8`: kept in his history, no weight to follow); and a whole workout in one message (a first line `log` and one exercise per line, or
+  every line starting with `log`; one reply line each).
+- **His pec deck (owner, 2026-12-06: "I added the pec decks myself and want them to be there"; chose "1 x 8-12"):** `pec_deck`,
+  Pec deck fly, 1 x 8-12 from 18 kg, +4 kg at the top, in the full upper session after the curls (not the short one).
 
 Tables (written only by `service.py`): `training_sessions`, `training_weights`, `training_logs`, `training_weeks`. Events:
 `training.session_planned`, `training.short_day_chosen`, `training.sets_logged`. Wired through `system/obedience_wiring.py`; the Monday
@@ -60,3 +69,18 @@ Live, 3 Dec: "I wanna workout today" went to the model, which said to "go for a 
 wish to train today (`wants_to_train`, English and Czech; "tomorrow" or a longer message is left to the model) is answered by code from the
 plan: today's session and where its details are, that it's already done, or, on a day without one, how to make it count (`extra training`)
 or why it can't (a busy day, today's task already out, the extra used). It never plans anything itself.
+
+
+## Forecast of a make-up's day (D126, owner 2026-12-06)
+
+`next_makeup_day(origin, after)` (read-only): the day after `after` on which the excused full session of `origin` is expected as a make-up,
+following `_makeup_for`; None when its week runs out, the next session of its kind comes first, or an older owed session takes the days.
+`makeup_origin(day)`: the date a make-up day makes up. Used by obedience to name the day (obedience/README.md).
+
+## Workouts the bot never saw (D128, owner 2026-12-06)
+
+The PC slept through 22 Nov's upper day, so the bot skipped it and never saw the workout his app recorded ("Make the system know about this
+workout and change everything that would change the behavioral long term"). `log_past(at, line, reason, now)` (Claude's `training-log`)
+files a `log` line for the moment it was done: the current weight follows unless a newer log of that exercise exists, and a raise filed for
+a past day pays nothing because that day's evaluation has run. Never in the future; body-weight work takes no weight. The session itself is
+counted with Claude's `training-credit` (obedience/README.md).

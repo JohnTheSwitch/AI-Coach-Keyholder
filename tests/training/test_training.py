@@ -103,8 +103,10 @@ def test_the_session_is_the_days_obedience_task_and_the_short_one_is_optional(tm
 
 def test_every_exercise_is_complete() -> None:
     for ex in EXERCISES.values():
-        assert ex.low <= ex.high and ex.sets >= 2 and ex.unit in ("kg", "kg/hand", "plates", "bw")
-        assert (ex.step == 0) == (ex.unit == "bw")
+        # Owner, 2026-12-06: his own pec deck is one set ("1 x 8-12").
+        assert ex.low <= ex.high and ex.sets >= (1 if ex.key == "pec_deck" else 2) and ex.unit in ("kg", "kg/hand", "plates", "bw")
+        # Owner, 2026-12-06: pull-ups carry added weight (a plate), so they step like the bar; other body-weight work has no step.
+        assert ex.step > 0 if ex.unit != "bw" or ex.key == "pullups" else ex.step == 0
     assert random  # imported for parity with the obedience tests
 
 
@@ -112,10 +114,10 @@ def test_the_exercise_key_with_an_underscore_and_the_cable_steps(tmp_path) -> No
     """Bug fixes 2026-11-16: `log cable_row` was not understood; the triceps cable stack moves in 4 kg steps."""
     from training.plan import EXERCISES
     assert EXERCISES["triceps"].step == 4 and EXERCISES["cable_row"].step == 4
-    from training.plan import ALIASES
-    from training.service import _LOG
-    name = _LOG.match("log cable_row 34 12,12").group("name").strip().lower()
-    assert (ALIASES.get(name) or ALIASES.get(name.replace("_", " ")) or (name if name in EXERCISES else None)) == "cable_row"
+    from training.plan import OWNER_PLAN
+    from training.service import _parse_entry
+    assert _parse_entry(OWNER_PLAN, "cable_row 34 12,12")[0] == "cable_row"
+    assert _parse_entry(OWNER_PLAN, "cable row 34 12,12")[0] == "cable_row"
 
 
 

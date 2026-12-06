@@ -14,7 +14,8 @@ from claude_ops.service import ClaudeOps, CommandRefused
 __all__ = ["build_claude_ops"]
 
 # Owner, 2026-12-03 (the "cleared a consequence" DM after a sleep score): commands that grant rather than clear say what they did.
-_REVIEW_LEADS = {"sleep-score-record": "Claude entered a sleep score from your screenshot"}
+_REVIEW_LEADS = {"sleep-score-record": "Claude entered a sleep score from your screenshot",
+                 "training-credit": "Claude counted a training session from your workout app's screenshot"}
 
 
 def _day(value: str) -> date:
@@ -99,6 +100,27 @@ def build_claude_ops(core, *, owner_user_id: str, obedience=None, signals=None, 
                     raise CommandRefused("not changed: only a leg day to the other leg session")
                 return f"{args['date']} recorded as {args['session']}"
             handlers["training-makeup"], handlers["training-correct"] = training_makeup, training_correct
+
+            def training_log(args, reason, now):
+                try:
+                    at = datetime.fromisoformat(str(args["at"]).strip())
+                except ValueError as exc:
+                    raise CommandRefused(f"not a time: {exc}") from exc
+                if at.tzinfo is None:
+                    raise CommandRefused("at needs its UTC offset, e.g. 2026-11-22T13:50+01:00")
+                done = training.log_past(at, str(args["line"]), reason=reason, now=now)
+                if done is None:
+                    raise CommandRefused("not filed: an exercise of the plan with a weight (none for body weight) and reps, at a past time")
+                return done
+            handlers["training-log"] = training_log
+
+        def training_credit(args, reason, now):
+            from obedience.service import CLAUDE_CREDITABLE, credit_training
+            day = _day(args["date"]).isoformat()
+            if not credit_training(core, obedience.user_id, day, now, creditable=CLAUDE_CREDITABLE, by="claude_credit", reason=reason):
+                raise CommandRefused("no training session that day was skipped for no free time or cancelled for plans or an exemption")
+            return f"{day}: the training session counts as done"
+        handlers["training-credit"] = training_credit
 
     if signals is not None:
         def finding_clear(args, reason, now):

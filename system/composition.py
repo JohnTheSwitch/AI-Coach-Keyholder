@@ -557,6 +557,9 @@ def build_rules_and_execution(
                     # Owner, 2026-11-18: a day without a lock is recorded as paused, like a vacation day.
                     paused_between=lambda start, end, u=wearer_id: vacation.covers(u, start, end) or get_unlocked_throughout(core, start, end),
                 )
+                from system.his_install import is_his_install
+                out.daily.release_forecast = is_his_install(getattr(config, "owner_user_id", None))   # owner, 2026-12-06: his rule
+                out.daily.training_miss_cost = out.daily.release_forecast          # owner, 2026-12-06: "1 clean day" per missed workout
                 out.notes.append(f"Daily evaluation enabled at local midnight (token pool and clean-day streak; Trust domain {daily_domain!r}).")
                 out.notes.append("Release engine enabled ("
                                  + ("live barrier release" if out.executor is not None else "planning only, nothing is spent")

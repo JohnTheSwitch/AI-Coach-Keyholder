@@ -120,6 +120,12 @@ class DailyEvaluationTask:
         self._paused_between = paused_between
         # Owner, 2026-11-29: (local date) -> bool, a task came off that day for "I have plans". Set by the wiring (obedience).
         self.plans_on = None
+        # Owner, 2026-12-06 ("Yes, build it"): after a day that pushed back the token that pays for the release, a DM with the old and new day
+        # (system/release_token_forecast.py). His install only; set by the wiring.
+        self.release_forecast = False
+        # Owner, 2026-12-06 ("I will always eventually get released even if I missed all the workouts, but it will take significantly
+        # longer"; chose "1 clean day"): an unexplained missed full workout also takes one clean day's progress off the pool. His install only.
+        self.training_miss_cost = False
 
     def run(self, now: datetime) -> list[str]:
         """Evaluates every finished local day that has not been evaluated yet; returns the dates done."""
@@ -176,7 +182,8 @@ class DailyEvaluationTask:
             training_full=len(training) - short, training_short=short,
             week_complete=self._week_complete(day), raises=self._raises(lo, hi) if training or self._trained_before(day) else 0,
             # raises only with a verified session that day, or the day before (bug fix 2026-11-16: sets are often logged the next day)
-            board=self._board(lo, hi), surprise=self._surprise(lo, hi), cost=self._cost(lo, hi), edge=self._edge(lo, hi),
+            board=self._board(lo, hi), surprise=self._surprise(lo, hi), cost=self._cost(lo, hi) + self._training_forfeits(day, lo, hi),
+            edge=self._edge(lo, hi),
             clean_week=not day_incidents and self._clean_week(day, end), sleep=self._sleep(day),
         )
 
@@ -232,6 +239,32 @@ class DailyEvaluationTask:
             return get_board_forfeits(self._core, self._user, [s for s, i in counted if i not in withdrawn])
         except Exception:
             logger.exception("Board forfeits could not be read; the day counts without them.")
+            return Decimal(0)
+
+    def _training_forfeits(self, day: date, lo: str, hi: str) -> Decimal:
+        """Owner, 2026-12-06 ("1 clean day"): each full training session missed without an explanation (its finding confirmed that day, not
+        withdrawn) takes one clean day's progress off the pool, on top of the day earning nothing. Optional short sessions never cost."""
+        if not self.training_miss_cost:
+            return Decimal(0)
+        try:
+            from infractions.signals import SignalKind, get_confirmed_subjects
+            from obedience.service import get_task_keys
+            from system.release_token_forecast import clean_rate_in_transaction
+            from trust_manager.repository import get_withdrawn_incidents
+            counted = get_confirmed_subjects(self._core, self._user, lo, hi, kind=SignalKind.OBEDIENCE_MISSED)
+            withdrawn = get_withdrawn_incidents(self._core, [i for _s, i in counted])
+            ids = [s for s, i in counted if i not in withdrawn]
+            keys = get_task_keys(self._core, self._user, ids)
+            missed = sum(1 for s in ids if keys.get(s, "").startswith("training:") and not keys[s].startswith("training:short:"))
+            if not missed:
+                return Decimal(0)
+            state = self._trust.get_domain_state(self._domain)
+            trust = Decimal(str(min(1.0, max(0.0, state.score)))) if state is not None else Decimal(1)
+            with self._core.transaction() as tx:
+                value = clean_rate_in_transaction(tx, self._user, day - timedelta(days=1), trust)
+            return (value * missed).quantize(Decimal("0.000001"))
+        except Exception:
+            logger.exception("Missed-workout costs could not be read; the day counts without them.")
             return Decimal(0)
 
     def _surprise(self, lo: str, hi: str) -> Decimal:
@@ -334,6 +367,13 @@ class DailyEvaluationTask:
                 (self._user, day.isoformat(), facts.goals_assigned, facts.goals_met, facts.check_ins_due, facts.check_ins_ok,
                  facts.violations, str(score), str(result.progress), str(result.pool_after), result.tokens_earned,
                  int(clean), step.streak, str(step.delta), _iso(now)))
+            if self.release_forecast:
+                from release_engine.ledger import balance
+                from system.release_token_forecast import notify_if_moved_in_transaction
+                notify_if_moved_in_transaction(
+                    tx, user_id=self._user, day=day, now=now, pool_before=pool_before, pool_after=Decimal(result.pool_after),
+                    balance_after=balance(tx, self._user), tokens_earned=result.tokens_earned, threshold=Decimal(str(threshold)), trust=score,
+                    violations=facts.any_violations, check_ins_due=facts.check_ins_due, check_ins_ok=facts.check_ins_ok, cost=Decimal(str(facts.cost)))
             write_event(tx, DomainEvent(
                 event_type="daily_evaluation.completed", source_module="system",
                 payload={"local_date": day.isoformat(), "tokens_earned": result.tokens_earned, "clean": clean,
