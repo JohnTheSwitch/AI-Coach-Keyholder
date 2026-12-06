@@ -138,5 +138,8 @@ async def keyholder_inbox_loop(watch: KeyholderInboxWatch, clock, *, interval_se
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            logger.warning("The keyholder inbox pass failed (%s); will retry next interval.", type(exc).__name__)
+            # Live, 2026-12-06: it failed every 5 minutes from 10:49 with only the error type logged; the HTTP status and the client's
+            # message (which never holds the token) say why.
+            logger.warning("The keyholder inbox pass failed (%s, status %s: %s); will retry next interval.", type(exc).__name__,
+                           getattr(exc, "status_code", None), str(exc)[:200])
         await asyncio.sleep(interval_seconds)
