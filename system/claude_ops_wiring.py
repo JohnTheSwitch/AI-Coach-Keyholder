@@ -15,7 +15,8 @@ __all__ = ["build_claude_ops"]
 
 # Owner, 2026-12-03 (the "cleared a consequence" DM after a sleep score): commands that grant rather than clear say what they did.
 _REVIEW_LEADS = {"sleep-score-record": "Claude entered a sleep score from your screenshot",
-                 "training-credit": "Claude counted a training session from your workout app's screenshot"}
+                 "training-credit": "Claude counted a training session from your workout app's screenshot",
+                 "training-today": "Claude made today's workout your task in place of the day's task"}
 
 
 def _day(value: str) -> date:
@@ -113,6 +114,19 @@ def build_claude_ops(core, *, owner_user_id: str, obedience=None, signals=None, 
                     raise CommandRefused("not filed: an exercise of the plan with a weight (none for body weight) and reps, at a past time")
                 return done
             handlers["training-log"] = training_log
+
+            def training_today(args, reason, now):
+                origin = _day(args["origin"]).isoformat()
+                row = obedience.today_row(now)
+                if not obedience.can_take_training(row, unanswered_ask=True):
+                    raise CommandRefused("today's task is already answered, out in Chaster or decided (or there is none)")
+                day = date.fromisoformat(row["local_date"])
+                if not training.set_makeup(day, str(args["session"]), origin, reason=reason, now=now, busy_ok=True):
+                    raise CommandRefused("not set: a full session only, on a day without one of its own")
+                if not obedience.take_training_today(now, unanswered_ask=True):
+                    raise CommandRefused("the make-up is set but today's task did not change (workouts switched off?)")
+                return f"{day.isoformat()}: today's task is the make-up of {origin} ({args['session']})"
+            handlers["training-today"] = training_today
 
         def training_credit(args, reason, now):
             from obedience.service import CLAUDE_CREDITABLE, credit_training

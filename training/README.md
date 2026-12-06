@@ -84,3 +84,10 @@ workout and change everything that would change the behavioral long term"). `log
 files a `log` line for the moment it was done: the current weight follows unless a newer log of that exercise exists, and a raise filed for
 a past day pays nothing because that day's evaluation has run. Never in the future; body-weight work takes no weight. The session itself is
 counted with Claude's `training-credit` (obedience/README.md).
+
+## A workout can be the day's task (D130, owner 2026-12-06)
+
+"I don't want an obedience task today, I have a workout" (a busy Sunday; chose "Workout is today's task"): Claude's `training-today` files
+the owed full session as today's make-up even on a busy day (`set_makeup(..., busy_ok=True)`; `_makeup_for` reads a filed make-up before the
+busy-day rule) and obedience turns today's task into it while it is only planned or the alone question is unanswered. The proof and the
+consequences are a make-up's; it is not owed again later in the week.

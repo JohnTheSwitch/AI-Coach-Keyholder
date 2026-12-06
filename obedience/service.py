@@ -888,26 +888,44 @@ class ObedienceTasks:
         row = self._row_for(self._ports.today(now))
         return row is None or row["status"] == "planned"
 
-    def take_training_today(self, now: datetime) -> bool:
+    def take_training_today(self, now: datetime, *, unanswered_ask: bool = False) -> bool:
         """Bug fix 2026-11-16: "Today" for the short session came after today's task was planned (an erotic one). A task still only planned
-        (not asked, not in Chaster) becomes the training session. True when it was switched."""
+        (not asked, not in Chaster) becomes the training session. True when it was switched. With `unanswered_ask` (D130, Claude's
+        `training-today`) also an "Are you alone right now?" he has not answered yet: the question is withdrawn."""
         day = self._ports.today(now)
         row = self._row_for(day)
-        if row is None or row["status"] != "planned" or self._ports.training is None or not self._ports.feature_on("workouts"):
+        if row is None or not self.can_take_training(row, unanswered_ask=unanswered_ask) or self._ports.training is None \
+                or not self._ports.feature_on("workouts"):
             return False
         training = self._ports.training(day)
         if training is None:
             return False
 
         def write(tx: Transaction, _s: object) -> bool:
-            return bool(tx.execute("UPDATE obedience_tasks SET catalog_key = ?, text = ?, details = ?, planned_at = ? WHERE id = ? AND status = 'planned'",
-                                   (training.key, training.text, training.details, _iso(min(now + PLAN_STEP, _parse_iso(row["planned_at"]))),
-                                    row["id"])).rowcount)
+            done = tx.execute("UPDATE obedience_tasks SET catalog_key = ?, text = ?, details = ?, planned_at = ?, status = 'planned', asked_at = NULL "
+                              "WHERE id = ? AND (status = 'planned' OR (status = 'asking' AND catalog_key = ? AND mode IS NULL AND ?))",
+                              (training.key, training.text, training.details, _iso(min(now + PLAN_STEP, _parse_iso(row["planned_at"]))),
+                               row["id"], ASK_KEY, 1 if unanswered_ask else 0)).rowcount
+            if done and row["status"] == "asking":
+                write_event(tx, DomainEvent(event_type="obedience.task_replaced", source_module="obedience", occurred_at=now,
+                                            payload={"obedience_task_id": row["id"], "from": ASK_KEY, "to": training.key}))
+            return bool(done)
 
         switched = bool(apply_transition(self._core, write=write))
         if switched:
-            decision("obedience", "Today's planned task became the short training session.", task=training.key)
+            decision("obedience", "Today's task became the training session.", task=training.key, was=row["status"])
         return switched
+
+    @staticmethod
+    def can_take_training(row: dict | None, *, unanswered_ask: bool = False) -> bool:
+        """Read-only: today's task can still become a training session (only planned, or an unanswered alone question)."""
+        if row is None:
+            return False
+        return row["status"] == "planned" or (unanswered_ask and row["status"] == "asking" and row["catalog_key"] == ASK_KEY and not row.get("mode"))
+
+    def today_row(self, now: datetime) -> dict | None:
+        """Read-only: today's task row, or None."""
+        return self._row_for(self._ports.today(now))
 
     def _pick(self, day: date, mode: str = ALONE, owned: frozenset | None = None, *, erotic_only: bool = False) -> Task:
         task = self._pick_raw(day, mode, owned, erotic_only=erotic_only)
@@ -1314,6 +1332,8 @@ class ObedienceTasks:
     def _answer(self, row: dict, mode: str, now: datetime) -> str:
         if mode == ALONE and row["status"] == "assigned" and row.get("mode") == DISCREET and not row.get("details"):
             return self._upgrade(row, now)
+        if str(row.get("catalog_key") or "").startswith("training:"):
+            return "That question was withdrawn: today's task is your workout."     # D130: Claude's `training-today` replaced it
         if row["status"] != "asking" or row.get("mode"):
             return "Already answered."
 

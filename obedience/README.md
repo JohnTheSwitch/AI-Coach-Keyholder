@@ -93,6 +93,9 @@ task and never past free time; after that the task is done or it fails. No gag t
   Claude's `training-credit` (D128, owner 2026-12-06) also counts one skipped for no free time or cancelled for plans, read from his workout
   app (`CLAUDE_CREDITABLE`, `review_status = 'claude_credit'`): never a missed one, it earns nothing, a credited session is no longer owed
   as a make-up, and each use goes to Claude's review.
+- **A workout in place of the day's task (D130, owner 2026-12-06):** Claude's `training-today` turns today's task, while it is only planned
+  or "Are you alone right now?" is unanswered, into an owed full session (`take_training_today(unanswered_ask=True)`, event
+  `obedience.task_replaced`); a late tap on the old question gets "That question was withdrawn: today's task is your workout."
 - **Clean-up heads-up** (owner, 2026-11-15): 30 minutes (`PREP_AHEAD`) before an erotic task (it may use a plug or a dildo; the task itself is
   chosen only at the alone question), a DM to use the toilet and rinse (plain lukewarm water, no soap; a douche not required). Once per task;
   none before a training session; never during an exemption (no task runs then).

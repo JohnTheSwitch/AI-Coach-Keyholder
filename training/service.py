@@ -212,13 +212,16 @@ class TrainingPlan:
         leg day or before the full leg day. A make-up skipped for an excused reason tries the next day. Missing it counts like any missed
         task (it is not optional). Short sessions are optional and are never made up."""
         plan = self.plan
-        if plan is None or self.outcome_on is None or day.weekday() in plan.busy_days:
+        if plan is None or self.outcome_on is None:
             return None
         with self._core.transaction() as tx:
             same = tx.fetch_one("SELECT session_key, makeup_of FROM training_sessions WHERE user_id = ? AND local_date = ? AND makeup_of IS NOT NULL",
                                 (self.user_id, day.isoformat()))
-            if same is not None:
-                return same["session_key"], same["makeup_of"]
+        if same is not None:
+            return same["session_key"], same["makeup_of"]   # also on a busy day Claude filed it on (D130, `training-today`)
+        if day.weekday() in plan.busy_days:
+            return None
+        with self._core.transaction() as tx:
             if tx.fetch_one("SELECT 1 FROM training_sessions WHERE user_id = ? AND local_date = ?", (self.user_id, day.isoformat())):
                 return None                                     # the day already has its own session (planned already, short or not)
             origins = tx.fetch_all("SELECT local_date, session_key FROM training_sessions WHERE user_id = ? AND local_date >= ? AND local_date < ? "
@@ -452,11 +455,12 @@ class TrainingPlan:
 
         apply_transition(self._core, write=write)
 
-    def set_makeup(self, day: date, session: str, origin: str, *, reason: str, now: datetime) -> bool:
+    def set_makeup(self, day: date, session: str, origin: str, *, reason: str, now: datetime, busy_ok: bool = False) -> bool:
         """Owner, 2026-12-01 (claude_ops `training-makeup`): the session missed on `origin` is made up on `day`. Only a full session, only on
-        a day without one of its own, never on a busy weekday. True when it was set."""
+        a day without one of its own, never on a busy weekday unless `busy_ok` (D130, owner 2026-12-06: "I don't want an obedience task
+        today, I have a workout", chose "Workout is today's task": Claude's `training-today`). True when it was set."""
         plan = self.plan
-        if plan is None or session not in plan.sessions or session.endswith("_short") or day.weekday() in plan.busy_days:
+        if plan is None or session not in plan.sessions or session.endswith("_short") or (day.weekday() in plan.busy_days and not busy_ok):
             return False
 
         def write(tx: Transaction, _s: object) -> bool:

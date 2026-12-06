@@ -58,6 +58,10 @@ COMMANDS: dict[str, Command] = {c.name: c for c in (
     Command("training-log", ("at", "line"), False,
             "Sets read from his workout app's screenshot, filed for when they were done (at: ISO with offset, e.g. 2026-11-22T13:50+01:00; "
             "line as after `log `, e.g. `bench 75 5,4`). The current weight follows unless a newer log exists; a past day's raise pays nothing."),
+    # Owner, 2026-12-06 ("I don't want an obedience task today, I have a workout"; chose "Workout is today's task").
+    Command("training-today", ("session", "origin"), True,
+            "Today's workout replaces today's task: an owed full session (origin: the day it was owed from) is made up today, also on a busy "
+            "day, and today's task still only planned or an unanswered 'Are you alone right now?' becomes it (proof as usual, mandatory)."),
     Command("training-credit", ("date",), True,
             "A training session the bot never saw done (skipped for no free time, or cancelled for plans or an exemption) counts as done, "
             "from his workout app's screenshot. Earns nothing; a credited session is no longer owed as a make-up."),
