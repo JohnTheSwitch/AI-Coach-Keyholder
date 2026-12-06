@@ -115,13 +115,15 @@ class SupervisionService:
         with self._core.transaction() as tx:
             return [r["domain_id"] for r in tx.fetch_all("SELECT domain_id FROM supervision_states WHERE active = 1 ORDER BY domain_id")]
 
-    def get_estimated_end(self, domain_id: str, now: datetime, future_answers) -> datetime | None:
-        """About when supervision of `domain_id` would end if every check-in at `future_answers` is answered (never a score)."""
+    def get_estimated_end(self, domain_id: str, now: datetime, future_answers, good_weight: float | None = None) -> datetime | None:
+        """About when supervision of `domain_id` would end if every check-in at `future_answers` is answered (never a score). `good_weight`:
+        what each answer earns (a supervision photo check-in earns more, owner 2026-12-06)."""
         from trust_manager.checkin_scoring import CHECKIN_ANSWERED_WEIGHT
         from trust_manager.short_term import determine_recovery_estimate_in_transaction
         with self._core.transaction() as tx:
             return determine_recovery_estimate_in_transaction(tx, domain_id, now=now, window=self.window_for(domain_id), misses_from=self._misses_from, threshold=EXIT_AT_OR_ABOVE,
-                                                              future_answers=future_answers, good_weight=CHECKIN_ANSWERED_WEIGHT)
+                                                              future_answers=future_answers,
+                                                              good_weight=CHECKIN_ANSWERED_WEIGHT if good_weight is None else good_weight)
 
     def get_short_term(self, domain_id: str, now: datetime) -> ShortTermTrust:
         """Owner and CLI read (never shown to the wearer)."""

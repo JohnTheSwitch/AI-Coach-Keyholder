@@ -156,3 +156,16 @@ pauses it with every other check-in. Ordinary check-ins wait while it is open (o
 Check-ins missed or answered too thinly before Fri 13 Nov 00:00 Prague (`supervision.models.SERIOUS_FROM`, while the lock was still a test)
 are left out of short-term Trust (`misses_from` in `trust_manager/short_term.py`, passed by `system/composition.py`). They stay in the
 record and in long-term Trust; incidents from that time still count. Raised 2026-11-16 10:50, held 24 hours (cooling-off), confirmed.
+
+
+## Supervision: one photo a day, and a notice (D124, owner 2026-12-06)
+
+Owner: "I think better suited are the photo check-ins" (chose "1 photo a day"). In Supervision Mode of the check-in domain, with photo check-ins
+on (`CheckInService.photos_on`), the day gets no text check-ins and exactly one photo check-in (`_schedule_supervision_photo`: a random time
+whose whole answer time is in the discretionary window; a day already drawn without one still gets it; never a second). Unsent text check-ins
+of that day are skipped, never missed. Without photo consent supervision keeps the three text check-ins (no photo demands without consent).
+A photo answered while in supervision carries `supervision_photo` on `check_in.answered` and earns `SUPERVISION_PHOTO_WEIGHT` (+0.04, "a picture
+proves more than a text reply"); the release-status estimate then counts one photo a day at that weight.
+
+Owner: "I didn't know I was in a supervision" (chose "Yes, both"): `system/supervision_notice.py` consumes `supervision.entered|exited` and
+queues one DM each (what changes, that it holds the release, what ends it; never a score). Wired for the owner and for each tenant.

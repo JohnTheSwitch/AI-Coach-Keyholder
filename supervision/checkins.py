@@ -388,7 +388,10 @@ class CheckInService:
             return
         n = check_ins_per_day(level)
         if self._strict():
-            n = max(n, SUPERVISION_CHECK_INS)          # owner, 2026-11-16: Supervision Mode asks three times a day
+            # Owner, 2026-11-16: Supervision Mode asks three times a day. Owner, 2026-12-06 ("I think better suited are the photo check-ins";
+            # chose "1 photo a day"): with his photo consent on, supervision asks one photo check-in a day and no text check-ins
+            # (_schedule_photo); without it, the three text check-ins as before (no photo demands without consent).
+            n = 0 if self._photos_on() else max(n, SUPERVISION_CHECK_INS)
         local_date = self._cfg.local(now).date()
 
         def write(tx: Transaction, _s: object) -> int:
@@ -626,6 +629,10 @@ class CheckInService:
     def _photos_on(self) -> bool:
         return self.photo_times is not None and self.photo_consent.is_on(self._user)
 
+    def photos_on(self) -> bool:
+        """Whether photo check-ins can be asked now (consent on, pictures readable): then supervision asks one a day instead of text."""
+        return self._photos_on()
+
     def _schedule_photo(self, now: datetime) -> None:
         """Once per local day: whether today gets a photo check-in. The week's remaining number is spread over its remaining days, so a week
         ends with about PHOTO_CHECK_INS_PER_WEEK for the current level. A skipped one does not count, so it can come back on a later day."""
@@ -636,6 +643,9 @@ class CheckInService:
             return
         local_day = self._cfg.local(now).date()
         day = local_day.isoformat()
+        if self._strict():
+            self._schedule_supervision_photo(now, local_day, level)
+            return
         if self.photo_consent.drawn_on(self._user, day):
             return
         week_start = (local_day - timedelta(days=local_day.weekday())).isoformat()
@@ -669,6 +679,35 @@ class CheckInService:
         drawn = apply_transition(self._core, write=write)
         if drawn is not None:       # the decision log says that a day was drawn, never when the picture will be asked for
             decision("check_ins", "Photo check-in drawn for today." if drawn != "none" else "No photo check-in today.", level=int(level))
+
+    def _schedule_supervision_photo(self, now: datetime, local_day, level: TrustLevel) -> None:
+        """Owner, 2026-12-06 ("1 photo a day"): in Supervision Mode every local day gets one photo check-in, at a random time whose whole answer
+        time lies in the discretionary window, instead of the weekly draw. A day already drawn without one (supervision began later) still gets
+        one; a day that already has its photo slot (even a skipped one) gets no second."""
+        day = local_day.isoformat()
+        due = None
+        for _ in range(10):
+            slots = slots_for_day(self._cfg, local_day, 2, self._rand)
+            if not slots:
+                break
+            candidate = slots[min(len(slots) - 1, int(self._rand() * len(slots)))]
+            if candidate > now + timedelta(minutes=1) and classify(self._cfg, candidate + PHOTO_RESPONSE_TIMEOUT) is WindowKind.DISCRETIONARY:
+                due = candidate
+                break
+
+        def write(tx: Transaction, _s: object) -> bool:
+            if tx.fetch_one("SELECT 1 FROM check_ins WHERE user_id = ? AND local_date = ? AND slot_index = ?", (self._user, day, PHOTO_SLOT)):
+                return False
+            if due is None:
+                return False
+            tx.execute("INSERT INTO check_ins (id, user_id, local_date, slot_index, level, due_at, status, kind, created_at, updated_at) "
+                       "VALUES (?, ?, ?, ?, ?, ?, 'scheduled', 'photo', ?, ?)",
+                       (str(uuid.uuid4()), self._user, day, PHOTO_SLOT, int(level), _iso(due), _iso(now), _iso(now)))
+            self.photo_consent.mark_drawn(tx, self._user, day, now)
+            return True
+
+        if apply_transition(self._core, write=write):
+            decision("check_ins", "Supervision photo check-in drawn for today.", level=int(level))
 
     def _send_photo(self, row, now: datetime) -> None:
         deadline = now + PHOTO_RESPONSE_TIMEOUT
@@ -715,7 +754,9 @@ class CheckInService:
             if times is not None:
                 hits = sorted(t for t in times if sent - PHOTO_CLOCK_SKEW <= t <= deadline + PHOTO_CLOCK_SKEW)
                 if hits:
-                    if self._cas(row["id"], ("sent",), "answered", now, event="check_in.answered", responded_at=_iso(hits[0])):
+                    # Owner, 2026-12-06: a picture answered in Supervision Mode earns twice a text answer (it proves the lock is on).
+                    extra = {"supervision_photo": True} if self._strict() else None
+                    if self._cas(row["id"], ("sent",), "answered", now, event="check_in.answered", payload=extra, responded_at=_iso(hits[0])):
                         decision("check_ins", "Photo check-in answered: a verification picture arrived in time.", check_in_id=row["id"])
                         self._photo_checked.pop(row["id"], None)
                         try:

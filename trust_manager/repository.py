@@ -824,6 +824,7 @@ class TrustManager:
             weight=weight, confidence=confidence, triggered_by="check_in", now=now,
             explanation="Missed a proactive check-in." if kind == "missed"
             else "Answered a proactive check-in on time." if kind == "answered"
+            else "Answered a supervision photo check-in on time." if kind == "answered_supervision_photo"
             else "A check-in answer stayed insufficient after the follow-up window.",
         )
 

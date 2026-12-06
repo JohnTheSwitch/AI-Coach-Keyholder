@@ -391,7 +391,7 @@ class TenantFactory:
             service.exemption_reason = lambda user_id, text, now, ex=exemptions: ex.give_reason(user_id, text, now) if ex.awaiting_reason(user_id) else None
             resolve = discord_user_resolver(core)
             runtime.dm_actions["exemption"] = ExemptionDm(exemptions, resolve_user=resolve, now=s.clock.now)
-        self._lines(runtime, service, core, wiring, wearer.id)        # after the exemptions: owed lines hold an opening
+        self._lines(runtime, service, core, wiring, wearer.id, getattr(cfg, "check_in_trust_domain", None) or "routine")        # after the exemptions: owed lines hold an opening
         self._obedience(runtime, service, cfg, core)                  # after the spot checks and the detectors it needs
         self._temptations(runtime, cfg, core, wiring)                 # after obedience (their gear) and the switches
         self._recovery_paper_review(runtime, service, cfg, core, wiring, coach_dm)   # after the spot checks, lines and obedience
@@ -692,7 +692,7 @@ class TenantFactory:
 
     # ------------------------------------------------------------------ parity 11: lines
 
-    def _lines(self, runtime, service, core: CoreDatabase, wiring, wearer_id: str) -> None:
+    def _lines(self, runtime, service, core: CoreDatabase, wiring, wearer_id: str, check_in_domain: str = "routine") -> None:
         """Owner, 2026-11-16 (multi-wearer first): lines for every confirmed incident, typed in the DM (paper lines stay owner-only), with
         swats or a written request as the other choices; owed lines hold the next hygiene opening and a release. The wearer's `lines`
         feature switch applies. Everything over THIS tenant's database."""
@@ -701,7 +701,10 @@ class TenantFactory:
         from system.dm_actions import ObedienceDm, discord_user_resolver
         line_service = LineService(core, user_id=wearer_id)
         line_service.enabled = lambda tx, u=wearer_id: get_feature_on_in_transaction(tx, u, "lines")
-        runtime.lines, runtime.extra_consumers = line_service, {"lines": line_service.consumers()}
+        from system.supervision_notice import supervision_notice_consumers
+        runtime.lines = line_service
+        runtime.extra_consumers = {"lines": line_service.consumers(),     # owner, 2026-12-06: a DM when supervision starts and ends
+                                   "supervision_notice": supervision_notice_consumers(wearer_id, check_in_domain)}
         service.lines = line_service
         runtime.dm_actions["lines"] = ObedienceDm(line_service, resolve_user=discord_user_resolver(core), now=self._shared.clock.now)
         if runtime.exemptions is not None:

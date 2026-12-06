@@ -1024,7 +1024,9 @@ def main() -> None:
         from system.release_status import ReleaseStatus
         application_service.release_status = ReleaseStatus(
             user_id=_rt.user_id, holds=_rt.holds, supervision_domains=wiring.supervision.get_active_domains,
-            supervision_end=wiring.supervision.get_estimated_end, window_config=window_config_from(config)).answer
+            supervision_end=wiring.supervision.get_estimated_end, window_config=window_config_from(config),
+            # Owner, 2026-12-06: supervision asks one photo a day when photo check-ins are on (read when asked).
+            photo_mode=lambda w=wiring: getattr(w, "check_ins", None) is not None and w.check_ins.photos_on()).answer
     from features.service import Features
     features = Features(core)                     # owner, 2026-11-16: per-wearer feature switches (`features`, `<feature> off|on`)
     # Owner, 2026-11-25: `schedule`: his own end of the school day per weekday (schedule_settings/).
@@ -1635,7 +1637,10 @@ def main() -> None:
         line_service = LineService(core, user_id=notice_user)
         from features.service import get_feature_on_in_transaction
         line_service.enabled = lambda tx, u=notice_user: get_feature_on_in_transaction(tx, u, "lines")
-        bot.extra_consumers = {"lines": line_service.consumers()}
+        from system.supervision_notice import supervision_notice_consumers
+        # Owner, 2026-12-06: a DM when Supervision Mode starts and when it ends.
+        bot.extra_consumers = {"lines": line_service.consumers(),
+                               "supervision_notice": supervision_notice_consumers(notice_user, config.check_in_trust_domain)}
         application_service.lines = line_service
         if weekly_review is not None:
             weekly_review.lines_between = line_service.get_lines_between           # work queue Q4

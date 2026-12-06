@@ -52,7 +52,10 @@ if ($running) {
 }
 New-Item -ItemType Directory -Force -Path $profileDir | Out-Null
 # Its own profile; the page keeps running while minimized or covered (Chaster's site holds a live connection while it is open).
+# English UI, so Edge never offers to translate Chaster, and no Edge sync of the owner's Microsoft account into this window
+# (owner, 2026-12-06: "I don't wanna see this pop up").
 $arguments = @("--user-data-dir=`"$profileDir`"", "--no-first-run", "--no-default-browser-check", "--app=https://chaster.app/",
+    "--lang=en-US", "--disable-sync",
     "--window-size=1100,850", "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
     "--disable-backgrounding-occluded-windows")
 Start-Process -FilePath $edge -ArgumentList $arguments -WindowStyle Minimized

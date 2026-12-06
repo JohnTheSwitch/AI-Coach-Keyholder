@@ -161,7 +161,8 @@ def build_consumer_registry(
     def on_check_in_answered(tx, event) -> None:
         trust_manager._record_check_in_evidence_in_transaction(
             tx, check_in_id=event.payload["check_in_id"], trust_domain=event.payload["trust_domain"],
-            kind="answered", now=event.occurred_at,
+            # Owner, 2026-12-06: a photo check-in answered in Supervision Mode earns +0.04.
+            kind="answered_supervision_photo" if event.payload.get("supervision_photo") is True else "answered", now=event.occurred_at,
         )
 
     registry.register("check_in.missed", "trust_manager", on_check_in_missed)

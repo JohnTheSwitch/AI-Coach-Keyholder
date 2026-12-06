@@ -12,7 +12,7 @@ from trust_manager.models import EvidenceType
 
 __all__ = [
     "CHECKIN_MISSED_WEIGHT", "CHECKIN_MISSED_WEIGHTS", "CHECKIN_INSUFFICIENT_WEIGHT", "CHECKIN_EVIDENCE_CONFIDENCE", "checkin_evidence_spec",
-    "COMMITMENT_NOT_KEPT_WEIGHT", "CHECKIN_ANSWERED_WEIGHT", "TASK_VERIFIED_WEIGHT", "HYGIENE_ON_TIME_WEIGHT", "COMMITMENT_KEPT_WEIGHT",
+    "COMMITMENT_NOT_KEPT_WEIGHT", "CHECKIN_ANSWERED_WEIGHT", "SUPERVISION_PHOTO_WEIGHT", "TASK_VERIFIED_WEIGHT", "HYGIENE_ON_TIME_WEIGHT", "COMMITMENT_KEPT_WEIGHT",
 ]
 
 # Owner-specified matrix (v0.39 section 11.9): the drop grows with the number of CONSECUTIVE missed check-ins.
@@ -22,6 +22,9 @@ CHECKIN_MISSED_WEIGHT = CHECKIN_MISSED_WEIGHTS[1]
 # Owner, 2026-11-13: a check-in answered on time and well enough earns as much as a first miss costs. Before, only a whole clean day earned anything
 # (+0.008 at first), so from 0.00 leaving Supervision Mode took about 24 perfect days in a row.
 CHECKIN_ANSWERED_WEIGHT = 0.02
+# Owner, 2026-12-06 ("1 photo a day" in Supervision Mode instead of text check-ins): "An answered photo counts +0.04, because a picture proves
+# more than a text reply."
+SUPERVISION_PHOTO_WEIGHT = 0.04
 
 # Owner, 2026-11-13: hygiene Trust had no way up at all. A planned opening relocked on time earns the same.
 # Owner, 2026-11-30 ("This is so slow. It should be quicker"; "+0.04 per clean one"): twice that.
@@ -71,4 +74,6 @@ def checkin_evidence_spec(kind: str, streak: int = 1) -> tuple[EvidenceType, flo
         return EvidenceType.CHECKIN_INSUFFICIENT, CHECKIN_INSUFFICIENT_WEIGHT, CHECKIN_EVIDENCE_CONFIDENCE
     if kind == "answered":
         return EvidenceType.CHECKIN_ANSWERED, CHECKIN_ANSWERED_WEIGHT, CHECKIN_EVIDENCE_CONFIDENCE
+    if kind == "answered_supervision_photo":
+        return EvidenceType.CHECKIN_ANSWERED, SUPERVISION_PHOTO_WEIGHT, CHECKIN_EVIDENCE_CONFIDENCE
     raise ValueError(f"unknown check-in evidence kind: {kind!r}")

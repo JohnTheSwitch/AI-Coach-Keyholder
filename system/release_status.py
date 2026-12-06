@@ -21,6 +21,7 @@ from typing import Callable
 
 from application.models import OutgoingMessage
 from infrastructure.text import plain_text
+from trust_manager.checkin_scoring import SUPERVISION_PHOTO_WEIGHT
 
 logger = logging.getLogger("ai_coach_keyholder.release_status")
 
@@ -29,6 +30,7 @@ __all__ = ["ReleaseStatus", "is_release_question", "ANSWER_HOURS"]
 # Local hours at which the estimate assumes an answered check-in (three in Supervision Mode plus the morning report).
 ANSWER_HOURS = (time(10, 0), time(13, 0), time(16, 0), time(19, 0))
 _DAYS_AHEAD = 14
+PHOTO_HOUR = time(16, 0)          # one supervision photo check-in a day (owner, 2026-12-06), at a typical time
 
 # Live, 2026-11-16 19:32: "When will I get unlocked?" and "Ok, why am I still locked?" were missed (no "get unlocked", a leading "Ok,").
 _FILLER = re.compile(r"^((ok|okay|so|and|but|hey|well|mistress|please|then|alright|um|hmm)\b[\s,.!?]*)+")
@@ -54,8 +56,11 @@ def is_release_question(message: str) -> bool:
 
 class ReleaseStatus:
     def __init__(self, *, user_id: str, holds: Callable[[], tuple[list[str], int]], supervision_domains: Callable[[], list[str]],
-                 supervision_end: Callable[[str, datetime, list[datetime]], datetime | None], window_config) -> None:
+                 supervision_end: Callable[[str, datetime, list[datetime]], datetime | None], window_config,
+                 photo_mode: Callable[[], bool] = lambda: False) -> None:
         self._user = user_id
+        # Owner, 2026-12-06: with photo check-ins on, supervision asks one photo a day (+0.04) instead of text check-ins.
+        self._photo_mode = photo_mode
         self._holds = holds
         self._domains = supervision_domains
         self._end = supervision_end
@@ -84,18 +89,28 @@ class ReleaseStatus:
 
     def _supervision_line(self, now: datetime) -> str:
         try:
-            ends = [e for e in (self._end(d, now, self._future(now)) for d in self._domains()) if e is not None]
+            photos = self._photos()
+            extra = {"good_weight": SUPERVISION_PHOTO_WEIGHT} if photos else {}
+            ends = [e for e in (self._end(d, now, self._future(now, photos), **extra) for d in self._domains()) if e is not None]
         except Exception:
             logger.exception("The supervision estimate could not be read; the answer leaves it out.")
             ends = []
         if len(ends) != len(self._domains()) or not ends:
             return "It ends once most of your recent check-ins are answered; every miss pushes it back."
         when = self._cfg.local(max(ends))
-        return (f"If you answer every check-in, it should end about **{when.strftime('%A')} {self._part(when)}** "
+        return (f"If you answer every {'photo check-in' if photos else 'check-in'}, it should end about **{when.strftime('%A')} {self._part(when)}** "
                 f"({when.strftime('%d %b').lstrip('0')}). Every miss pushes it back.")
 
-    def _future(self, now: datetime) -> list[datetime]:
+    def _photos(self) -> bool:
+        try:
+            return bool(self._photo_mode())
+        except Exception:
+            return False
+
+    def _future(self, now: datetime, photos: bool = False) -> list[datetime]:
         today = self._cfg.local(now).date()
+        if photos:
+            return [self._cfg.to_utc(today + timedelta(days=k), PHOTO_HOUR) for k in range(_DAYS_AHEAD)]
         return [self._cfg.to_utc(today + timedelta(days=k), t) for k in range(_DAYS_AHEAD) for t in ANSWER_HOURS]
 
     @staticmethod
