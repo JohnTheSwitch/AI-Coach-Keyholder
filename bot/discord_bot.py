@@ -214,7 +214,6 @@ class CoachKeyholderBot(discord.Client):
         self.sleep_photo_loop = None             # health_data.sleep_photo.SleepPhoto.loop: the morning Sleep Score question (owner, 2026-12-03)
         self.milestones_loop = None              # milestones.service.Milestones.loop: milestone cards (D116, owner 2026-12-05)
         self.keyholder_activity_loop = None      # system.keyholder_activity.KeyholderActivityWatch.loop (D120, owner 2026-12-05)
-        self.health_receiver = None              # health_data.receiver.HealthReceiver: Apple Health over Tailscale (owner, 2026-12-01)
         self._extension_guard_task: asyncio.Task | None = None
         self.dm_actions: dict = {}               # scope -> facade behind bot.action_buttons.DmActionButton
         self.exemptions = None                   # exemptions.service.ExemptionService, ticked by the periodic cycle
@@ -283,11 +282,6 @@ class CoachKeyholderBot(discord.Client):
             self._obedience_task = asyncio.create_task(self.obedience_loop, name="obedience")
         if self.claude_ops_loop is not None:
             self._claude_ops_task = asyncio.create_task(self.claude_ops_loop, name="claude-ops")
-        if self.health_receiver is not None:
-            try:
-                await self.health_receiver.start()
-            except Exception:
-                logger.exception("The Apple Health receiver could not start; NOT active this run.")
         if self.task_board_loop is not None:
             self._task_board_task = asyncio.create_task(self.task_board_loop, name="task-board")
         if self.protocol_loop is not None:
@@ -1712,47 +1706,23 @@ def main() -> None:
     def is_quiet(now):
         return quiet_windows is not None and classify(quiet_windows, now) is WindowKind.QUIET
 
-    # Owner, 2026-12-01 ("Could we connect it to apple health?"): sleep and Watch workouts from Health Auto Export, over Tailscale only.
+    # Owner, 2026-12-03: the morning Sleep Score screenshot, read by the local vision model (D141, 2026-12-07: the only sleep source; the
+    # Apple Health export and its receiver are removed).
     if obedience is not None:
         try:
-            from pathlib import Path as _P
-
-            from health_data.receiver import HealthReceiver, ensure_token, health_host
             from health_data.service import HealthData
-            health = HealthData(core, user_id=obedience.user_id, local_date=obedience._ports.today)
-            bot.health_data = health
-            obedience.training_proof = health.get_training_proof
-            if getattr(obedience, "training", None) is not None:
-                obedience.training.short_night = health.short_night
-            # Owner, 2026-12-05: with no Tailscale, the home network (the export arrives while the phone is on the same Wi-Fi).
-            found = health_host()
-            host = found[0] if found is not None else None
-            if host is None:
-                logger.warning("Apple Health: NOT active: neither a Tailscale nor a home-network address on this PC.")
-            else:
-                token = ensure_token(_P(config.db_path).parent / "health_token.txt")
-
-                async def _store(payload, h=health):
-                    return await asyncio.to_thread(h.ingest, payload, clock.now())
-                bot.health_receiver = HealthReceiver(bind_host=host, token=token, on_payload=_store)
-            # Owner, 2026-12-03: until the export runs, the morning Sleep Score screenshot, read by the local vision model.
             from health_data.sleep_photo import SleepPhoto
             from system.sleep_photo_wiring import SLEEP_PHOTO_MODEL, ollama_reader
-            from zoneinfo import ZoneInfo as _Zone
-            from health_data.sleep_photo import export_running, screenshot_needed
-
-            def _ask_for_screenshot(b=bot, h=health, zone=_Zone(config.app_timezone)):
-                now = clock.now()      # D112: only an export that is actually delivering replaces the morning question
-                running = export_running(b.health_receiver is not None, h.get_last_delivery_at(), now)
-                return screenshot_needed(now, zone=zone, export_running=running, hours_of=h.get_sleep_hours)
-            sleep_photo = SleepPhoto(core, health, read=ollama_reader(config.ollama_host, SLEEP_PHOTO_MODEL),
-                                     today=obedience._ports.today, active=_ask_for_screenshot)
+            health = HealthData(core, user_id=obedience.user_id, local_date=obedience._ports.today)
+            bot.health_data = health
+            if getattr(obedience, "training", None) is not None:
+                obedience.training.short_night = health.short_night          # hours asleep from the screenshot
+            sleep_photo = SleepPhoto(core, health, read=ollama_reader(config.ollama_host, SLEEP_PHOTO_MODEL), today=obedience._ports.today)
             application_service.sleep_photo = sleep_photo
             bot.sleep_photo_loop = sleep_photo.loop(clock)
-            logger.info("Sleep Score screenshots are read (%s); the bot asks each morning unless the Apple Health export brought the night.",
-                        SLEEP_PHOTO_MODEL)
+            logger.info("Sleep Score screenshots are read (%s); the bot asks for one each morning.", SLEEP_PHOTO_MODEL)
         except Exception:
-            logger.exception("Apple Health could not be set up; NOT active.")
+            logger.exception("The Sleep Score screenshot could not be set up; NOT active.")
     # D116 (owner, 2026-12-05, "On for me too"): milestone cards (days in the lock, tasks done); `milestones off` stops them.
     if config.owner_user_id:
         try:

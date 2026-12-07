@@ -124,7 +124,7 @@ class TrainingPlan:
         self.done_on: Callable[[str], bool] | None = None
         # Owner, 2026-11-30 (make-ups): `outcome_on(local_date)` -> {"status", "outcome"} of that day's training task, or None.
         self.outcome_on: Callable[[str], dict | None] | None = None
-        # Owner, 2026-12-01 ("Sleep-aware days", Apple Health): `short_night(day)` -> True after a night under 6 h asleep (health_data).
+        # Owner, 2026-12-01 ("Sleep-aware days"): `short_night(day)` -> True after a night under 6 h asleep (health_data, from the screenshot).
         self.short_night: Callable[[date], bool] | None = None
         self._today = today
 

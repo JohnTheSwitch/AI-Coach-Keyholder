@@ -1,7 +1,7 @@
 """The morning Sleep Score screenshot (owner, 2026-12-03: "Yes" to "each morning the bot asks for your Sleep Score screenshot and reads it with
 the image model you already have").
 
-Until the Apple Health export runs over Tailscale, the night's score comes from a screenshot of Apple's Sleep Score page that he sends in a DM.
+The night's score comes from a screenshot of Apple's Sleep Score page that he sends in a DM (the only source since D141 removed the export).
 A local vision model reads it (`read(image) -> raw JSON`, wired in system/); this module decides what counts, in code:
 
 - only Apple's Sleep Score page WITH its date (the page opened from the Sleep Score card, e.g. "Wed 3. 12."): the summary page has no date, and
@@ -9,7 +9,7 @@ A local vision model reads it (`read(image) -> raw JSON`, wired in system/); thi
 - only the night that ended today (his local date): an earlier day was already counted at midnight;
 - one score per night: a second screenshot for the same night changes nothing.
 
-Provider-reported, like everything from health_data: a screenshot is evidence, not proof.
+Provider-reported: a screenshot is evidence, not proof.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime
 from typing import Callable
 
 from infrastructure.database import Database as CoreDatabase
@@ -102,34 +102,13 @@ def duration_hours(text: object) -> float | None:
     return round(hours, 2) if 0 < hours <= 24 else None
 
 
-EXPORT_WAIT = time(10, 30)        # owner, 2026-12-05: the export from home only; nothing by then and the screenshot is asked for
-EXPORT_FRESH = timedelta(hours=6)  # D112, owner 2026-12-05 ("pause this ... just use the photo sending"): the export counts as running only
-                                   # when it delivered this recently (hourly syncs at home); otherwise the morning question as before
-
-
-def export_running(receiver_on: bool, last_delivery: datetime | None, now: datetime) -> bool:
-    return receiver_on and last_delivery is not None and now - last_delivery <= EXPORT_FRESH
-
-
-def screenshot_needed(now: datetime, *, zone, export_running: bool, hours_of: Callable[[date], float | None]) -> bool:
-    """Owner, 2026-12-05 (export from home only): with no export running, always; with it, only when the night has not arrived by
-    EXPORT_WAIT local time (the phone away from home, the app not run that morning)."""
-    if not export_running:
-        return True
-    local = now.astimezone(zone)
-    return local.time() >= EXPORT_WAIT and hours_of(local.date()) is None
-
-
 class SleepPhoto:
-    def __init__(self, core: CoreDatabase, health, *, read: Callable[[bytes], str], today: Callable[[datetime], date],
-                 active: Callable[[], bool] = lambda: True) -> None:
-        """`health`: health_data.service.HealthData (its user is the only one served). `active()`: False while the Apple Health export runs,
-        so nobody is asked for a screenshot that the export already covers."""
+    def __init__(self, core: CoreDatabase, health, *, read: Callable[[bytes], str], today: Callable[[datetime], date]) -> None:
+        """`health`: health_data.service.HealthData (its user is the only one served)."""
         self._core = core
         self._health = health
         self._read = read
         self._today = today
-        self._active = active
 
     @property
     def user_id(self) -> str:
@@ -173,9 +152,7 @@ class SleepPhoto:
         return None
 
     def ask_tick(self, now: datetime) -> bool:
-        """Once a day: the morning question, queued (not immediate) so quiet hours hold it until he is up. Not while the export runs."""
-        if not self._active():
-            return False
+        """Once a day: the morning question, queued (not immediate) so quiet hours hold it until he is up."""
         today = self._today(now)
         if self._health.get_apple_score(today) is not None:
             return False

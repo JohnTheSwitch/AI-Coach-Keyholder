@@ -820,8 +820,6 @@ class ObedienceTasks:
         # Owner, 2026-11-30: (lock_id, current Chaster task, now) -> True when the task in the slot (a lines sheet with nothing submitted)
         # stepped aside for a board task he started. Wired by the bot to lines.LineService.yield_sheet.
         self.yield_slot = None
-        # Owner, 2026-12-01 ("Workout proof", Apple Health): `training_proof(local_date)` -> the day's Watch-recorded training workout or None.
-        self.training_proof: Callable[[str], dict | None] | None = None
         self._ports = ports
         self.toy = None              # toy_control.session.ToySessions (owner, 2026-11-17): set by the bot for the owner only
         self.toy_levels = None       # toy_control.store.ToyLevels: his own level, moved by his answer after each session
@@ -1629,10 +1627,6 @@ class ObedienceTasks:
 
     def _poll_one(self, row: dict, now: datetime) -> int:
         deadline = _parse_iso(row["deadline"])
-        if row.get("details") and row["status"] == "assigned" and self.training_proof is not None:
-            proof = self._watch_proof(row, deadline)
-            if proof is not None:
-                return self._pass_by_watch(row, proof, now)
         entry = self._chaster.task_entry(row["lock_id"], row["task_id"])
         if entry is None or entry.get("status") == "removed":
             if now <= deadline + CLOCK_SKEW:
@@ -1672,27 +1666,6 @@ class ObedienceTasks:
             return self._fail(row, "rejected", now)
         if submitted is not None and now > submitted + VOTE_LIMIT:
             self._close(row, "passed", "unknown", now)                  # a vote that never ends never counts against him
-            return 1
-        return 0
-
-    def _watch_proof(self, row: dict, deadline: datetime) -> dict | None:
-        try:
-            proof = self.training_proof(row["local_date"])
-        except Exception:
-            logger.exception("The Watch workouts could not be read; the photo decides.")
-            return None
-        if proof is None or _parse_iso(proof["end_at"]) > deadline + CLOCK_SKEW:
-            return None
-        return proof
-
-    def _pass_by_watch(self, row: dict, proof: dict, now: datetime) -> int:
-        """Owner, 2026-12-01: the session counts on the Apple Watch workout; the photo task comes off Chaster."""
-        self._take_back(row)
-        hr = f", average heart rate {proof['avg_hr']:.0f}" if proof.get("avg_hr") else ""
-        text = f"Your Apple Watch workout counts for today's training ({proof['name']}, {proof['duration_min']:.0f} min{hr}). Good."
-        if self._close(row, "passed", "verified", now, text=text):
-            decision("obedience", "A training session counted on the Apple Watch workout.", task=row["catalog_key"], workout=proof["name"],
-                     minutes=proof["duration_min"], avg_hr=proof.get("avg_hr"))
             return 1
         return 0
 

@@ -689,25 +689,6 @@ def run_claude_note(args, *, out, now) -> int:
 CLAUDE_NOTE_KIND = "claude_coach"
 
 
-def run_health_token(args, *, out, now) -> int:
-    """Owner, 2026-12-01 (Apple Health): shows the token to paste into Health Auto Export (header `Authorization`, value `Bearer <token>`)
-    and the address to post to. For the owner's own eyes: it is a secret."""
-    config, core = _owner_core(args, out)
-    if core is None:
-        return 3
-    from pathlib import Path
-
-    from health_data.receiver import PATH, PORT, ensure_token, health_host
-    token = ensure_token(Path(config.db_path).parent / "health_token.txt")
-    found = health_host()
-    print(f"URL: http://{found[0] if found else '<this PC has neither a Tailscale nor a home-network address>'}:{PORT}{PATH}", file=out)
-    if found is not None and found[1] == "home network":
-        print("Home network: the export reaches the PC only while the phone is on the same Wi-Fi.", file=out)
-    print("Header key: Authorization", file=out)
-    print(f"Header value: Bearer {token}", file=out)
-    return 0
-
-
 def run_claude(args, *, out, now) -> int:
     """Owner, 2026-12-01 ("something like an api"): Claude's tools. `status` and `commands` are read-only; `run` queues one command for the
     running bot (claude_ops/service.py), owner id, a reason and --yes."""
@@ -775,11 +756,10 @@ def _claude_status(core, config, at) -> str:
         lines.append("Training (last 10 days and planned):")
         for t in q("SELECT local_date, session_key, makeup_of FROM training_sessions WHERE local_date >= date('now', '-10 days') ORDER BY local_date"):
             lines.append(f"  {t['local_date']}  {t['session_key']}" + (f"  (make-up of {t['makeup_of']})" if t['makeup_of'] else ""))
-        lines.append("Apple Health (last 7 nights / workouts):")
-        for n in q("SELECT night_date, asleep_hours FROM health_sleep WHERE night_date >= date('now', '-7 days') ORDER BY night_date"):
-            lines.append(f"  night to {n['night_date']}: {n['asleep_hours']:.1f} h asleep")
-        for w in q("SELECT local_date, name, duration_min, avg_hr, source FROM health_workouts WHERE local_date >= date('now', '-7 days') ORDER BY start_at"):
-            lines.append(f"  {w['local_date']}  {w['name']}  {w['duration_min']:.0f} min  avg HR {w['avg_hr'] or '-'}  ({w['source']})")
+        lines.append("Sleep (last 7 nights):")
+        for n in q("SELECT night_date, asleep_hours, apple_score FROM health_sleep WHERE night_date >= date('now', '-7 days') ORDER BY night_date"):
+            hours = f"{n['asleep_hours']:.1f} h asleep" if n['asleep_hours'] is not None else "hours not shown"
+            lines.append(f"  night to {n['night_date']}: {hours}" + (f", Sleep Score {n['apple_score']}" if n['apple_score'] is not None else ""))
         bal = tx.fetch_one("SELECT COALESCE(SUM(delta), 0) AS b FROM token_ledger")
         lines.append(f"Token balance: {bal['b']}")
     return "\n".join(lines)
@@ -1477,8 +1457,6 @@ def main(argv: list[str], *, out: TextIO | None = None,
     cr.add_argument("--arg", action="append", help="key=value (repeat)")
     cr.add_argument("--reason", required=True)
     cr.add_argument("--yes", action="store_true", help="confirm")
-    ht = sub.add_parser("health-token", help="Owner, 2026-12-01: the URL and secret header to paste into Health Auto Export (prints a secret).")
-    ht.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
     cn = sub.add_parser("claude-note", help="LIVE, owner only (2026-12-01): queue a message from Claude's evening review to the wearer (a message only).")
     cn.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
     cn.add_argument("--text", required=True)
@@ -1753,8 +1731,6 @@ def main(argv: list[str], *, out: TextIO | None = None,
         return run_claude_note(args, out=out, now=now)
     if args.command == "claude":
         return run_claude(args, out=out, now=now)
-    if args.command == "health-token":
-        return run_health_token(args, out=out, now=now)
     if args.command == "incident-withdraw":
         return run_incident_withdraw(args, out=out, now=now)
     if args.command == "tamper-review":

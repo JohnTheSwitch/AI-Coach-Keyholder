@@ -19,10 +19,10 @@ def _today(dt: datetime) -> date:
     return dt.astimezone(PRAGUE).date()
 
 
-def _photo(core, reading, *, active=True):  # noqa: F811
+def _photo(core, reading):  # noqa: F811
     health = HealthData(core, user_id="u", local_date=_today)
     read = (lambda _img: json.dumps(reading)) if not callable(reading) else reading
-    return SleepPhoto(core, health, read=read, today=_today, active=lambda: active), health
+    return SleepPhoto(core, health, read=read, today=_today), health
 
 
 @pytest.mark.parametrize("label, expected", [
@@ -73,11 +73,9 @@ def test_a_failed_read_is_said_plainly(core) -> None:  # noqa: F811
     assert "couldn't read" in photo.handle("u", (b"png",), NOW)
 
 
-def test_the_morning_question_once_a_day_and_not_while_the_export_runs(core) -> None:  # noqa: F811
+def test_the_morning_question_once_a_day(core) -> None:  # noqa: F811
     photo, _h = _photo(core, {})
     assert photo.ask_tick(NOW) is True and photo.ask_tick(NOW + timedelta(hours=1)) is False
-    off, _h2 = _photo(core, {}, active=False)
-    assert off.ask_tick(NOW + timedelta(days=1)) is False
     with core.transaction() as tx:
         rows = tx.fetch_all("SELECT kind, immediate FROM notifications")
     assert [(r["kind"], r["immediate"]) for r in rows] == [("sleep_photo", 0)]
@@ -104,21 +102,6 @@ def test_a_screenshot_read_is_labelled_as_the_image_models(core) -> None:  # noq
         assert tx.fetch_one("SELECT source FROM health_sleep")["source"] == "Apple Sleep Score (screenshot, read by the image model)"
 
 
-def test_with_the_export_running_the_screenshot_is_asked_only_when_the_night_did_not_arrive() -> None:
-    """Owner, 2026-12-05: the export runs from home only; nothing by 10:30 local and the screenshot is asked for."""
-    from datetime import datetime, timezone
-    from zoneinfo import ZoneInfo
-
-    from health_data.sleep_photo import screenshot_needed
-    zone = ZoneInfo("Europe/Prague")
-    early, late = datetime(2026, 12, 5, 9, 0, tzinfo=timezone.utc), datetime(2026, 12, 5, 9, 31, tzinfo=timezone.utc)   # 10:00 / 10:31
-    none, some = (lambda d: None), (lambda d: 7.2)
-    assert screenshot_needed(early, zone=zone, export_running=False, hours_of=some)          # no export: always, as before
-    assert not screenshot_needed(early, zone=zone, export_running=True, hours_of=none)       # still waiting for the export
-    assert screenshot_needed(late, zone=zone, export_running=True, hours_of=none)            # it never came
-    assert not screenshot_needed(late, zone=zone, export_running=True, hours_of=some)        # it came
-
-
 def test_a_question_still_waiting_is_taken_back_when_the_answer_comes_first(core) -> None:  # noqa: F811
     """Live, 2026-12-05: the screenshot came at 09:14 in quiet hours; the 00:05 question still went out at 10:01."""
     def waiting():
@@ -128,21 +111,13 @@ def test_a_question_still_waiting_is_taken_back_when_the_answer_comes_first(core
     assert photo.ask_tick(NOW) and waiting() == ["sleep_photo"]
     health.record_apple_score(_today(NOW), 71, asleep_hours=None, sleep_start=None, now=NOW, entered_by="read by the image model")
     assert waiting() == []
-    photo.ask_tick(NOW + timedelta(days=1))                                      # the next day's question
-    night = {"date": "x", "totalSleep": 7.0, "sleepStart": "2026-12-03 23:00:00 +0100", "sleepEnd": "2026-12-04 06:00:00 +0100"}
-    health.ingest({"data": {"metrics": [{"name": "sleep_analysis", "data": [night]}]}}, NOW + timedelta(days=1))
-    assert waiting() == []                                                       # the export brought the night
 
 
-def test_only_an_export_that_is_delivering_replaces_the_morning_question(core) -> None:  # noqa: F811
-    """D112 (owner, 2026-12-05: "pause this ... just use the photo sending"): the receiver alone is not enough."""
-    from health_data.sleep_photo import export_running
-    photo, health = _photo(core, {})
-    assert health.get_last_delivery_at() is None and not export_running(True, None, NOW)
-    health.record_apple_score(_today(NOW), 71, asleep_hours=None, sleep_start=None, now=NOW)
-    assert health.get_last_delivery_at() is None                               # a screenshot is not a delivery
-    night = {"date": "x", "totalSleep": 7.0, "sleepStart": "2026-12-01 23:00:00 +0100", "sleepEnd": "2026-12-02 06:00:00 +0100"}
-    health.ingest({"data": {"metrics": [{"name": "sleep_analysis", "data": [night]}]}}, NOW)
-    last = health.get_last_delivery_at()
-    assert last == NOW and export_running(True, last, NOW + timedelta(hours=5))
-    assert not export_running(True, last, NOW + timedelta(hours=7)) and not export_running(False, last, NOW)
+def test_the_export_and_its_receiver_are_gone() -> None:
+    """D141 (owner, 2026-12-07, "removing tailscale is yes"): no HTTP endpoint for Apple Health; the screenshot is the only source."""
+    import importlib.util
+
+    import health_data.service as service
+    import health_data.sleep_photo as photo
+    assert importlib.util.find_spec("health_data.receiver") is None
+    assert not hasattr(service.HealthData, "ingest") and not hasattr(photo, "export_running")
