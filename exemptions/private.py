@@ -14,9 +14,10 @@ import re
 
 from infrastructure.text import plain_text
 
-__all__ = ["is_seen_by_others", "PRIVATE_AUTO_HOURS"]
+__all__ = ["is_seen_by_others", "PRIVATE_AUTO_HOURS", "PRIVATE_PER_WEEK"]
 
 PRIVATE_AUTO_HOURS = 24          # like health: code approves at most a day; a longer request is cut to this, and he can ask again
+PRIVATE_PER_WEEK = 2             # D140 (owner, 2026-12-07, "2 a week by code"): in any 7 days; more go to the judge
 
 _WHO = r"(people|someone|somebody|anyone|anybody|others|other people|everyone|everybody|they|classmates|my (dance )?partner|my partners|the girls?|the boys?|she|he)"
 _SEEN = re.compile(

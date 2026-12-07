@@ -236,3 +236,8 @@ days, and the bot's API calls don't count. `keyholder_browser.ps1` keeps chaster
 current user (at login after 1 minute, and daily at 05:00 if the window was closed; no admin needed). Sign in there once as the keyholder
 account. A browser needs a logged-in Windows session, so after a reboot it opens when you log in. The bot's keyholder activity watch
 (`system/keyholder_activity.py`) warns from day 5 if the account still isn't online. `-Uninstall` removes the task (the profile stays).
+
+D139 (owner, 2026-12-07: "It's a way to do something unauthorized to my lock"; chose "Detect + hide window"): once it has opened, the window
+is hidden (no taskbar button, not in Alt+Tab) and the page keeps running; `-Show` brings it back (to sign in again), and running the script
+without it hides it again. Hiding is cosmetic: anything done to his lock as the keyholder that the bot did not do is a tampering finding
+(`infractions/keyholder_action.py`).

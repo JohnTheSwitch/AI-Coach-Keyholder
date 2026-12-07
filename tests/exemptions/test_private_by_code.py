@@ -67,3 +67,39 @@ class TestApprovedByCode:
         ask(w, "social", 6)
         w.service.give_reason(WEARER, SEEN, w.at)
         assert not _health_like(w.exemption())
+
+
+class TestTwoAWeek:
+    """D140 (owner, 2026-12-07, "2 a week by code"): after two in any 7 days, the judge decides."""
+
+    @staticmethod
+    def used(w, days_ago):
+        from infrastructure.time_format import iso
+        user = w.q("SELECT user_id FROM wear_exemptions LIMIT 1")[0]["user_id"]
+        with w.core.transaction() as tx:
+            tx.execute("UPDATE wear_exemptions SET status = 'ended' WHERE status = 'approved'")
+            tx.execute("INSERT INTO wear_exemptions (id, user_id, kind, category, hours, status, created_at, decided_at, decided_by) "
+                       "VALUES (?, ?, 'exemption', 'social', 6, 'ended', ?, ?, 'private')",
+                       (f"p{days_ago}", user, iso(w.at - timedelta(days=days_ago)), iso(w.at - timedelta(days=days_ago))))
+
+    def test_the_third_in_a_week_goes_to_the_judge(self, tmp_path) -> None:
+        w = world(tmp_path, DECLINE)
+        ask(w, "social", 6)
+        w.service.give_reason(WEARER, SEEN, w.at)                            # the first: by code
+        self.used(w, 2)                                                     # the second, two days ago
+        w.at += timedelta(minutes=5)
+        ask(w, "social", 6)
+        w.service.give_reason(WEARER, SEEN, w.at)
+        latest = w.q("SELECT * FROM wear_exemptions ORDER BY created_at DESC")[0]
+        assert latest["decided_by"] == "judge" and len(w.model.prompts) == 1
+
+    def test_older_ones_do_not_count(self, tmp_path) -> None:
+        w = world(tmp_path, DECLINE)
+        ask(w, "social", 6)
+        w.service.give_reason(WEARER, SEEN, w.at)
+        self.used(w, 8)
+        w.at += timedelta(minutes=5)
+        ask(w, "social", 6)
+        w.service.give_reason(WEARER, SEEN, w.at)
+        latest = w.q("SELECT * FROM wear_exemptions ORDER BY created_at DESC")[0]
+        assert latest["decided_by"] == "private" and w.model.prompts == []

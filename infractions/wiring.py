@@ -30,6 +30,7 @@ from infractions.hygiene import HygieneWatch, OpeningNotAvailable
 from infractions.lock_claims import LockClaimWatch
 from infractions.self_extension_edit import SelfExtensionEditWatch
 from infractions.self_unfreeze import SelfUnfreezeWatch
+from infractions.keyholder_action import KeyholderActionWatch
 from infractions.signals import EVIDENCE, RULE_GROUPS, InfractionSignals, Signal, SignalKind
 from trust_manager.models import ConfirmationSource, CooperationAssessment, IncidentConfirmation
 from trust_manager.repository import TrustManager
@@ -50,6 +51,7 @@ class DetectorWiring:
     emergencies: EmergencyWatch | None = None
     self_unfreeze: SelfUnfreezeWatch | None = None          # single-account mode (owner, 2026-12-05)
     self_extension_edit: SelfExtensionEditWatch | None = None   # single-account mode (D123)
+    keyholder_action: KeyholderActionWatch | None = None     # two-account mode (D139)
     interval_seconds: int = 120
     notes: list[str] = field(default_factory=list)
     core: CoreDatabase | None = None
@@ -66,7 +68,7 @@ class DetectorWiring:
     def run(self, now: datetime) -> list[str]:
         """One pass. Each step on its own, so one failure never silences the other, and a read problem is only reported."""
         problems: list[str] = []
-        for watch in (self.hygiene, self.lock_claims, self.emergencies, self.self_unfreeze, self.self_extension_edit):
+        for watch in (self.hygiene, self.lock_claims, self.emergencies, self.self_unfreeze, self.self_extension_edit, self.keyholder_action):
             if watch is None:
                 continue
             try:
@@ -108,10 +110,11 @@ def overrun_signal(signals: InfractionSignals, *, trust_domain: str):
 
 
 def build_detectors(config, core: CoreDatabase, *, token_manager, lock_client, connections, vacation=None, complete=None, stayed_locked=None,
-                    lock_of=None, bot_actions=None, first_seen=None, bot_extension_writes=None) -> DetectorWiring:
+                    lock_of=None, bot_actions=None, first_seen=None, bot_extension_writes=None, bot_keyholder_work=None) -> DetectorWiring:
     """`complete(system_prompt, user_message) -> raw model text` judges the wearer's explanations; None: only health and safety answers are judged (by code).
     Single-account mode (CHASTER_SINGLE_ACCOUNT): `lock_of(now)` (his recognised lock) and `bot_actions(since)` (the bot's own freezes and
-    unfreezes) add the self-unfreeze watch; `first_seen(lock_id)` and `bot_extension_writes(since)` add the self-edit watch (D123)."""
+    unfreezes) add the self-unfreeze watch; `first_seen(lock_id)` and `bot_extension_writes(since)` add the self-edit watch (D123).
+    Two-account mode: `lock_of(now)` and `bot_keyholder_work(since)` (all the bot sent as the keyholder) add the keyholder-action watch (D139)."""
     out = DetectorWiring(interval_seconds=max(60, int(getattr(config, "detector_poll_seconds", 120) or 120)), core=core)
     want_hygiene = bool(getattr(config, "enable_hygiene_watch", False))
     want_claims = bool(getattr(config, "enable_lock_claim_watch", False))
@@ -208,6 +211,17 @@ def build_detectors(config, core: CoreDatabase, *, token_manager, lock_client, c
                                                              read_history=lock_history, first_seen=first_seen, bot_writes=bot_extension_writes)
             out.notes.append("Self-edit watch enabled: an extension change on his lock the bot did not make is asked about, then judged "
                              "(SYSTEM_TAMPERING); the extension guard puts its settings back.")
+    elif want_signals or want_hygiene or want_claims:
+        # D139 (owner, 2026-12-07): the keyholder account stays signed in on his PC, so what is done to his lock as the keyholder and the bot
+        # did not do is tampering.
+        if trust.get_domain_state(honesty) is None or lock_of is None or bot_keyholder_work is None:
+            out.notes.append("The keyholder-action watch is NOT active: it needs the Trust domain "
+                             f"'{honesty}' and the owner's recognised lock.")
+        else:
+            out.keyholder_action = KeyholderActionWatch(user_id=account, trust_domain=honesty, signals=out.signals, lock_of=lock_of,
+                                                        read_history=lock_history, bot_work=bot_keyholder_work, first_seen=first_seen)
+            out.notes.append("Keyholder-action watch enabled: anything done to his lock as the keyholder that the bot did not do is asked "
+                             "about, then judged (SYSTEM_TAMPERING).")
     return out
 
 

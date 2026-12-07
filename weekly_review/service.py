@@ -50,6 +50,7 @@ class Ports:
     commitments: Callable[[date, date], list[dict]]                       # rows with status, report_timing for for_date in [start, end]
     evaluations: Callable[[date, date], list[dict]]                       # daily evaluation rows for local_date in [start, end]
     checks: Callable[[date, date], list[dict]] | None = None              # spot checks (status) for local_date in [start, end]; None: not running
+    quiet: Callable[[datetime], bool] | None = None                       # D140: inside his quiet hours (downtime there is not reported)
 
 
 @dataclass(frozen=True)
@@ -87,6 +88,7 @@ class WeekFacts:
     settings_changed: tuple = ()                          # G4 (owner, 2026-11-15): "quiet hours 22:00-07:00 -> 23:00-08:00", ...
     operator_actions: tuple = ()                          # owner, 2026-11-30: owner commands that changed something ("incident-withdraw (Sat 28 Nov)")
     downtime: tuple = ()                                  # owner, 2026-11-30: (minutes, deadlines moved) per stretch the bot was off
+    downtime_awake: bool = False                          # D140: only the time outside his quiet hours is counted
     days: tuple = ()                                      # owner, 2026-11-17: (date, "clean" | "missed" | "vacation" | "none") per day, for the card
     training_weeks: tuple = ()                            # D115: {"start": date, "done", "excused", "missed"} per week, oldest first
     sleep_nights: tuple = ()                              # D115: {"night": date, "score": int | None, "hours": float | None} for the week's nights
@@ -95,6 +97,17 @@ class WeekFacts:
     @property
     def commitments(self) -> int:
         return self.kept + self.partly + self.not_kept + self.unanswered + self.open
+
+
+def _grouped(actions) -> list[str]:
+    """Inspection, 2026-12-07: "claude (Tue 1 Dec); claude (Tue 1 Dec); ..." twenty times became one entry per command, with its count and days."""
+    groups: dict[str, tuple[int, list[str]]] = {}
+    for item in actions:
+        command, _, day = item.partition(" (")
+        count, days = groups.get(command, (0, []))
+        day = day.rstrip(")")
+        groups[command] = (count + 1, days + [day] if day and day not in days else days)
+    return [f"{command}{f' x{count}' if count > 1 else ''}" + (f" ({', '.join(days)})" if days else "") for command, (count, days) in groups.items()]
 
 
 def _day(d: date) -> str:
@@ -204,8 +217,7 @@ def _render_week(f: WeekFacts) -> str:
             if f.checks_waiting:
                 parts.append(f"{f.checks_waiting} still open")
             lines.append(f"Spot checks: {f.checks} ({', '.join(parts)}).")
-        else:
-            lines.append("Spot checks: none this week.")
+        # Inspection, 2026-12-07: no "Spot checks: none" line (they are dormant by his choice, 2026-11-29); it was noise every week.
     if f.evaluated:
         days = f"{_day(f.start)} to {_day(f.end - timedelta(days=1))}"
         lines.append(f"Check-ins ({days}): {f.check_ins_ok} of {f.check_ins_due} answered.")
@@ -233,12 +245,12 @@ def _render_week(f: WeekFacts) -> str:
     if f.settings_changed:
         lines.append("Settings changed: " + "; ".join(f.settings_changed) + ".")
     if f.operator_actions:
-        lines.append("Owner commands used: " + "; ".join(f.operator_actions) + ". Claude reviews them.")
+        lines.append("Owner commands used: " + "; ".join(_grouped(f.operator_actions)) + ". Claude reviews them.")
     if f.downtime:
         total = sum(m for m, _moved in f.downtime)
         moved = sum(n for _m, n in f.downtime)
         longest = max(m for m, _moved in f.downtime)
-        lines.append(f"The bot was off {len(f.downtime)} time{'s' if len(f.downtime) != 1 else ''}, {total // 60} h {total % 60} min in all "
+        lines.append(f"The bot was off{' outside your quiet hours' if f.downtime_awake else ''} {len(f.downtime)} time{'s' if len(f.downtime) != 1 else ''}, {total // 60} h {total % 60} min in all "
                      f"(longest {longest // 60} h {longest % 60} min)" + (f"; {moved} deadline{'s' if moved != 1 else ''} moved for it." if moved else "."))
     if f.partner_releases:
         lines.append(f"Releases with your partner: {f.partner_releases}.")
@@ -254,6 +266,24 @@ def _render_week(f: WeekFacts) -> str:
 
 
 class WeeklyReview:
+    def _awake(self, row: dict) -> tuple[int, int] | None:
+        """D140 (owner, 2026-12-07, "Outside quiet hours"): (minutes off outside his quiet hours, deadlines moved) of one stretch, or None when
+        it was all in quiet hours and moved nothing (his PC sleeping overnight is not news). Counted in 5-minute steps."""
+        minutes, moved = int(row["minutes"]), int(row["deadlines_moved"])
+        if self._ports.quiet is None:
+            return minutes, moved
+        try:
+            at, until = _parse_utc(row["down_since"]), _parse_utc(row["back_at"])
+        except (KeyError, TypeError, ValueError):
+            return minutes, moved
+        awake, step = 0, timedelta(minutes=5)
+        while at < until:
+            if not self._ports.quiet(at):
+                awake += min(5, int((until - at).total_seconds() // 60) or 1)
+            at += step
+        awake = min(awake, minutes)
+        return (awake, moved) if awake or moved else None
+
     def __init__(self, core: CoreDatabase, *, user_id: str, ports: Ports) -> None:
         self._core = core
         self.user_id = user_id
@@ -356,7 +386,8 @@ class WeeklyReview:
         if self.operator_between is not None:
             counts["operator_actions"] = tuple(f"{r['command']} ({_day(date.fromisoformat(r['created_at'][:10]))})" for r in self.operator_between(week_start, end))
         if self.downtime_between is not None:
-            counts["downtime"] = tuple((int(r["minutes"]), int(r["deadlines_moved"])) for r in self.downtime_between(week_start, end))
+            counts["downtime"] = tuple(d for d in (self._awake(r) for r in self.downtime_between(week_start, end)) if d is not None)
+            counts["downtime_awake"] = self._ports.quiet is not None
         if self.settings_between is not None:
             from settings_watch.service import LABELS
             counts["settings_changed"] = tuple(f"{LABELS.get(c['key'], c['key'])} {c['old']} -> {c['new']}" for c in self.settings_between(week_start, end))
@@ -444,3 +475,8 @@ class WeeklyReview:
             except Exception:
                 logger.exception("The weekly review failed; will retry.")
             await asyncio.sleep(interval_seconds)
+
+
+def _parse_utc(value: str) -> datetime:
+    from infrastructure.time_format import parse_iso
+    return parse_iso(value)

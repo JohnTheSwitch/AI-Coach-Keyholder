@@ -36,6 +36,7 @@ from pathlib import Path
 
 from infrastructure.database import Database as CoreDatabase
 from infrastructure.database import Transaction, apply_transition
+from infrastructure.decision_log import decision
 from infrastructure.outbox import DomainEvent, write_event
 from infrastructure.time_format import iso as _iso
 from release_engine.service import ReleaseEngine
@@ -85,12 +86,16 @@ class DayFacts:
     edge: Decimal = Decimal(0)    # owner, 2026-11-28: edging during a release session that day (+0.05, the bot ran the toy)
     clean_week: bool = False      # owner, 2026-12-02: this day completes 7 (14, 21 ...) days in a row without an incident
     sleep: Decimal = Decimal(0)   # owner, 2026-12-02: the night's sleep bonus
+    # D140 (owner, 2026-12-07: "Scale by caged hours, but not the part of the tokens that I deserved (like workout). Only scale the ones like
+    # tokens for a clean day etc."): the share of the day he was locked, by the exemptions that opened the lock (never health). It scales the
+    # clean-day progress and the clean-week bonus; training, the week bonus, raises, the board, surprises, edging and sleep are his in full.
+    caged: Decimal = Decimal(1)
 
     @property
     def training_bonus(self) -> Decimal:
         return (TRAINING_BONUS["full"] * self.training_full + TRAINING_BONUS["short"] * self.training_short
                 + (WEEK_BONUS if self.week_complete else Decimal(0)) + min(RAISE_BONUS * self.raises, RAISE_BONUS_MAX) + self.board + self.surprise + self.edge
-                + (CLEAN_WEEK_BONUS if self.clean_week else Decimal(0)) + self.sleep)
+                + (CLEAN_WEEK_BONUS * self.caged if self.clean_week else Decimal(0)) + self.sleep)
 
 
 def get_daily_evaluations(core: CoreDatabase, user_id: str, start: date, end: date) -> list[dict]:
@@ -184,8 +189,26 @@ class DailyEvaluationTask:
             # raises only with a verified session that day, or the day before (bug fix 2026-11-16: sets are often logged the next day)
             board=self._board(lo, hi), surprise=self._surprise(lo, hi), cost=self._cost(lo, hi) + self._training_forfeits(day, lo, hi),
             edge=self._edge(lo, hi),
-            clean_week=not day_incidents and self._clean_week(day, end), sleep=self._sleep(day),
+            clean_week=not day_incidents and self._clean_week(day, end), sleep=self._sleep(day), caged=self._caged(lo, hi, start, end),
         )
+
+    def _caged(self, lo: str, hi: str, start: datetime, end: datetime) -> Decimal:
+        """D140: 1 minus the share of the local day the lock was open for an exemption (overlaps counted once); 1 when unreadable."""
+        try:
+            from exemptions.service import get_uncaged_spans
+            from infrastructure.time_format import parse_iso
+            spans = sorted((parse_iso(a), parse_iso(b)) for a, b in get_uncaged_spans(self._core, self._user, lo, hi))
+        except Exception:
+            logger.exception("Exemption times could not be read; the day counts in full.")
+            return Decimal(1)
+        out, reach = timedelta(0), start
+        for a, b in spans:
+            a = max(a, reach)
+            if b > a:
+                out += b - a
+                reach = b
+        share = Decimal(1) - Decimal(str(out.total_seconds())) / Decimal(str((end - start).total_seconds()))
+        return min(Decimal(1), max(Decimal(0), share)).quantize(Decimal("0.0001"))
 
     def _sleep(self, day: date) -> Decimal:
         try:
@@ -351,7 +374,10 @@ class DailyEvaluationTask:
             done, total = ((facts.goals_met, facts.goals_assigned) if facts.goals_assigned
                            else (facts.check_ins_ok, facts.check_ins_due))
             result = apply_day(pool_before, done, total, score, threshold, earning=facts.any_violations == 0, bonus=facts.training_bonus,
-                               cost=facts.cost)
+                               cost=facts.cost, scale=facts.caged)
+            if facts.caged < 1 and facts.any_violations == 0:
+                decision("daily_evaluation", "The clean-day progress was scaled by the hours locked (an exemption opened the lock).",
+                         local_date=day.isoformat(), locked_share=str(facts.caged))
             if result.tokens_earned:
                 self._engine._earn_in_transaction(
                     tx, user_id=self._user, amount=result.tokens_earned, reason_code=TOKEN_SOURCE,

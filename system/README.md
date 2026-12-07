@@ -206,3 +206,11 @@ warning-only (never a Penalty Window), so release stays reachable; `DailyEvaluat
 training session whose missed-task finding was confirmed that day (not withdrawn) takes one clean day's progress
 (`release_token_forecast.clean_rate_in_transaction`) off the pool, through the day's `cost`, on top of the day earning nothing. Short
 sessions never cost. `training_miss_cost` is on for his install only.
+
+## Uncaged days (D140, owner 2026-12-07: "Scale by caged hours, but not the part of the tokens that I deserved (like workout)")
+
+Live: on Fri 4 Dec a school exemption kept him out of the cage about 20 hours and the day still counted in full. `DayFacts.caged` is the share
+of the local day the lock was NOT open for an exemption (`exemptions.service.get_uncaged_spans`, overlaps counted once; health and hygiene
+never count). It multiplies the clean-day progress (`token_pool.apply_day(scale=...)`) and the clean-week bonus; training, the week bonus,
+raises, board rewards, surprises, edging and sleep are his in full. The streak is untouched and it never costs anything. A scaled day is
+logged as a decision.

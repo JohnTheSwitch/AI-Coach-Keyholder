@@ -46,7 +46,7 @@ from infrastructure.time_format import parse_iso as _parse_iso
 
 logger = logging.getLogger("ai_coach_keyholder.chaster_execution.single_account_check")
 
-__all__ = ["SingleAccountCheck", "CheckResult", "get_single_account_check", "get_bot_lock_actions"]
+__all__ = ["SingleAccountCheck", "CheckResult", "get_single_account_check", "get_bot_lock_actions", "get_bot_time_removals"]
 
 _LOCK_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
@@ -240,3 +240,12 @@ def get_bot_lock_actions(core: CoreDatabase, since: datetime) -> list[tuple[date
                               "AND created_at >= ?", (_iso(since),)):
             out.append((_parse_iso(r["at"]), "freeze" if r["requested_frozen"] else "unfreeze"))
     return sorted(out)
+
+
+def get_bot_time_removals(core: CoreDatabase, since: datetime) -> list[datetime]:
+    """D139: when the bot sent (or may have sent) its one timer-to-0 call since `since`, oldest first: the moment the executor claimed it.
+    For the keyholder-action watch (infractions/keyholder_action.py); the bot never changes a lock's time any other way."""
+    with core.transaction() as tx:
+        rows = tx.fetch_all("SELECT e.created_at AS at FROM lock_decisions d JOIN lock_decision_executions e ON e.decision_id = d.id "
+                            "AND e.to_status = 'executing' WHERE d.action_type = 'zero_time' AND e.created_at >= ?", (_iso(since),))
+    return sorted(_parse_iso(r["at"]) for r in rows)

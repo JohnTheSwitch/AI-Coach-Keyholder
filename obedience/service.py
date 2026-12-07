@@ -115,8 +115,10 @@ POSTPONE = timedelta(hours=2)            # "Someone's around": once per task (ow
 # Owner, 2026-11-16 23:00: "Are you alone right now?" has no timer any more (it was 15 minutes, then the discreet version); it waits for his
 # answer, quiet hours included, and is a missed task when still unanswered at midnight.
 DISCRETION = "Do it in your room with the door closed, keep it quiet, and leave nothing lying around or visible afterwards."
-SAFETY = ("Stop at once if anything hurts, bleeds, goes numb or feels wrong; that never counts against you. Never numbing lube, never "
-          "overnight.")
+STOP_LINE = "Stop at once if anything hurts, bleeds, goes numb or feels wrong; that never counts against you."
+SAFETY = f"{STOP_LINE} Never numbing lube, never overnight."
+# Live, 2026-12-07: a wardrobe board task and a leg day got "door closed ... Never numbing lube, never overnight". The erotic reminders go on
+# erotic tasks only (a chore or workout never uses up the weekly full reminder); training and workouts keep the stop line.
 ALONE, DISCREET = "alone", "discreet"
 SURPRISE_SHARE = 0.2                     # owner, 2026-11-15 (research a): about 1 in 5 verified tasks...
 SURPRISE_REWARD = "0.05"                 # ...adds this to the token pool, unannounced until it happens
@@ -1297,18 +1299,21 @@ class ObedienceTasks:
         full = False
         if row.get("details"):
             message = (f"Today's training:\n{row['details']}\nWhen you're done, in Chaster: {text}\nDue by {self._ports.local_clock(deadline)}. "
-                       f"{SAFETY}")
+                       f"{STOP_LINE}")
             actions = ()        # owner, 2026-11-29: no health button on the card ("I just don't need to be tempted"); see HEALTH_AFTERWARDS
         else:
             version = {ALONE: "the full version, you're alone", DISCREET: "a discreet version"}.get(mode, "")
-            head = f"Your task for today is in Chaster now ({version}):" if version else "Your task for today is in Chaster now:"
+            what = "Your board task" if row.get("slot") == 2 else "Your task for today"
+            head = f"{what} is in Chaster now ({version}):" if version else f"{what} is in Chaster now:"
+            erotic = not key.startswith(("workout_", "board:")) or key.startswith("board:e:")
             # Owner, 2026-11-16 (A0b): the standing reminders in full at most once a week; a restraint task always keeps one short line.
-            full = self._reminder_due(now)
+            full = erotic and self._reminder_due(now)
             extra = safety_notes(text) if full else (RESTRAINT_SHORT if is_restraint(text) else "")
             if PHOTO_BEHIND in text:
                 note = f"{note} {PHOTO_HOW}".strip()
             message = (f"{head}\n{text}\n" + (f"Only between us: {note}\n" if note else "")
-                       + f"Photo with Chaster's code by {self._ports.local_clock(deadline)}." + ((f" {SAFETY}" if key.startswith("workout_") else f" {DISCRETION} {SAFETY}") if full else "")
+                       + f"Photo with Chaster's code by {self._ports.local_clock(deadline)}." + (f" {DISCRETION} {SAFETY}" if full else "")
+                       + (f" {STOP_LINE}" if key.startswith("workout_") else "")
                        + (f" {extra}" if extra else ""))
             actions = (ActionSpec(action_id=f"obedience:later:{row['id']}", label="Someone's around (+2 h, once)"),)
             if self.toy is not None and uses_toy(text):            # owner, 2026-11-17: the bot runs the Deep Diver once he says it's in
@@ -1657,6 +1662,9 @@ class ObedienceTasks:
             surprise = own and self._rng.random() < SURPRISE_SHARE
             text = ("Your task was verified. Good. And a surprise: +" + SURPRISE_REWARD + " toward your next token."
                     if surprise else "Your task was verified. Good.")
+            if row["catalog_key"].startswith("board:"):
+                text = None                         # live, 2026-12-07: the board says it itself ("Board task verified: +0.20 ..."), once
+
             if self._close(row, "passed", "verified", now, text=text, surprise=SURPRISE_REWARD if surprise else None) and surprise:
                 decision("obedience", "Surprise reward for a verified task.", task=row["catalog_key"])
             return 1

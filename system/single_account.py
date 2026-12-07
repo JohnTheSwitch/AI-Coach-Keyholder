@@ -86,3 +86,19 @@ def bot_extension_writes(core):
     """D123: `since -> [time]`: when the bot itself sent an extension edit (chaster_execution/extension_journal.py), for the self-edit watch."""
     from chaster_execution.extension_journal import get_bot_extension_writes
     return lambda since: get_bot_extension_writes(core, since)
+
+
+def bot_keyholder_work(core):
+    """D139: `since -> BotWork`: everything the bot itself sent as the keyholder that loosens or changes his lock (freezes and unfreezes, the
+    timer to 0, exemption openings, extension edits), for the keyholder-action watch (infractions/keyholder_action.py)."""
+    from chaster_execution.extension_journal import get_bot_extension_writes
+    from chaster_execution.single_account_check import get_bot_lock_actions, get_bot_time_removals
+    from exemptions.service import get_exemption_openings
+    from infrastructure.time_format import iso, parse_iso
+    from infractions.keyholder_action import BotWork
+
+    def work(since):
+        return BotWork(freezes=[t for t, _ in get_bot_lock_actions(core, since)], time_removals=get_bot_time_removals(core, since),
+                       openings=[parse_iso(t) for t in get_exemption_openings(core, iso(since))],
+                       extension_edits=list(get_bot_extension_writes(core, since)))
+    return work

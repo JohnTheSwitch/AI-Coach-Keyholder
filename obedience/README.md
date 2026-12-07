@@ -215,3 +215,10 @@ task in slot `OPTIONAL_SLOT` (3) on each of `optional_weekdays` (the wiring: Mon
 free time, beside the day's own task. Its question (`OPTIONAL_ASK`) says it is optional and adds a Skip button. Skip, or no answer by
 midnight, closes it as `skipped` (`optional_declined` / `optional_not_taken`): no failure, no incident. Once he answers whether he is alone
 it is binding like any task (his choice, "Binding once accepted"), and a verified one earns like the daily task ("Like a daily task").
+
+## Task cards (inspection, 2026-12-07)
+
+Live: a wardrobe board task came as "Your task for today" with "door closed ... Never numbing lube, never overnight", the leg day ended with
+the lube line, and a verified board task was announced twice. Now the weekly full reminder (discretion and safety) goes on erotic tasks only
+(an erotic board task is `board:e:...`; a chore or workout never uses it up), training cards and workouts keep only the stop line
+(`STOP_LINE`), a board task is called "Your board task", and a verified board task is announced once, by the board.

@@ -1229,14 +1229,14 @@ def main() -> None:
         ))
 
     from system.keyholder_lock_source import get_lock_stayed_locked
-    from system.single_account import bot_extension_writes, bot_lock_actions
+    from system.single_account import bot_extension_writes, bot_keyholder_work, bot_lock_actions
     detectors = build_detectors(config, core, token_manager=background_tokens or chaster_token_manager, lock_client=chaster_lock_client,
                                 connections=chaster_connections, vacation=wiring.vacation, complete=judge_complete,
                                 stayed_locked=lambda a, b, c=core: get_lock_stayed_locked(c, a, b),
                                 lock_of=_owner_lock_id(config, getattr(wiring, "owner_lock", None)),
                                 bot_actions=bot_lock_actions(core),
                                 first_seen=getattr(getattr(wiring, "release_task", None), "engine", None) and wiring.release_task.engine.get_first_seen_at,
-                                bot_extension_writes=bot_extension_writes(core))
+                                bot_extension_writes=bot_extension_writes(core), bot_keyholder_work=bot_keyholder_work(core))
     if exemption_dm is not None:
         # Owner, 2026-11-13: the wearer got the keyholder's button and approved their own exemption. The system decides now, on their reason.
         from exemptions.judge import ExemptionJudge

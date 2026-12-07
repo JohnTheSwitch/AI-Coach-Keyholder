@@ -164,3 +164,15 @@ edit before sending it; an entry from 5 minutes after one down to 1 minute befor
 guard put it back still counts. The guard restores what the coach enforces.
 
 Also (2026-12-05): the self-unfreeze watch reads the bot's own freezes a year back (was 14 days), so a lock frozen for weeks stays the bot's.
+
+
+## Keyholder actions (D139, owner 2026-12-07: "It's a way to do something unauthorized to my lock"; chose "Detect + hide window"; migration 115)
+
+Two-account mode. The keyholder account stays signed in to chaster.app on his PC (D120), and he knows its login, so `keyholder_action.py`
+reads his lock's Chaster history and raises one KEYHOLDER_ACTION signal (SYSTEM_TAMPERING, minor evidence) per entry marked as the
+keyholder's from 2026-12-07 14:00 UTC on (and after the bot first saw the lock) that the bot's own work does not explain: an unfreeze with no
+freeze/unfreeze call of the bot's within 5 minutes, a time change with no timer-to-0 call within 5 minutes, an opening with no exemption
+opening (1 minute before to 5 minutes after), an extension change with no journaled edit, and any unlock, deletion, archive, resignation,
+conversion to a self-lock, trust, deserted-combination policy, limit, settings, timer or combination entry (the bot never does those). A lock
+that drops out of the owner's lock search (unlocked or given up as the keyholder) gets its history read once more while the bot runs. Assigned tasks, pictures and freezes are not watched. He is asked first, like every
+detector finding; health or safety clears it, an approved exemption or vacation excuses it.

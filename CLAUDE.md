@@ -13,7 +13,7 @@ py -m pytest                                                    # whole suite
 py -m pytest tests/penalty_engine                               # one module
 py -m pytest tests/infrastructure/test_clock.py                 # one file
 py -m pytest tests/path/test_x.py::TestClass::test_name         # one test
-py -m compileall ai bot core database integrations observations # all that CI runs
+py -m compileall -q .                                           # all that CI runs (Python 3.14)
 ```
 
 The whole suite (about 5,900 tests) takes about 20 minutes, so run it in the background and use targeted runs while iterating. `pytest.ini` sets `--strict-markers`, so an unregistered marker is an error. There is no linter or formatter configured. CI (`.github/workflows/python-ci.yml`) only does the `compileall` above and doesn't run the tests, so a passing CI says nothing about behaviour. The README's "No CI currently exists" is out of date.

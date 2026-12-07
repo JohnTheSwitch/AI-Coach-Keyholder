@@ -300,8 +300,12 @@ class TestCrossTenantAuditPhaseF:
 
         text_a, text_b, text_main = self._all_text(ra.db_path), self._all_text(rb.db_path), self._all_text(w.main_path)
         assert "ALEXGOAL" in text_a and "ALEXIDEA" in text_a and "BOGOAL" in text_b and "BOIDEA" in text_b      # the data really exists
-        for marker in ("ALEXGOAL", "ALEXIDEA", ra.wearer_user_id, auth, "1.025"):
+        for marker in ("ALEXGOAL", "ALEXIDEA", ra.wearer_user_id, auth):
             assert marker not in text_b and marker not in text_main, marker
+        # The factor without real timestamps: "14:58:31.025Z" (a migration's applied_at) once matched "1.025" (flaky, 2026-12-07).
+        import re
+        stamps = re.compile(r"\d{4}-\d{2}-\d{2}[T ][\d:.]+(Z|[+-]\d{2}:\d{2})?")
+        assert "1.025" not in stamps.sub("", text_b) and "1.025" not in stamps.sub("", text_main)
         for marker in ("BOGOAL", "BOIDEA", rb.wearer_user_id):
             assert marker not in text_a and marker not in text_main, marker
         with rb.core.transaction() as tx:

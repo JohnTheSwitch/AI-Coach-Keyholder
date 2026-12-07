@@ -101,3 +101,13 @@ never waits for a model: plain buttons at once.
 ## Visible to others is a reason (live, 2026-12-06, D132)
 
 A dance class was declined as "plans" although the clothes would show the device. The judge's prompt now lists clothes or close contact where other people could see or feel it among the reasons to approve, and says it must always stay private. D133 (owner, the same day): it is decided by code. `private.py::is_seen_by_others` reads the reason; a match is approved without a model and before the appeal limits, for at most `PRIVATE_AUTO_HOURS` (24, like health), recorded as `decided_by = 'private'` (not a health use).
+
+## Two a week by code; uncaged hours (D140, owner 2026-12-07)
+
+- "2 a week by code": `PRIVATE_PER_WEEK` (2) "people could see or feel it" approvals by code in any 7 days (`_private_left`, counting
+  `decided_by = 'private'`); after that the judge decides, appeal limits included. Its prompt still approves clothes or contact where others
+  could see or feel it.
+- `get_uncaged_spans(core, user_id, lo, hi)`: read-only, the stretches an exemption kept the lock open (opened until the relock, else until it
+  ended), clipped to the range; health exemptions (`category = 'health'` or `decided_by = 'judge_health'`) and hygiene openings are left out.
+  The daily evaluation scales the clean-day progress by it.
+- `get_exemption_openings(core, since)` (D139): when the bot opened the lock for an exemption, for the keyholder-action watch.

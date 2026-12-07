@@ -49,3 +49,10 @@ The review said nothing about training or sleep, while no workout had been verif
 - **On the card:** stacked bars per week, small line charts of the top weights, and the week's Sleep Score bars (`visuals/cards.py`).
 
 Nothing about Trust, tokens or the release. The readers are wired in `system/plans_wiring.py`, for the owner and for other wearers.
+
+## Less noise (inspection and D140, 2026-12-07)
+
+- Owner commands are grouped: "claude x21 (Tue 1 Dec, Wed 2 Dec)" instead of one entry per use.
+- No "Spot checks: none this week." line (they are dormant by his choice).
+- Downtime ("Outside quiet hours"): only the minutes the bot was off outside his quiet hours count (`Ports.quiet`, 5-minute steps), plus any
+  stretch that moved a deadline; his PC sleeping overnight is not reported.

@@ -39,7 +39,7 @@ from typing import Callable, Protocol
 from uuid import uuid4
 
 from application.models import ActionSpec, OutgoingMessage
-from exemptions.private import PRIVATE_AUTO_HOURS, is_seen_by_others
+from exemptions.private import PRIVATE_AUTO_HOURS, PRIVATE_PER_WEEK, is_seen_by_others
 from infrastructure.database import Database as CoreDatabase
 from infrastructure.database import Transaction, apply_transition
 from infrastructure.decision_log import decision
@@ -54,7 +54,7 @@ from penalty_engine.models import FreezeReason
 logger = logging.getLogger("ai_coach_keyholder.exemptions")
 
 __all__ = ["ExemptionService", "ExemptionDecision", "is_exemption_request", "is_hygiene_request", "is_partner_request", "PARTNER_HOURS",
-           "get_partner_releases", "HEALTH_MINUTES", "CATEGORIES", "get_declined_requests", "DURATIONS", "SAFETY_LINE"]
+           "get_partner_releases", "HEALTH_MINUTES", "CATEGORIES", "get_declined_requests", "DURATIONS", "SAFETY_LINE", "get_exemption_openings", "get_uncaged_spans"]
 
 CATEGORIES = {"family": "Family event", "social": "Social occasion", "work_school": "Work or school", "health": "Health", "travel": "Travel", "other": "Something else"}
 # Hours; a longer absence is what a vacation is for. 3 and 12: live, 2026-11-13, "till evening" had to be 24. 8, 10, 48 and 120: owner,
@@ -223,6 +223,33 @@ def get_health_uses(core: CoreDatabase, user_id: str, lo: str, hi: str) -> list[
                             "AND COALESCE(decided_at, created_at) >= ? AND COALESCE(decided_at, created_at) < ?", (user_id, lo, hi))
     return [(r["at"], "opening" if r["kind"] == "hygiene_health" else "exemption") for r in rows]
 
+
+
+def get_uncaged_spans(core: CoreDatabase, user_id: str, lo: str, hi: str) -> list[tuple[str, str]]:
+    """Read-only (D140, owner 2026-12-07: "Scale by caged hours"): (from, to) of each stretch in [lo, hi) the lock was open for an exemption,
+    clipped to [lo, hi). Health exemptions and hygiene openings are left out (a health need never counts against him). Open until the relock,
+    else until it ended; one neither relocked nor ended yet counts as open up to `hi`."""
+    low, high = parse_iso(lo), parse_iso(hi)
+    with core.transaction() as tx:
+        rows = tx.fetch_all("SELECT opened_at, COALESCE(relocked_at, ended_at) AS relocked_at FROM wear_exemptions WHERE user_id = ? "
+                            "AND kind = 'exemption' AND opened_at IS NOT NULL "
+                            "AND COALESCE(category, '') != 'health' AND COALESCE(decided_by, '') != 'judge_health' AND opened_at >= ?",
+                            (user_id, _iso(low - timedelta(days=8))))      # an exemption is at most 7 days
+    out = []
+    for r in rows:
+        start, end = max(parse_iso(r["opened_at"]), low), min(parse_iso(r["relocked_at"]) if r["relocked_at"] else high, high)
+        if start < end:
+            out.append((_iso(start), _iso(end)))
+    return out
+
+
+def get_exemption_openings(core: CoreDatabase, since: str) -> list[str]:
+    """Read-only (D139): when the bot opened (or claimed to open) the lock for an exemption since `since`, for the keyholder-action watch
+    (infractions/keyholder_action.py). The claim is written just before the call; a halted try clears it, so `opened_at` is read too."""
+    with core.transaction() as tx:
+        rows = tx.fetch_all("SELECT opening_claimed_at AS a, opened_at AS b FROM wear_exemptions WHERE COALESCE(opening_claimed_at, opened_at) >= ?",
+                            (since,))
+    return sorted({t for r in rows for t in (r["a"], r["b"]) if t})
 
 class ExemptionService:
     def __init__(self, db_path: str | Path | None = None, *, core: CoreDatabase | None = None, owner_user_id: str | None, penalties: Penalties, opening: Opening | None = None,
@@ -616,6 +643,15 @@ class ExemptionService:
             return tx.fetch_one("SELECT 1 FROM wear_exemptions WHERE user_id = ? AND id != ? AND kind = 'exemption' AND status IN ('approved', 'ended') "
                                 "AND (category = 'health' OR decided_by = 'judge_health') AND expires_at >= ?", (row["user_id"], row["id"], since)) is not None
 
+    def _private_left(self, row, now: datetime) -> bool:
+        """D140 (owner, 2026-12-07: "2 a week by code"): the code approves "people could see or feel it" PRIVATE_PER_WEEK times in any 7
+        days; after that the judge decides (its prompt approves clothes or contact where others could see or feel it, so real cases pass)."""
+        with self._core.transaction() as tx:
+            used = tx.fetch_one("SELECT COUNT(*) AS n FROM wear_exemptions WHERE user_id = ? AND id != ? AND decided_by = 'private' "
+                                "AND status IN ('approved', 'ended') AND decided_at >= ?",
+                                (row["user_id"], row["id"], _iso(now - timedelta(days=7))))["n"]
+        return used < PRIVATE_PER_WEEK
+
     def _rule(self, exemption_id: str, now: datetime) -> tuple[str, tuple[ActionSpec, ...]]:
         """Judges a 'requested' request that has a reason, and applies the ruling. Returns what to tell the wearer."""
         from exemptions.judge import Ruling
@@ -639,7 +675,7 @@ class ExemptionService:
         if school:
             # Owner, 2026-12-05 (D110): his PE days. Approved by code, never a model (no wrong decline like 1 Dec), until the evening (D108).
             ruling = ExemptionRuling(Ruling.APPROVE, "It's a PE day, so school is approved.", by_code=True)
-        private = not school and not hygiene and not health_like and is_seen_by_others(row["reason"])
+        private = not school and not hygiene and not health_like and is_seen_by_others(row["reason"]) and self._private_left(row, now)
         if private:
             # D133 (owner, 2026-12-06): "people could see or feel it" is approved by code, never a model, and before the appeal limits: it
             # always stays private. At most PRIVATE_AUTO_HOURS, like health.

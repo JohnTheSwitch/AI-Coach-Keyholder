@@ -7,6 +7,7 @@ another wearer with the coach active (owner, 2026-11-17; `TenantFactory._recover
 
 from __future__ import annotations
 
+from schedule_windows.windows import WindowKind, classify
 from weekly_review.service import Ports, WeeklyReview
 
 __all__ = ["build_weekly_review"]
@@ -22,6 +23,7 @@ def build_weekly_review(core, *, coach_dm, proof_checks, vacation, window_cfg, n
     ports = Ports(local=window_cfg.local, paused=lambda now: vacation.is_paused(user_id, now),
                   commitments=desk.get_commitments_between,
                   evaluations=lambda start, end: get_daily_evaluations(core, user_id, start, end),
-                  checks=None if proof_checks is None else proof_checks.get_checks_between)
+                  checks=None if proof_checks is None else proof_checks.get_checks_between,
+                  quiet=lambda at: classify(window_cfg, at) is WindowKind.QUIET)      # D140: downtime counted outside quiet hours only
     notes.append("The weekly review is active (Sunday 19:00 local).")
     return WeeklyReview(core, user_id=user_id, ports=ports)

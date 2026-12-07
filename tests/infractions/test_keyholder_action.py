@@ -1,0 +1,112 @@
+"""D139 (owner, 2026-12-07: "I don't like that the window is open. It's a way to do something unauthorized to my lock"; chose "Detect + hide
+window"): what is done to his lock as the keyholder and the bot did not do is a KEYHOLDER_ACTION finding (SYSTEM_TAMPERING)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from infrastructure.time_format import iso
+from infractions.keyholder_action import MATCH, SKEW, WATCH_FROM, BotWork, KeyholderActionWatch, keyholder_actions
+from infractions.signals import EVIDENCE, RULE_GROUPS, SignalKind
+from tests.system.test_single_account import core  # noqa: F401  (the fixture)
+
+NOW = datetime(2026, 12, 8, 12, 0, tzinfo=timezone.utc)
+LOCK = "lock-1"
+ROOT = Path(__file__).parent.parent.parent
+NONE = BotWork()
+
+
+def entry(at, kind="lock_unfrozen", role="keyholder", entry_id=None):
+    return {"_id": entry_id or f"{kind}-{at:%H%M}", "type": kind, "role": role, "createdAt": iso(at)}
+
+
+class TestWhatCounts:
+    def test_what_the_bot_did_not_do_counts(self) -> None:
+        at = NOW - timedelta(hours=1)
+        history = [entry(at), entry(at, "time_changed"), entry(at, "temporary_opening_opened"), entry(at, "extension_updated"),
+                   entry(at, "lock_unlocked"), entry(at, "max_limit_date_changed"), entry(at, "lock_deleted"), entry(at, "keyholder_resigned"),
+                   entry(at, "lock_converted_to_self_lock"), entry(at, "keyholder_trusted")]
+        assert [k for _id, _at, k in keyholder_actions(history, NONE, WATCH_FROM)] == [e["type"] for e in history]
+
+    def test_the_bots_own_work_does_not(self) -> None:
+        at = NOW - timedelta(hours=1)
+        work = BotWork(freezes=[at - timedelta(minutes=2)], time_removals=[at + timedelta(minutes=1)], openings=[at - SKEW + timedelta(seconds=5)],
+                       extension_edits=[at - MATCH + timedelta(seconds=5)])
+        history = [entry(at), entry(at, "time_changed"), entry(at, "temporary_opening_opened"), entry(at, "extension_updated")]
+        assert keyholder_actions(history, work, WATCH_FROM) == []
+
+    def test_a_bot_action_far_away_explains_nothing(self) -> None:
+        at = NOW - timedelta(hours=1)
+        work = BotWork(freezes=[at - timedelta(minutes=30)], time_removals=[at - timedelta(hours=2)], openings=[at - timedelta(hours=1)])
+        assert len(keyholder_actions([entry(at), entry(at, "time_changed"), entry(at, "temporary_opening_opened")], work, WATCH_FROM)) == 3
+
+    def test_not_his_or_not_watched(self) -> None:
+        at = NOW - timedelta(hours=1)
+        history = [entry(at, role="wearer"), entry(at, role="extension"), entry(at, "lock_frozen"), entry(at, "tasks_task_assigned"),
+                   entry(at, "verification_picture_submitted"), entry(WATCH_FROM - timedelta(minutes=1)), {"type": "lock_unfrozen", "role": "keyholder"}, "x"]
+        assert keyholder_actions(history, NONE, WATCH_FROM) == []
+
+
+def watch(core, history, first_seen=None):
+    from infractions.excuses import Excuses
+    from infractions.judge import ExplanationJudge
+    from infractions.signals import InfractionSignals
+    signals = InfractionSignals(core.db_path, core=core, excuses=Excuses(core), judge=ExplanationJudge(None),
+                                register_incident=lambda s, n: None, confirm_incident=lambda *a, **k: None)
+    return KeyholderActionWatch(user_id="owner", trust_domain="honesty", signals=signals, lock_of=lambda now: LOCK,
+                                read_history=lambda lock_id, now: history, bot_work=lambda since: NONE, first_seen=lambda lock_id: first_seen)
+
+
+class TestTheWatch:
+    def test_asks_once_per_entry(self, core) -> None:
+        w = watch(core, [entry(NOW - timedelta(hours=1))])
+        w.poll(NOW)
+        w.poll(NOW + timedelta(minutes=2))
+        with core.transaction() as tx:
+            rows = tx.fetch_all("SELECT kind FROM infraction_signals")
+            note = tx.fetch_one("SELECT text FROM notifications WHERE kind = 'infraction_wearer'")
+        assert [r["kind"] for r in rows] == ["keyholder_action"]
+        assert "as the keyholder" in note["text"] and "an unfreeze" in note["text"]
+        assert RULE_GROUPS[SignalKind.KEYHOLDER_ACTION] == "SYSTEM_TAMPERING" and SignalKind.KEYHOLDER_ACTION in EVIDENCE
+
+    def test_a_new_lock_counts_from_when_the_bot_first_saw_it(self, core) -> None:
+        w = watch(core, [entry(NOW - timedelta(hours=1))], first_seen=NOW - timedelta(minutes=30))
+        w.poll(NOW)
+        with core.transaction() as tx:
+            assert tx.fetch_one("SELECT 1 FROM infraction_signals") is None
+
+    def test_a_lock_that_just_disappeared_is_read_once_more(self, core) -> None:
+        w = watch(core, [])
+        w.poll(NOW)                                                          # the lock is current, nothing in its history yet
+        current, read = [None], []
+        w._lock_of = lambda now: current[0]
+        w._read_history = lambda lock_id, now: read.append(lock_id) or [entry(NOW, "lock_unlocked")]
+        w.poll(NOW + timedelta(minutes=2))                                   # unlocked as the keyholder: gone from the search
+        w.poll(NOW + timedelta(minutes=4))
+        assert read == [LOCK]
+        with core.transaction() as tx:
+            assert [r["kind"] for r in tx.fetch_all("SELECT kind FROM infraction_signals")] == ["keyholder_action"]
+
+    def test_an_unreadable_history_raises_nothing(self, core) -> None:
+        def down(lock_id, now):
+            raise RuntimeError("503")
+
+        w = KeyholderActionWatch(user_id="owner", trust_domain="honesty", signals=None, lock_of=lambda now: LOCK, read_history=down,
+                                 bot_work=lambda since: NONE)
+        assert w.poll(NOW) == ["keyholder-action: history unreadable"]
+
+
+class TestTheBotsWork:
+    def test_time_removals_and_openings_are_read(self, core) -> None:
+        from chaster_execution.single_account_check import get_bot_time_removals
+        from exemptions.service import get_exemption_openings
+        assert get_bot_time_removals(core, NOW - timedelta(days=1)) == [] and get_exemption_openings(core, iso(NOW - timedelta(days=1))) == []
+
+
+def test_wired_for_two_accounts_and_the_window_hides() -> None:
+    wiring = (ROOT / "infractions" / "wiring.py").read_text(encoding="utf-8")
+    assert "elif want_signals or want_hygiene or want_claims:" in wiring and "KeyholderActionWatch(" in wiring
+    assert "bot_keyholder_work=bot_keyholder_work(core)" in (ROOT / "bot" / "discord_bot.py").read_text(encoding="utf-8")
+    script = (ROOT / "windows" / "keyholder_browser.ps1").read_text(encoding="utf-8")
+    assert "[switch]$Show" in script and "Set-KeyholderWindow $false 30" in script

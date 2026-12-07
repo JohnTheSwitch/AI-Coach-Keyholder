@@ -18,6 +18,57 @@ that is not written here, and anything involving another person.
 | 8 | **Honesty 5 and the coach for additional wearers** | The invitation discloses the coach and spot checks; `proof checks off` for the wearer; their Honesty domain created at acceptance | On by default for them once disclosed (owner, 2026-11-13) |
 | 9 | **Live trial with a second wearer** | With the person the promo invites, after consultation | Needs that person: always asked |
 
+## What next (plan of 2026-12-07, owner: "try to do a roadmap of what to do")
+
+Where it stands: D1-D140 are built; the system changes daily (D132-D140 in two days), so this plan favours watching what was just built,
+reliability and training over new features. Each item says whose move it is. Items marked **needs his yes** are proposals only.
+
+**1. This week: watch what was just built (Claude, no approval needed)**
+
+| # | What | How it is checked |
+|---|---|---|
+| 1.1 | D139: keyholder actions | The first passes raise nothing (nobody used the keyholder window); any finding goes to Claude's review first |
+| 1.2 | D140: uncaged days | The next exemption day's evaluation logs "scaled by the hours locked" with the right share |
+| 1.3 | Task cards | The next chore, workout and erotic task each carry the right lines; a board task is announced once |
+| 1.4 | Every model reply | Read against his limits at each log check |
+
+**2. Training (priority one)**
+
+| # | What | Whose move |
+|---|---|---|
+| 2.1 | Mid-December check (Tue 15 Dec): verified sessions since D114 ("Plans move it"). If still few, the numbers and one recommendation; the three options he did not pick are not re-offered as they were | Claude |
+| 2.2 | Sessions he does on his own (like 22 Nov, 6 Dec): a screenshot from his workout app gets them credited (`training-credit`) | Him: send the screenshot |
+
+**3. Reliability**
+
+| # | What | Whose move |
+|---|---|---|
+| 3.1 | **The bot is off whenever the PC is** (today 06:53-15:02, most nights): no morning report today, check-ins skipped, deadlines move, and the keyholder account's activity depends on the browser being up. Proposal: the PC stays on (no sleep or shutdown; the screen may turn off), or wakes for the day by a wake timer | **Needs his yes** (his PC, his electricity) |
+| 3.2 | The text model timed out once while the image model read a sleep screenshot (6 Dec 10:42): model calls one at a time, with a longer first-call timeout after a model swap | Claude (engineering) |
+| 3.3 | Apple Health is not active (no Tailscale on the PC); sleep comes from screenshots, which works. Either install Tailscale for automatic sleep data, or remove the Health endpoint to simplify | **Needs his yes** |
+| 3.4 | First live runs still to watch: the timer to 0 at a new lock's pick-up (D59, never ran: only at his next new lock) | Claude, at the next lock |
+
+**4. Simplification and upkeep (Claude, engineering)**
+
+| # | What |
+|---|---|
+| 4.1 | The full test suite takes ~20 min: run it in parallel (pytest-xdist, a dev-only dependency) to get it to a few minutes |
+| 4.2 | `bot/discord_bot.py` (~1,850 lines) wires everything: move the remaining wiring into `system/` modules, no behaviour change |
+| 4.3 | `README.md` is a historical record: rewrite it as the current state (what runs, how to start, where the rules are) |
+| 4.4 | A usage audit: features nobody used in 30 days are listed for him to keep, switch off or remove (like the plugin removal in D140) |
+
+**5. Waiting on him (proposals and decisions already parked)**
+
+| # | What | Status |
+|---|---|---|
+| 5.1 | The keyholder inbox: Hornylocked's message request ("Hi") | His reply on Chaster, or say if the bot should answer |
+| 5.2 | Multi-wearer go-live (Shift asked 16 Nov) | Built; he turns ENABLE_MULTI_WEARER on and invites someone |
+| 5.3 | Claude's evening review as a daily routine (`docs/claude_evening_review.md`) | He has to allow the scheduled task |
+| 5.4 | The monthly arrangement review (the weekly review asked "keep, stricter, or loosen?") | His answer |
+| 5.5 | Strictness ratchet (P9, "remind me when the system is more mature") | Claude reminds him once new features slow down; not yet |
+| 5.6 | Binding short session ("not yet ... after I try it more") | His call, after the optional short sessions have run a few weeks |
+| 5.7 | Satisfyer Top Secret over the cage (the Deep Diver test worked 17 Nov, so it is no longer blocked) | Shopping list item 10, his purchase |
+
 ## Brat taming (owner, 2026-11-14: "I want this system to keep me in check")
 
 Chosen from the proposal built on the owner's own chat history (edging during a hygiene opening, days of silence, begging, arguing about goals).
@@ -150,7 +201,7 @@ live trial, the token-pace review on 2026-11-27 (already scheduled).
 | D12 | **Every emergency unlock is asked about** | Unexplained = FALSE_HEALTH_CLAIM (severe); a genuine need stays the judge's default |
 | D13 | **24-hour cooling-off with Claude** | While locked, a request to Claude to loosen anything waits 24 h and is asked again; health, safety, consent withdrawals, bug fixes and tightening are immediate. **Removed by the owner 2026-11-17 ~18:55 Prague** (asked 16 Nov 18:27, held 24 h, confirmed) |
 | D15 | **Three levels: Beginner, Standard, Advanced** | Beginner = the owner's start (tokens 1.0, +0.025, cap 1.5; lines 10/20/10; Standard windows; erotic tasks, workouts, temptations and protocol start off); a new wearer starts there; asked to move up after 4 weeks without a severe incident; moving down only while unlocked |
-| D14 | **Approved, not built yet** | Tamper watch: built 2026-11-16 (`tamper_watch/`; settings were already covered by the settings watch); learning options 2 (pattern reports) and 3 (what works on him), both report and propose only: built 2026-11-17 as `python -m cli patterns` (read-only, for the owner and Claude; since the test lock ended; praise and teasing not measured); multi-wearer: leak audit, invitation discloses operator data use, beginner profile (proposal to the owner), operator runbook rule: never loosen a tester's settings because they asked the operator directly |
+| D14 | **Tamper watch, pattern reports, multi-wearer audit** (all built) | Tamper watch: built 2026-11-16 (`tamper_watch/`; settings were already covered by the settings watch); learning options 2 (pattern reports) and 3 (what works on him), both report and propose only: built 2026-11-17 as `python -m cli patterns` (read-only, for the owner and Claude; since the test lock ended; praise and teasing not measured); multi-wearer: leak audit, invitation discloses operator data use, beginner profile (proposal to the owner), operator runbook rule: never loosen a tester's settings because they asked the operator directly |
 | D16 | **Extra training session on demand** | `extra training` on a day without a session (before that day's task is out): one more short session, at most one a week, balancing legs and upper body; optional, +0.08 when verified, never part of the week bonus. Not a fixed Monday choice ("I don't know if I'll be able to do it the exact week") |
 | D17 | **What holds my release, from facts** (Proposal A, approved) | `system/release_status.py`: "what is holding my release", "why am I not unlocked", "am I under supervision" answered before any model: active holds (supervision with an about-when if every check-in is answered, penalty window, lines owed) and tokens ready; never a score |
 | D18 | **Fixes from the day's held requests** | a corrected check-in nets out in short-term Trust (was counted as a miss AND an answer); a thin check-in answer is announced with the minutes left to add more |
@@ -274,6 +325,8 @@ live trial, the token-pace review on 2026-11-27 (already scheduled).
 | D136 | **No task on Tuesdays** | Owner, 2026-12-06 ("from now on Tuesdays no obedience tasks, because I wouldn't have time for that"): `ObedienceTasks.task_free_weekdays`, set to Tuesday by the wiring for the owner only; no daily task is planned that day, erotic or workout (Tuesday has no training session anyway). Other wearers: empty. | Built |
 | D137 | **Optional tasks on Monday and Thursday** | Owner, 2026-12-06 ("now there aren't that many obedience tasks. I would add 2 optional ones: for Mondays and Thursdays"; chose "Binding once accepted" and "Like a daily task"): an optional erotic task in its own slot (`OPTIONAL_SLOT` 3) on `optional_weekdays` (Monday and Thursday, the owner only), beside the day's optional short session, at a random moment of free time. The question says it is optional and has a Skip button; Skip, or no answer by midnight, closes it as skipped with no consequence. Once he answers whether he is alone it runs and counts like any task (missed or rejected: the usual consequence), and a verified one earns like the daily task (Trust evidence, the 1-in-5 surprise). Erotic only. | Built |
 | D138 | **Why Chaster refuses** | Live, 2026-12-06: `GET /conversations` with the keyholder account's token answered 403 from about 10:45 for both lists, while the Chaster app showed its messages (and a new message request) as usual; the token still holds `messaging:read`, the public spec (0.35.0) is unchanged, and the bot had sent nothing from the account. `chaster/conversation_client.py::_why` adds Chaster's own short reason (its JSON `message`) to a refusal, or says the answer was an HTML page (a proxy or bot check, not the API). Never the request, so never the token. | Built |
+| D139 | **The keyholder window can't be used unseen** | Owner, 2026-12-07: "I don't like that the window is open. It's a way to do something unauthorized to my lock"; chose "Detect + hide window". The detectors ignored history entries done by the keyholder role, so an unfreeze, time change, opening or unlock clicked in the D120 window went unseen. Now (two-account mode) every keyholder entry on his lock that the bot's own work does not explain (its freezes and unfreezes, the timer to 0, exemption openings, journaled extension edits; unlocks, deletions, archiving, resigning, converting to a self-lock, trust, limits, settings, timer and combination never are; a lock that drops out of the search is read once more) is a KEYHOLDER_ACTION finding, SYSTEM_TAMPERING, asked like the others (`infractions/keyholder_action.py`, migration 115). `windows/keyholder_browser.ps1` hides the window once it has opened (`-Show` brings it back to sign in). | Done |
+| D140 | **Inspection of 7 Dec** | Owner, 2026-12-07 ("a very thorough inspection of the system ... You know the drill"). His decisions: (1) "Scale by caged hours, but not the part of the tokens that I deserved (like workout). Only scale the ones like tokens for a clean day etc.": the clean-day progress and the clean-week bonus are multiplied by the share of the day the lock was not open for an exemption (health and hygiene never count; Fri 4 Dec had counted in full after ~20 h out); training, week bonus, raises, board, surprises, edging and sleep stay in full (`DayFacts.caged`, `apply_day(scale=)`, `exemptions.get_uncaged_spans`). (2) "2 a week by code": the D133 private path approves by code twice in any 7 days, then the judge decides. (3) "Remove it": the never-wired plugin infrastructure (`infrastructure/plugin_*.py`, `plugins/goal_celebration`), `preference_profile/` and the empty `integrations/` and `observations/` packages are gone (in git history). (4) "Outside quiet hours": the weekly review reports downtime outside his quiet hours only. Fixed without asking: erotic reminders ("door closed ... never numbing lube") no longer go on chores, workouts or training cards, a board task is called one and its verification is announced once; owner commands in the review are grouped ("claude x21") and the empty spot-check line is gone; CI compiles every package on Python 3.14 (it compiled six, two of them empty, on 3.12); the D14 row title. | Done |
 | D8 | **Multi-wearer is the next priority** | A Chaster user (longest lock 5 h) asked to join. Order: parity gaps (features, lines, obedience + own gear, release earning/window, morning report + protocol, reviews, temptations, recovery, relock picture), nothing of the owner's leaking to another wearer, onboarding with an experience level (a beginner profile goes to the owner first), then a live dry run with his own spare accounts |
 
 ## The rest of the roadmap: approved to build without waiting (owner, 2026-11-28)

@@ -19,7 +19,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: "3.14"     # the version the bot runs on (inspection, 2026-12-07; was 3.12)
           cache: "pip"
 
       - name: Install dependencies
@@ -28,4 +28,4 @@ jobs:
           pip install -r requirements.txt
 
       - name: Check Python syntax
-        run: python -m compileall ai bot core database integrations observations
+        run: python -m compileall -q .     # every package, not six of them (inspection, 2026-12-07)

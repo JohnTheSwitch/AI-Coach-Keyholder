@@ -177,9 +177,9 @@ all been confirmed there.
 12. ~~Focused architectural review + fixes (task-transition guards, `resume()` closing all matching freezes, Recovery Credit idempotency)~~ **done (Phase 2.8)**
 13. ~~Goal Management (lifecycle, evidence, evaluation, the `GoalChangeProposal` confirmation mechanism)~~ **done (Phase 2.9)**
 14. ~~First usable vertical slice: `application/` + a thin Discord adapter~~ **done (Phase 3.1)**
-15. ~~Plugin Infrastructure, Step 1: `plugin_sdk.py` + `plugin_fault_boundary.py`, zero real plugins yet~~ **done**
-16. ~~Plugin Infrastructure, Step 2: `plugin_registry.py` (discovery, manifest validation, wiring into `ConsumerRegistry`/`CommandRouter`), zero real plugins yet~~ **done**
-17. ~~Plugin Infrastructure, Step 3: `plugins/goal_celebration`, the first real plugin, plus `plugin_migrations.py`~~ **done**
+15. ~~Plugin Infrastructure, Step 1: `plugin_sdk.py` + `plugin_fault_boundary.py`, zero real plugins yet~~ **done** (removed 2026-12-07: never wired, D140)
+16. ~~Plugin Infrastructure, Step 2: `plugin_registry.py` (discovery, manifest validation, wiring into `ConsumerRegistry`/`CommandRouter`), zero real plugins yet~~ **done** (removed 2026-12-07: never wired, D140)
+17. ~~Plugin Infrastructure, Step 3: `plugins/goal_celebration`, the first real plugin, plus `plugin_migrations.py`~~ **done** (removed 2026-12-07: never wired, D140)
 18. ~~Discord onboarding + persistent user preferences: language → AI gender → personality, the 15-identity catalog as approved reference data, `windows/` Task Scheduler deployment~~ **done** — see `docs/architecture/user_onboarding_technical_design.md`.
 19. ~~Task Catalog, catalog-layer-only implementation slice: `TaskTemplateVersion`/`TaskTemplateCatalogEntry`, read-only `TaskCatalog` + governance-only `TaskCatalogAdministration`~~ **done** — see `task_catalog/README.md` for the exact boundary (no task instance, no Task Runtime, no role owners assigned).
 20. ~~Advanced Mode, `OperatingMode`-only implementation slice: the global singleton, the two-stage `critical_change` transition process (`AdvancedMode` read-only + `AdvancedModeAdministration` write), the new `penalty_engine` transaction-scoped read this required~~ **done** — see `advanced_mode/README.md` for the exact boundary (no `DelegatedAuthorityPolicy`, no Penalty Window max, no tokens, no Hygiene values, no Task assignment).
@@ -188,7 +188,7 @@ all been confirmed there.
 23. ~~Conversation Engine, Slice 2: real Ollama-backed ordinary conversation for unmatched text only, ticket-based per-subject FIFO queue, transitional in-memory recent-history buffer, `Database`'s thread-local transaction guard fix~~ **done** — see `conversation_engine/README.md` for the exact boundary (no Memory System, no tool calling, no `GOVERNANCE_EXPLANATION`, no provider registry).
 24. ~~Memory System, non-persistent Working Memory foundation slice only: `WorkingMemoryRole`/`WorkingMemoryTurn`/`WorkingMemorySnapshot`, `WorkingMemoryReader`/`WorkingMemoryWriter` protocols, `InMemoryWorkingMemory` (process-lifetime, per-subject, atomic whole-exchange commit, oldest-whole-exchange trimming, thread-safe, no FIFO of its own)~~ **done** — see `memory_system/README.md` for the exact boundary (no persistence, no migration, all four remaining memory layers still blocked on an unwritten privacy/consent design).
 25. ~~Conversation Engine Slice 3: wired `ConversationEngine` to `memory_system`'s `InMemoryWorkingMemory` via `WorkingMemoryReader`/`WorkingMemoryWriter` (separate, injected dependencies), removed `TransitionalRecentMessageBuffer` entirely, explicit read/write failure policies with distinct log codes for expected vs. unexpected failures~~ **done** — see `conversation_engine/README.md`'s own "Slice 3" section for the exact boundary (same process-lifetime/no-persistence contract as before, mechanical cutover of the same 10-exchange/8000-character limits, no `ConversationContextProvider` integration despite the original design text).
-26. ~~Preference & Limits Profile, Foundation Slice 1 only: pure process-independent domain model (`ProfileOwnerKey`, `ProfileTopicId`, `ProfileDisposition`, `ProfileEntry`, `PreferenceProfileSnapshot`, `TopicState`, `resolve_topic_state()`), at-most-one-active-entry-per-topic cardinality enforced constructionally~~ **done** — see `preference_profile/README.md` for the exact boundary (no repository, no persistence, no import/consent/eligibility integration, no age-gate Protocol, zero runtime wiring anywhere in the project).
+26. ~~Preference & Limits Profile, Foundation Slice 1 only: pure process-independent domain model (`ProfileOwnerKey`, `ProfileTopicId`, `ProfileDisposition`, `ProfileEntry`, `PreferenceProfileSnapshot`, `TopicState`, `resolve_topic_state()`), at-most-one-active-entry-per-topic cardinality enforced constructionally~~ **done** — see `preference_profile/README.md` for the exact boundary (no repository, no persistence, no import/consent/eligibility integration, no age-gate Protocol, zero runtime wiring anywhere in the project). (removed 2026-12-07: never wired, D140)
 27. ~~First Testable Keyholder Milestone, Slice A — Lock State: user-reported lock status only (`LockReportStatus`, `LockKnowledgeState` with an explicit `UNKNOWN` absence state, `LockReport`), append-only persistence (migration 019) with a deterministic `sequence_number` ordering tiebreaker, governed read/write split (`LockState`/`LockStateAdministration`)~~ **done** — see `lock_state/README.md` for the exact boundary (user-reported only, never a claim of verified physical reality; no Discord commands, no `ApplicationService`/Conversation Engine integration yet).
 28. ~~First Testable Keyholder Milestone, Slice B — Task Runtime: `TaskAssignment` lifecycle (`ACTIVE`/`COMPLETED`/`CANCELLED`), authoritative eligibility enforcement re-derived inside `assign_task()` itself (never trusting a caller-supplied decision), database-level composite foreign key pinning an assignment to its exact immutable template version, database-level partial unique index enforcing at-most-one-active-assignment-per-user; `task_catalog`'s own new `LockRequirement`/`lock_requirement` field and `get_current_version()` read method~~ **done** — see `task_runtime/README.md` for the exact boundary (lock-state eligibility dimension only, no selection algorithm, no Discord/Conversation Engine integration yet). Error classification fixed after review — `TaskAssignmentReferentialIntegrityError` is now distinct from `TaskAssignmentConcurrencyError` (an invalid `user_id` FK is no longer mislabeled as an active-assignment race), and error messages no longer include raw identifiers.
 29. ~~First Testable Keyholder Milestone, Slice C — Discord integration for both Slice A and B: `lock status`/`lock report locked`/`lock report unlocked`, `task request`/`task active`/`task complete`/`task cancel`, both as their own `register_family` command families (never falling through to Conversation Engine for the bare family word or an exact command — see item 35 below for a later refinement narrowing exactly which inputs the family fallback itself catches); `LockState`/`LockStateAdministration`/`TaskCatalog`/`TaskRuntime`/`TaskRuntimeAdministration` constructed directly inside `ApplicationService.__init__` (the same pattern `advanced_mode` uses, no DI from `bot/discord_bot.py`); `task_runtime.selection.select_eligible_template()` (deterministic, lowest `template_id`); `scripts/seed_development_tasks.py` (standalone, idempotent, explicitly-invoked maintenance script for two neutral development task templates)~~ **done** — see `application/README.md` for the exact boundary and its own directly-verified invariants (known commands never reach the model, ordinary conversational text never writes domain state, deterministic replies never enter Working Memory).
@@ -601,11 +601,6 @@ conversation_engine/  # Slices 1-3 -- runtime types, deterministic safety shell,
 memory_system/   # non-persistent Working Memory foundation slice, now wired into
                  # Conversation Engine Slice 3 -- process-lifetime, per-subject,
                  # in-memory; no persistence, no migration (see memory_system/README.md)
-preference_profile/  # Foundation Slice 1 only -- pure, process-independent domain
-                 # model (owner/topic/disposition/entry/snapshot, precedence
-                 # policy); zero runtime wiring anywhere, fail-closed blocked
-                 # until a separate age/eligibility design is approved
-                 # (see preference_profile/README.md)
 lock_state/      # First Testable Keyholder Milestone, Slices A+C -- user-reported
                  # lock status only, never a claim of verified physical reality;
                  # append-only persistence, now wired into Discord via
@@ -623,8 +618,6 @@ scripts/         # standalone, explicitly-invoked maintenance scripts -- never
                  # wired into bot/discord_bot.py's own startup or a migration;
                  # seed_development_tasks.py seeds two neutral dev/test task
                  # templates, idempotently
-plugins/         # first-party plugins, loaded by infrastructure/plugin_registry.py
-                 # (see plugin_architecture_proposal.md and infrastructure/README.md)
 windows/         # Task Scheduler deployment for a personal Windows install
                  # (see windows/README.md) -- entirely optional, not needed to run the bot manually
 system/          # composition layer: startup orchestrator, cross-module wiring (see system/README.md)
@@ -632,8 +625,6 @@ docs/architecture/  # architecture baseline: system_state_machine.md,
                      # seven domain technical designs, implementation_conventions.md,
                      # domain_events_catalog.md
 bot/             # discord_bot.py, approval_flow.py (Phase 6)
-integrations/    # chaster.py, apple_health.py (Phase 7)
-observations/    # audit export (write-only from the runtime's perspective -- Phase 3+)
 tests/           # pytest, structure mirrors the packages (tests/infrastructure/, tests/trust_manager/, ...)
 philosophy.md    # the project's reference principles -- read this first
 ```

@@ -12,10 +12,17 @@
 #     powershell -ExecutionPolicy Bypass -File <repo>\windows\keyholder_browser.ps1 -Install
 #   Undo:
 #     powershell -ExecutionPolicy Bypass -File <repo>\windows\keyholder_browser.ps1 -Uninstall
+#   Show the hidden window (to sign in again, or to check it), and hide it again:
+#     powershell -ExecutionPolicy Bypass -File <repo>\windows\keyholder_browser.ps1 -Show
+#     powershell -ExecutionPolicy Bypass -File <repo>\windows\keyholder_browser.ps1
+#
+# D139 (owner, 2026-12-07: "I don't like that the window is open. It's a way to do something unauthorized to my lock"; chose "Detect + hide
+# window"): the window is hidden once it has opened (no taskbar button, not in Alt+Tab); the page keeps running. Hiding is only cosmetic:
+# what is done to his lock as the keyholder and the bot did not do is a tampering finding (infractions/keyholder_action.py).
 #
 # A browser window needs a logged-in Windows session: after a reboot it opens when the owner logs in (the bot itself starts at boot).
 
-param([switch]$Install, [switch]$Uninstall)
+param([switch]$Install, [switch]$Uninstall, [switch]$Show)
 $ErrorActionPreference = "Stop"
 
 $taskName = "AI Coach Keyholder Browser"
@@ -43,11 +50,55 @@ if ($Install) {
     Write-Output "Installed '$taskName' (at login and daily at 05:00)."
 }
 
+Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+public static class KeyholderWindow {
+    delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, IntPtr lParam);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+    [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hWnd, int cmd);
+    // The titled top-level windows of these processes only (the keyholder profile runs as its own Edge process; the owner's Edge is untouched).
+    public static int Set(uint[] pids, bool show) {
+        var ids = new HashSet<uint>(pids);
+        int n = 0;
+        EnumWindows((h, l) => {
+            uint pid; GetWindowThreadProcessId(h, out pid);
+            if (ids.Contains(pid) && GetWindowTextLength(h) > 0 && IsWindowVisible(h) != show) { ShowWindow(h, show ? 4 : 0); n++; }
+            return true;
+        }, IntPtr.Zero);
+        return n;
+    }
+}
+"@
+
+function Get-KeyholderEdge {
+    @(Get-CimInstance Win32_Process -Filter "Name = 'msedge.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -and $_.CommandLine -like "*AICoachKeyholder\keyholder-edge*" })
+}
+
+function Set-KeyholderWindow([bool]$visible, [int]$waitSeconds) {
+    # Waits for the window to appear (a fresh start takes a few seconds), then shows or hides it.
+    for ($i = 0; $i -le $waitSeconds; $i++) {
+        $ids = [uint32[]]@(Get-KeyholderEdge | ForEach-Object { [uint32]$_.ProcessId })
+        if ($ids.Count -gt 0 -and [KeyholderWindow]::Set($ids, $visible) -gt 0) { return $true }
+        if ($i -lt $waitSeconds) { Start-Sleep -Seconds 1 }
+    }
+    return $false
+}
+
 if (-not $edge) { throw "Microsoft Edge was not found." }
-$running = Get-CimInstance Win32_Process -Filter "Name = 'msedge.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -and $_.CommandLine -like "*AICoachKeyholder\keyholder-edge*" }
-if ($running) {
-    Write-Output "The keyholder window is already open."
+if ((Get-KeyholderEdge).Count -gt 0) {
+    if ($Show) {
+        [void](Set-KeyholderWindow $true 0)
+        Write-Output "The keyholder window is shown. Run this script again without -Show to hide it."
+    } else {
+        [void](Set-KeyholderWindow $false 0)
+        Write-Output "The keyholder window is already open (hidden)."
+    }
     return
 }
 New-Item -ItemType Directory -Force -Path $profileDir | Out-Null
@@ -59,4 +110,10 @@ $arguments = @("--user-data-dir=`"$profileDir`"", "--no-first-run", "--no-defaul
     "--window-size=1100,850", "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
     "--disable-backgrounding-occluded-windows")
 Start-Process -FilePath $edge -ArgumentList $arguments -WindowStyle Minimized
-Write-Output "Opened chaster.app in the keyholder profile. Sign in there once as the keyholder account if it asks."
+if ($Show) {
+    Write-Output "Opened chaster.app in the keyholder profile. Sign in there once as the keyholder account if it asks; run this script again without -Show to hide it."
+} elseif (Set-KeyholderWindow $false 30) {
+    Write-Output "Opened chaster.app in the keyholder profile, hidden. To sign in again, run this script with -Show."
+} else {
+    Write-Output "Opened chaster.app in the keyholder profile, but its window could not be hidden."
+}
