@@ -110,3 +110,27 @@ def test_wired_for_two_accounts_and_the_window_hides() -> None:
     assert "bot_keyholder_work=bot_keyholder_work(core)" in (ROOT / "bot" / "discord_bot.py").read_text(encoding="utf-8")
     script = (ROOT / "windows" / "keyholder_browser.ps1").read_text(encoding="utf-8")
     assert "[switch]$Show" in script and "Set-KeyholderWindow $false 30" in script
+
+
+class TestOneAct:
+    """D144 (owner, 2026-12-08: "I approve: Two incidents for one act"; live: an extension changed, then an opening, 8 seconds apart)."""
+
+    def test_entries_close_together_are_one_finding(self, core) -> None:
+        at = NOW - timedelta(hours=5)
+        w = watch(core, [entry(at, "extension_updated"), entry(at + timedelta(seconds=8), "temporary_opening_opened"),
+                         entry(at + timedelta(minutes=40), "lock_unfrozen")])
+        w.poll(NOW)
+        w.poll(NOW + timedelta(minutes=2))
+        with core.transaction() as tx:
+            rows = tx.fetch_all("SELECT subject_id, facts FROM infraction_signals ORDER BY created_at, subject_id")
+            notes = [r["text"] for r in tx.fetch_all("SELECT text FROM notifications WHERE kind = 'infraction_wearer'")]
+        assert len(rows) == 2                                             # the opening act, and the unfreeze 40 minutes later
+        assert any("an extension changed, then an opening" in n for n in notes)
+        assert any("One act (D144)" in r["facts"] and "temporary_opening_opened" in r["facts"] for r in rows)
+
+    def test_grouping_is_by_the_gap_to_the_previous_entry(self) -> None:
+        from infractions.keyholder_action import ONE_ACT, group_acts
+        t = NOW
+        acts = [("a", t, "x"), ("b", t + ONE_ACT - timedelta(seconds=1), "x"), ("c", t + 2 * ONE_ACT - timedelta(seconds=2), "x"),
+                ("d", t + 3 * ONE_ACT + timedelta(minutes=5), "x")]
+        assert [[i for i, _a, _k in g] for g in group_acts(list(reversed(acts)))] == [["a", "b", "c"], ["d"]]

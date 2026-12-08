@@ -26,6 +26,9 @@ stays empty and unread), the export's eight nights of 1-5 Dec (still scored by `
   night that ended today), one score per night. Claude can also enter one with `sleep-score-record` (each use goes to Claude's review).
 - A question still waiting for quiet hours to end is withdrawn when the night's score arrives first
   (`notifications.queue.withdraw_in_transaction`; live: the 09:14 screenshot, then the 00:05 question at 10:01).
+- Never in the evening (live, 2026-12-08: asked at 05:27, the PC went off, "Good morning ..." went out at 20:25): from 12:00 local
+  (`ASK_UNTIL`) the question is not asked, and one still waiting from that morning or an earlier day is taken back, also at start-up
+  before anything is sent (`SleepPhoto.withdraw_stale`).
 
 ## The week's nights for the review (D115)
 

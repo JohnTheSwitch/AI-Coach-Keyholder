@@ -63,6 +63,8 @@ DURATIONS = (3, 6, 8, 10, 12, 24, 48, 72, 120, 168)
 UNJUDGED_LIMIT = timedelta(hours=1)          # a request the judge could not decide this long is closed, never as a decline: "ask again"
 APPEAL_WINDOW = timedelta(hours=24)          # a new request this soon after a declined one is judged as an appeal
 MAX_APPEALS = 1                              # owner, 2026-11-13: one appeal, and it must bring something new; after it, "Take it anyway"
+APPEAL_REPLY_WINDOW = timedelta(minutes=30)  # D143 (owner, 2026-12-08: "Both within 30 minutes plus the button"): after a first decline,
+                                             # his next message this soon (or after "Add a reason") is the appeal
 ANYWAY_VALID = timedelta(hours=2)            # how long after the decline the "Take it anyway" button works
 REASON_QUESTION = ("In a sentence or two: what is it, and why does the lock need to come off for it? I decide on that, the way a keyholder "
                    "would.")
@@ -564,7 +566,12 @@ class ExemptionService:
             return False
         with self._core.transaction() as tx:
             return tx.fetch_one("SELECT 1 FROM wear_exemptions WHERE user_id = ? AND status = 'draft' AND reason_asked_at IS NOT NULL",
-                                (user_id,)) is not None
+                                (user_id,)) is not None          # an expired appeal draft is dropped by give_reason, which knows the time
+
+    @staticmethod
+    def _appeal_expired(row, now: datetime) -> bool:
+        """D143: an appeal draft takes his next message only within APPEAL_REPLY_WINDOW of the decline (or of pressing "Add a reason")."""
+        return bool(row["appeal_of"]) and row["follow_up"] is None and now - parse_iso(row["reason_asked_at"]) > APPEAL_REPLY_WINDOW
 
     def give_reason(self, user_id: str, text: str, now: datetime) -> OutgoingMessage | None:
         """The wearer's next message after the reason question (or the follow-up question) is the reason. Then the judge decides."""
@@ -576,6 +583,12 @@ class ExemptionService:
             row = tx.fetch_one("SELECT * FROM wear_exemptions WHERE user_id = ? AND status = 'draft' AND reason_asked_at IS NOT NULL", (user_id,))
             if row is None:
                 return None
+            if self._appeal_expired(row, now):                  # D143: too late to be the appeal; the message is handled as usual
+                tx.execute("DELETE FROM wear_exemptions WHERE id = ? AND status = 'draft'", (row["id"],))
+                return None
+            if row["appeal_of"] and row["follow_up"] is None:
+                tx.execute("UPDATE wear_exemptions SET reason = ?, status = 'requested', requested_at = ? WHERE id = ?", (words, _iso(now), row["id"]))
+                return ("rule", row["id"], None, None)
             reason = words if row["follow_up"] is None else f"{row['reason'] or ''}\n---\n{words}"
             if row["hours"] is None and row["minutes"] is None and row["kind"] == "exemption":
                 # D123, "Reason first": the reason is kept and the length comes next (its press sends it to the judge).
@@ -735,6 +748,11 @@ class ExemptionService:
         decision("exemptions", f"Request {'approved' if approve else 'declined'} by the judge.", exemption_id=exemption_id, by=by, reason=said)
         if not approve:
             if len(declined) < MAX_APPEALS:
+                appeal = self._open_appeal(row, now)
+                if appeal is not None:
+                    return (f"Declined. {said} You can appeal once: tell me what's new in your next message within "
+                            f"{int(APPEAL_REPLY_WINDOW.total_seconds() // 60)} minutes, or press Add a reason. {SAFETY_LINE}",
+                            (ActionSpec(action_id=f"exemption:reason:{appeal}", label="Add a reason"),))
                 return f"Declined. {said} You can appeal once: ask again and tell me what's new. {SAFETY_LINE}", ()
             if self._record_override is None:
                 return f"Declined. {said} That was your appeal for today. {SAFETY_LINE}", ()
@@ -743,6 +761,34 @@ class ExemptionService:
                     (ActionSpec(action_id=f"exemption:anyway:{exemption_id}", label="Take it anyway", style="danger"),))
         self.tick(now)
         return f"{said} {self._approval_text(row, now)}", self._back_button(exemption_id)
+
+    def _open_appeal(self, row, now: datetime) -> str | None:
+        """D143: after a first decline, a draft copying its kind, category and length waits for his next message as the appeal. Only for
+        exemptions (a hygiene request has its own buttons). None when another request is already open."""
+        if row["kind"] != "exemption" or row["hours"] is None:
+            return None
+
+        def write(tx: Transaction, _s: object) -> str | None:
+            if tx.fetch_one("SELECT 1 FROM wear_exemptions WHERE user_id = ? AND status IN ('requested', 'approved')", (row["user_id"],)):
+                return None
+            tx.execute("DELETE FROM wear_exemptions WHERE user_id = ? AND status = 'draft'", (row["user_id"],))
+            ident = str(uuid4())
+            tx.execute("INSERT INTO wear_exemptions (id, user_id, status, created_at, category, hours, reason_asked_at, appeal_of) "
+                       "VALUES (?, ?, 'draft', ?, ?, ?, ?, ?)", (ident, row["user_id"], _iso(now), row["category"], row["hours"], _iso(now), row["id"]))
+            return ident
+
+        return apply_transition(self._core, write=write)
+
+    def arm_appeal(self, user_id: str, exemption_id: str, now: datetime) -> OutgoingMessage:
+        """D143: "Add a reason" on a decline. His next message is the appeal, within APPEAL_REPLY_WINDOW of pressing."""
+        def write(tx: Transaction, _s: object) -> bool:
+            return tx.execute("UPDATE wear_exemptions SET reason_asked_at = ? WHERE id = ? AND user_id = ? AND status = 'draft' "
+                              "AND appeal_of IS NOT NULL", (_iso(now), exemption_id, user_id)).rowcount == 1
+
+        if not apply_transition(self._core, write=write):
+            return OutgoingMessage(text=f"That appeal is no longer open. To ask again, start a new request. {SAFETY_LINE}")
+        decision("exemptions", "Appeal armed by the button: his next message is the appeal.", exemption_id=exemption_id)
+        return OutgoingMessage(text="Go ahead: what's new? Tell me in your next message.")
 
     def take_anyway(self, user_id: str, exemption_id: str, now: datetime) -> OutgoingMessage:
         """Owner, 2026-11-13: a request declined after its appeal, taken anyway. It opens as an approved one would, and in the same transaction it is

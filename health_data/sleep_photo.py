@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from datetime import date, datetime
+from datetime import date, datetime, time
 from typing import Callable
 
 from infrastructure.database import Database as CoreDatabase
@@ -102,13 +102,39 @@ def duration_hours(text: object) -> float | None:
     return round(hours, 2) if 0 < hours <= 24 else None
 
 
+ASK_UNTIL = time(12, 0)    # live, 2026-12-08: asked at 05:27, the PC went off, and "Good morning ..." went out at 20:25: after noon the
+                           # morning question is neither asked nor sent
+
+
 class SleepPhoto:
-    def __init__(self, core: CoreDatabase, health, *, read: Callable[[bytes], str], today: Callable[[datetime], date]) -> None:
-        """`health`: health_data.service.HealthData (its user is the only one served)."""
+    def __init__(self, core: CoreDatabase, health, *, read: Callable[[bytes], str], today: Callable[[datetime], date],
+                 local: Callable[[datetime], datetime] | None = None) -> None:
+        """`health`: health_data.service.HealthData (its user is the only one served). `local`: his wall clock (None: no ASK_UNTIL cut-off)."""
         self._core = core
         self._health = health
         self._read = read
         self._today = today
+        self._local = local
+
+    def _too_late(self, now: datetime) -> bool:
+        return self._local is not None and self._local(now).time() >= ASK_UNTIL
+
+    def withdraw_stale(self, now: datetime) -> int:
+        """Takes back every morning question still waiting once it is no longer that morning (a later day, or past ASK_UNTIL)."""
+        today = self._today(now)
+        late = self._too_late(now)
+
+        def write(tx: Transaction, _s: object) -> int:
+            rows = tx.fetch_all("SELECT dedupe_key FROM notifications WHERE kind = 'sleep_photo' AND user_id = ? AND status = 'pending' "
+                                "AND attempts = 0", (self.user_id,))
+            stale = [r["dedupe_key"] for r in rows if late or r["dedupe_key"] != f"sleep_photo:ask:{today.isoformat()}"]
+            from notifications.queue import withdraw_in_transaction
+            return sum(1 for key in stale if withdraw_in_transaction(tx, key))
+
+        taken = apply_transition(self._core, write=write)
+        if taken:
+            decision("health_data", "A morning Sleep Score question that never went out was taken back (no longer that morning).", count=taken)
+        return int(taken or 0)
 
     @property
     def user_id(self) -> str:
@@ -152,7 +178,10 @@ class SleepPhoto:
         return None
 
     def ask_tick(self, now: datetime) -> bool:
-        """Once a day: the morning question, queued (not immediate) so quiet hours hold it until he is up."""
+        """Once a day: the morning question, queued (not immediate) so quiet hours hold it until he is up; never after ASK_UNTIL."""
+        self.withdraw_stale(now)
+        if self._too_late(now):
+            return False
         today = self._today(now)
         if self._health.get_apple_score(today) is not None:
             return False

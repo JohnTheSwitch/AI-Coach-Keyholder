@@ -121,3 +121,19 @@ def test_the_export_and_its_receiver_are_gone() -> None:
     import health_data.sleep_photo as photo
     assert importlib.util.find_spec("health_data.receiver") is None
     assert not hasattr(service.HealthData, "ingest") and not hasattr(photo, "export_running")
+
+
+def test_the_morning_question_is_never_sent_in_the_evening(core) -> None:  # noqa: F811
+    """Live, 2026-12-08: asked at 05:27, the PC went off, and "Good morning ..." went out at 20:25."""
+    def waiting():
+        with core.transaction() as tx:
+            return [r["dedupe_key"] for r in tx.fetch_all("SELECT dedupe_key FROM notifications WHERE status = 'pending'")]
+    health = HealthData(core, user_id="u", local_date=_today)
+    photo = SleepPhoto(core, health, read=lambda _i: "{}", today=_today, local=lambda at: at.astimezone(PRAGUE))
+    early = datetime(2026, 12, 8, 4, 27, tzinfo=timezone.utc)                     # 05:27 in Prague
+    assert photo.ask_tick(early) and waiting() == ["sleep_photo:ask:2026-12-08"]
+    assert photo.withdraw_stale(early + timedelta(hours=3)) == 0                    # 08:27: still that morning
+    assert photo.withdraw_stale(early + timedelta(hours=15)) == 1 and waiting() == []   # 20:27: taken back
+    assert photo.ask_tick(early + timedelta(hours=15)) is False and waiting() == []    # and not asked again that evening
+    assert photo.ask_tick(early + timedelta(days=1)) and waiting() == ["sleep_photo:ask:2026-12-09"]
+    assert photo.withdraw_stale(early + timedelta(days=2)) == 1                     # a later day takes back the day before's

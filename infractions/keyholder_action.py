@@ -20,6 +20,9 @@ done by the keyholder (`role` "keyholder") from WATCH_FROM on (and after the bot
 Other keyholder entries (assigned tasks, verification pictures, freezes) are the bot's ordinary work or only tighten the lock. Each such entry
 raises one KEYHOLDER_ACTION signal (rule group SYSTEM_TAMPERING), once per history entry; like every detector finding he is asked first, a
 health or safety need clears it and an approved exemption or vacation over that time excuses it. Nothing here writes to Chaster.
+
+D144 (owner, 2026-12-08: "I approve: Two incidents for one act"; live, 07:21-07:22: an extension changed, then an opening, 8 seconds apart):
+entries less than ONE_ACT apart are one act and raise one finding, named after its first entry, that lists them all.
 """
 
 from __future__ import annotations
@@ -36,11 +39,12 @@ from infractions.signals import InfractionSignals, SignalKind
 
 logger = logging.getLogger("ai_coach_keyholder.infractions.keyholder_action")
 
-__all__ = ["KeyholderActionWatch", "BotWork", "keyholder_actions", "MATCH", "SKEW", "WATCH_FROM", "NEVER_THE_BOTS"]
+__all__ = ["KeyholderActionWatch", "BotWork", "keyholder_actions", "group_acts", "ONE_ACT", "MATCH", "SKEW", "WATCH_FROM", "NEVER_THE_BOTS"]
 
 MATCH = timedelta(minutes=5)          # Chaster logs the bot's call at most this long after the bot recorded it
 SKEW = timedelta(minutes=1)           # the two clocks may differ this much the other way
 WATCH_FROM = datetime(2026, 12, 7, 14, 0, tzinfo=timezone.utc)   # D139 went live; earlier keyholder entries (setup, tests) are not judged
+ONE_ACT = timedelta(minutes=15)       # D144: keyholder entries closer than this to the previous one are the same act
 EXTENSION_TYPES = frozenset({"extension_enabled", "extension_updated", "extension_disabled"})
 # The keyholder-only actions the bot never takes (chaster_capability_map.md "Never"): unlock, archive, resign, convert to a self-lock, trust
 # the keyholder (wearer), the max limit date, the deserted-combination policy; also settings, the timer and the combination.
@@ -103,6 +107,17 @@ def keyholder_actions(history: list, work: BotWork, since: datetime) -> list[tup
     return out
 
 
+def group_acts(actions: list[tuple[str, datetime, str]]) -> list[list[tuple[str, datetime, str]]]:
+    """Pure (D144): the actions in time order, split where the gap to the previous one is ONE_ACT or more."""
+    groups: list[list[tuple[str, datetime, str]]] = []
+    for action in sorted(actions, key=lambda a: a[1]):
+        if groups and action[1] - groups[-1][-1][1] < ONE_ACT:
+            groups[-1].append(action)
+        else:
+            groups.append([action])
+    return groups
+
+
 class KeyholderActionWatch:
     def __init__(self, *, user_id: str, trust_domain: str, signals: InfractionSignals,
                  lock_of: Callable[[datetime], str | None], read_history: Callable[[str, datetime], list],
@@ -136,12 +151,16 @@ class KeyholderActionWatch:
         if seen is not None and seen > since:
             since = seen                                   # setting a new lock up is his
         raised = 0
-        for entry_id, at, kind in keyholder_actions(history, self._bot_work(now - LOOK_BACK), since):
+        for act in group_acts(keyholder_actions(history, self._bot_work(now - LOOK_BACK), since)):
+            entry_id, at, _kind = act[0]
+            last = act[-1][1]
+            what = ", then ".join(dict.fromkeys(_what(k) for _i, _a, k in act))
+            entries = "; ".join(f"{k} at {_iso(a)}" for _i, a, k in act)
             raised += self._signals.raise_signal(
                 user_id=self._user, kind=SignalKind.KEYHOLDER_ACTION, subject_id=f"{lock_id}:{entry_id}", trust_domain=self._domain, now=now,
-                detail=DETAIL, wearer_text=WEARER_TEXT.format(time=f"{at:%Y-%m-%d %H:%M} UTC", what=_what(kind)),
-                facts=f"Chaster's history of lock {lock_id}: {kind} by the keyholder at {_iso(at)}; the bot sent nothing that explains it "
-                      f"within {int(MATCH.total_seconds() // 60)} minutes.",
-                window=(at - MATCH, at + MATCH))
+                detail=DETAIL, wearer_text=WEARER_TEXT.format(time=f"{at:%Y-%m-%d %H:%M} UTC", what=what),
+                facts=f"Chaster's history of lock {lock_id}, by the keyholder: {entries}; the bot sent nothing that explains it within "
+                      f"{int(MATCH.total_seconds() // 60)} minutes." + (" One act (D144): one finding." if len(act) > 1 else ""),
+                window=(at - MATCH, last + MATCH))
         if raised:
             logger.info("Keyholder-action watch: %d keyholder action(s) the bot did not do.", raised)

@@ -1717,7 +1717,10 @@ def main() -> None:
             bot.health_data = health
             if getattr(obedience, "training", None) is not None:
                 obedience.training.short_night = health.short_night          # hours asleep from the screenshot
-            sleep_photo = SleepPhoto(core, health, read=ollama_reader(config.ollama_host, SLEEP_PHOTO_MODEL), today=obedience._ports.today)
+            from zoneinfo import ZoneInfo as _Zone
+            sleep_photo = SleepPhoto(core, health, read=ollama_reader(config.ollama_host, SLEEP_PHOTO_MODEL), today=obedience._ports.today,
+                                     local=lambda at, z=_Zone(config.app_timezone): at.astimezone(z))
+            sleep_photo.withdraw_stale(clock.now())        # before the dispatcher starts: a question left from a morning the PC was off
             application_service.sleep_photo = sleep_photo
             bot.sleep_photo_loop = sleep_photo.loop(clock)
             logger.info("Sleep Score screenshots are read (%s); the bot asks for one each morning.", SLEEP_PHOTO_MODEL)

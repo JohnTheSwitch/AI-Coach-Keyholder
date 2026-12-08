@@ -174,7 +174,7 @@ class TestOneAppealThenTakeItAnyway:
     def test_the_first_decline_offers_the_appeal_not_the_override(self, tmp_path) -> None:
         w = self._with_override(world(tmp_path, DECLINE))
         first, second, _ = self._declined_twice(w)
-        assert "appeal once" in first.text and first.actions == ()
+        assert "appeal once" in first.text and [a.label for a in first.actions] == ["Add a reason"]          # D143
         assert [a.label for a in second.actions] == ["Take it anyway"] and len(w.model.prompts) == 2
 
     def test_an_appeal_with_nothing_new_is_declined_without_the_model(self, tmp_path) -> None:

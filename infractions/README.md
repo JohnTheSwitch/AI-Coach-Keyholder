@@ -176,3 +176,7 @@ opening (1 minute before to 5 minutes after), an extension change with no journa
 conversion to a self-lock, trust, deserted-combination policy, limit, settings, timer or combination entry (the bot never does those). A lock
 that drops out of the owner's lock search (unlocked or given up as the keyholder) gets its history read once more while the bot runs. Assigned tasks, pictures and freezes are not watched. He is asked first, like every
 detector finding; health or safety clears it, an approved exemption or vacation excuses it.
+
+One act, one finding (D144, owner 2026-12-08: "I approve: Two incidents for one act"; live, 07:21-07:22: an extension changed,
+then an opening, 8 seconds apart, raised two findings): entries less than `ONE_ACT` (15 min) after the previous one are grouped
+(`group_acts`) into one finding named after the first entry, whose question and facts list them all.

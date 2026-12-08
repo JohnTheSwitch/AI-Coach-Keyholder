@@ -41,6 +41,12 @@ judge (infractions/judge.py):
   `wearer_override`) and, in the same transaction, it is filed as an incident the wearer disclosed themselves (`EXEMPTION_OVERRIDE`, warning only:
   Trust and a Warning, never a Penalty Window; Trust domain `routine`, or `hygiene` for an extra hygiene opening). If it cannot be recorded,
   nothing opens. A health or safety need is never held back by a used appeal and never needs the button.
+- **The appeal right after a decline** (D143, owner, 2026-12-08: "Both within 30 minutes plus the button"; live, 05:28: the sport event was
+  declined and "It would be seen under the clothes" went to the model instead). A first decline of an exemption opens an appeal draft
+  (same category and length, `appeal_of`, migration 116): his next message within `APPEAL_REPLY_WINDOW` (30 min) is the appeal, judged
+  like a new request (the private rule, the nothing-new check, the judge with the declined reason). The decline carries **Add a reason**,
+  which opens the 30 minutes again from the press. A later message is handled as usual and the draft is dropped; asking again the usual
+  way still works.
 
 ## The relock picture is checked (owner, 2026-11-15; migration 072)
 
