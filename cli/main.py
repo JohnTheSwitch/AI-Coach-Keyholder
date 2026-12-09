@@ -1102,6 +1102,15 @@ def _tenant_custom_tasks(args, services, out, now) -> int:
     if row is None:
         print("That wearer has not written to the bot yet.", file=out)
         return 3
+    if args.tenant_command == "partner-weekend":      # D153 (owner, 2026-12-09): their weekend with their partner is assured
+        from exemptions.service import get_partner_weekend, set_partner_weekend
+        user = row["user_account_id"]
+        if args.on or args.off:
+            set_partner_weekend(core, user, bool(args.on), now())
+        state = "on" if get_partner_weekend(core, user) else "off"
+        print(f"Free partner weekend for {tenant.id}: {state}. When on, a partner release from Friday 17:00 to Sunday night in their time zone "
+              "costs nothing, also during a Penalty Window; at other times it is paid as usual.", file=out)
+        return 0
     custom = CustomTasks(core, user_id=row["user_account_id"])
     if args.tenant_command == "limits":
         for key, value in custom.limits().items():
@@ -1575,6 +1584,13 @@ def main(argv: list[str], *, out: TextIO | None = None,
     group.add_argument("--status", action="store_true")
     lim = tsub.add_parser("limits", help="Owner, 2026-11-17: READ-ONLY: a wearer's limits, gear and their own tasks with each one's status.")
     lim.add_argument("tenant_id")
+    pw = tsub.add_parser("partner-weekend", help="D153 (owner, 2026-12-09): a wearer's partner releases are free from Friday 17:00 to Sunday "
+                                                 "night in their time zone, also during a Penalty Window.")
+    pw.add_argument("tenant_id")
+    group = pw.add_mutually_exclusive_group(required=True)
+    group.add_argument("--on", action="store_true")
+    group.add_argument("--off", action="store_true")
+    group.add_argument("--status", action="store_true")
     tp = tsub.add_parser("task-propose", help="Owner, 2026-11-17: send a wearer one erotic task written from their limits; given only after they approve it.")
     tp.add_argument("tenant_id")
     tp.add_argument("--text", required=True, help="the Chaster task: what to do and exactly what the photo shows")
@@ -1659,7 +1675,7 @@ def main(argv: list[str], *, out: TextIO | None = None,
                 print(_PAIR_TEXT[paired.outcome.value] + (f" Lock: '{paired.title}' of Chaster user {paired.wearer_username}."
                                                           if paired.title or paired.wearer_username else ""), file=out)
                 return 0 if paired.outcome.value.startswith("paired") else 3
-        elif cmd in ("limits", "task-propose", "training-propose"):
+        elif cmd in ("limits", "task-propose", "training-propose", "partner-weekend"):
             refusal = admin.authorize(args.owner_id, cmd.replace("-", "_"))
             if refusal is not None:
                 result = refusal

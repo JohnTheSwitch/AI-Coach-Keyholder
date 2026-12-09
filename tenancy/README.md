@@ -155,3 +155,8 @@ keyholder activity watch, toy control (Intiface runs on his PC).
 Each wearer's erotic tasks follow their own kink profile and the shared catalogue (`kinks/README.md`), beside the tasks the owner writes
 for them (`custom_tasks/`). The questionnaire is sent once while their profile is empty.
 
+## A free partner weekend (D153)
+
+The owner can make a wearer's partner releases free from Friday 17:00 to Sunday night in their time zone, also during a Penalty Window:
+`py -m cli tenants partner-weekend <tenant> --on --owner-id <you>` (`exemptions/README.md`).
+

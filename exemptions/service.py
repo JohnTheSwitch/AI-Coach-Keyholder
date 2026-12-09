@@ -54,7 +54,7 @@ from penalty_engine.models import FreezeReason
 logger = logging.getLogger("ai_coach_keyholder.exemptions")
 
 __all__ = ["ExemptionService", "ExemptionDecision", "is_exemption_request", "is_hygiene_request", "is_partner_request", "PARTNER_HOURS",
-           "get_partner_releases", "HEALTH_MINUTES", "CATEGORIES", "get_declined_requests", "DURATIONS", "SAFETY_LINE", "get_exemption_openings", "get_uncaged_spans"]
+           "get_partner_releases", "get_partner_weekend", "set_partner_weekend", "in_partner_weekend", "HEALTH_MINUTES", "CATEGORIES", "get_declined_requests", "DURATIONS", "SAFETY_LINE", "get_exemption_openings", "get_uncaged_spans"]
 
 CATEGORIES = {"family": "Family event", "social": "Social occasion", "work_school": "Work or school", "health": "Health", "travel": "Travel", "other": "Something else"}
 # Hours; a longer absence is what a vacation is for. 3 and 12: live, 2026-11-13, "till evening" had to be 24. 8, 10, 48 and 120: owner,
@@ -94,10 +94,42 @@ def is_partner_request(message: str) -> bool:
 
 
 def get_partner_releases(core: CoreDatabase, user_id: str, lo: str, hi: str) -> list[dict]:
-    """Read-only: partner releases created in [lo, hi): created_at, hours, cost."""
+    """Read-only: partner releases created in [lo, hi): created_at, hours, cost (0 for a free weekend one, D153)."""
     with core.transaction() as tx:
-        return [dict(r) for r in tx.fetch_all("SELECT created_at, hours, cost FROM partner_releases WHERE user_id = ? AND created_at >= ? AND created_at < ? "
-                                              "ORDER BY created_at", (user_id, lo, hi))]
+        return [dict(r) for r in tx.fetch_all(
+            "SELECT created_at, hours, cost FROM partner_releases WHERE user_id = ? AND created_at >= ? AND created_at < ? "
+            "UNION ALL SELECT created_at, hours, 0 AS cost FROM partner_free_releases WHERE user_id = ? AND created_at >= ? AND created_at < ? "
+            "ORDER BY created_at", (user_id, lo, hi, user_id, lo, hi))]
+
+
+# D153 (owner, 2026-12-09, for a wearer whose weekend with their partner "needs to be assured"; he chose "Fri 17:00 to Sun night" and "Never,
+# it stays free"): with the switch on, a partner release from Friday 17:00 to Sunday 23:59 local time costs nothing, also during a Penalty
+# Window. Other releases stay earned. Off unless the owner turns it on (`py -m cli tenants partner-weekend`).
+WEEKEND_FROM = (4, time(17, 0))                     # Friday 17:00; it runs to the end of Sunday
+
+
+def in_partner_weekend(local: datetime) -> bool:
+    day, start = WEEKEND_FROM
+    return local.weekday() > day or (local.weekday() == day and local.time() >= start)
+
+
+def set_partner_weekend(core: CoreDatabase, user_id: str, on: bool, now: datetime) -> None:
+    """The owner's switch (CLI `tenants partner-weekend`); the only writer of partner_weekend."""
+    def write(tx: Transaction, _s: object) -> None:
+        tx.execute("INSERT INTO partner_weekend (user_id, is_on, changed_at) VALUES (?, ?, ?) "
+                   "ON CONFLICT(user_id) DO UPDATE SET is_on = excluded.is_on, changed_at = excluded.changed_at", (user_id, int(on), _iso(now)))
+        write_event(tx, DomainEvent(event_type="exemptions.partner_weekend_changed", source_module="exemptions", occurred_at=now,
+                                    payload={"user_id": user_id, "is_on": on}))
+
+    apply_transition(core, write=write)
+    decision("exemptions", f"Free partner weekend turned {'on' if on else 'off'}.", user_id=user_id)
+
+
+def get_partner_weekend(core: CoreDatabase, user_id: str) -> bool:
+    """Read-only: whether the free partner weekend is on for this wearer."""
+    with core.transaction() as tx:
+        row = tx.fetch_one("SELECT is_on FROM partner_weekend WHERE user_id = ?", (user_id,))
+    return row is not None and bool(row["is_on"])
 
 
 def gives_own_reason(message: str) -> bool:
@@ -333,14 +365,27 @@ class ExemptionService:
     # (tx, user_id, cost, exemption_id, now) -> the spend's ledger id, or None when it can't be paid; set by the wiring (release_engine/partner.py)
     partner_spend = None
 
+    def partner_free(self, user_id: str, now: datetime) -> bool:
+        """D153: their free partner weekend is on and it is the weekend in their own time zone."""
+        if self.local_zone is None:
+            return False
+        try:
+            on = get_partner_weekend(self._core, user_id)
+        except Exception:
+            logger.exception("Could not read the partner weekend switch; the release is paid as usual.")
+            return False
+        return on and in_partner_weekend(now.astimezone(self.local_zone))
+
     def start_partner(self, user_id: str, now: datetime) -> OutgoingMessage:
         if self.partner_spend is None:
             return OutgoingMessage(text="Releases with a partner aren't set up here.")
         running = self.in_force(user_id)
         if running is not None:
             return self._running_card(running)
+        paid = ("It's your weekend, so this one is free." if self.partner_free(user_id, now)
+                else "It's paid from your releases, and an advance is possible once.")
         return OutgoingMessage(
-            text=("A release with your partner: pick how long the lock opens. It's paid from your releases, and an advance is possible once. "
+            text=(f"A release with your partner: pick how long the lock opens. {paid} "
                   "A Penalty Window, if there is one, pauses meanwhile. Relock in Chaster before the time is up."),
             actions=tuple(ActionSpec(action_id=f"exemption:p{h}:new", label=_hours(h)) for h in PARTNER_HOURS))
 
@@ -349,7 +394,8 @@ class ExemptionService:
             return OutgoingMessage(text="That isn't one of the options.")
         window = self._penalties.get_active_or_frozen_penalty_window()
         from release_engine.partner import partner_cost
-        cost = partner_cost(window is not None)
+        free = self.partner_free(user_id, now)
+        cost = 0 if free else partner_cost(window is not None)
         new_id = str(uuid4())
 
         def write(tx: Transaction, _s: object) -> str:
@@ -360,13 +406,18 @@ class ExemptionService:
             tx.execute("INSERT INTO wear_exemptions (id, user_id, status, created_at, requested_at, decided_at, decided_by, expires_at, hours, category, kind) "
                        "VALUES (?, ?, 'approved', ?, ?, ?, 'partner', ?, ?, 'other', 'exemption')",
                        (new_id, user_id, _iso(now), _iso(now), _iso(now), _iso(now + timedelta(hours=hours)), hours))
-            spend = self.partner_spend(tx, user_id, cost, new_id, now)
-            if spend is None:
-                raise _CantPay()
-            tx.execute("INSERT INTO partner_releases (exemption_id, user_id, hours, cost, in_penalty_window, spend_entry_id, created_at) "
-                       "VALUES (?, ?, ?, ?, ?, ?, ?)", (new_id, user_id, hours, cost, int(window is not None), spend, _iso(now)))
+            if free:                                # D153: their weekend, nothing is spent
+                tx.execute("INSERT INTO partner_free_releases (exemption_id, user_id, hours, in_penalty_window, created_at) VALUES (?, ?, ?, ?, ?)",
+                           (new_id, user_id, hours, int(window is not None), _iso(now)))
+            else:
+                spend = self.partner_spend(tx, user_id, cost, new_id, now)
+                if spend is None:
+                    raise _CantPay()
+                tx.execute("INSERT INTO partner_releases (exemption_id, user_id, hours, cost, in_penalty_window, spend_entry_id, created_at) "
+                           "VALUES (?, ?, ?, ?, ?, ?, ?)", (new_id, user_id, hours, cost, int(window is not None), spend, _iso(now)))
             write_event(tx, DomainEvent(event_type="exemptions.partner_release_approved", source_module="exemptions", occurred_at=now,
-                                        payload={"exemption_id": new_id, "hours": hours, "cost": cost, "in_penalty_window": window is not None}))
+                                        payload={"exemption_id": new_id, "hours": hours, "cost": cost, "in_penalty_window": window is not None,
+                                                 "free_weekend": free}))
             return "ok"
 
         try:
@@ -376,7 +427,8 @@ class ExemptionService:
             return OutgoingMessage(text="Not possible right now: you already owe a token. The next ones you earn pay it back first.")
         if outcome.startswith("running:"):
             return self._running_card(outcome.split(":", 1)[1])
-        decision("exemptions", "Partner release approved by code (paid).", exemption_id=new_id, hours=hours, cost=cost, in_penalty_window=window is not None)
+        decision("exemptions", "Partner release approved by code (" + ("free weekend" if free else "paid") + ").", exemption_id=new_id, hours=hours,
+                 cost=cost, in_penalty_window=window is not None)
         self.tick(now)
         with self._core.transaction() as tx:
             current = tx.fetch_one("SELECT opened_at FROM wear_exemptions WHERE id = ?", (new_id,))

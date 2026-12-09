@@ -74,6 +74,18 @@ balance may go down to minus the cost, so a second advance waits until the first
 From there it is an exemption: the lock opens, the relock is checked, a late relock goes the infraction way, and a Penalty Window pauses with
 `partnered_intimacy_authorization` (its id as the authorization; philosophy 4.4). Nothing about the partner is asked, mentioned or stored.
 
+## A free partner weekend (D153, owner 2026-12-09; migration 120)
+
+For a wearer whose weekend with their partner "needs to be assured" (a married wearer; releases at other times stay "an excellent incentive
+for completing tasks"). The owner chose "Fri 17:00 to Sun night" and "Never, it stays free". With the switch on, a partner release from Friday
+17:00 to the end of Sunday in the wearer's own time zone (`local_zone`) costs nothing, as often as asked, also during a Penalty Window (which
+still pauses with the partner reason). The card says "It's your weekend, so this one is free." Outside it, a release is paid as above.
+
+The switch is the owner's: `py -m cli tenants partner-weekend <tenant> --on|--off|--status --owner-id <you>` (table `partner_weekend`,
+event `exemptions.partner_weekend_changed`). Off by default; without a time zone it is never free. A free release is kept in
+`partner_free_releases` (102's table requires a cost and a spend) and `get_partner_releases` returns both, the free ones with cost 0, so the
+weekly review counts them.
+
 ## Double hygiene opening (owner, 2026-11-29)
 
 "I would need longer hygiene opening to trim myself." While at least two of the week's planned breaks are left, the hygiene card also offers
