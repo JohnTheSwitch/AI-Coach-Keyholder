@@ -137,3 +137,17 @@ def test_the_morning_question_is_never_sent_in_the_evening(core) -> None:  # noq
     assert photo.ask_tick(early + timedelta(hours=15)) is False and waiting() == []    # and not asked again that evening
     assert photo.ask_tick(early + timedelta(days=1)) and waiting() == ["sleep_photo:ask:2026-12-09"]
     assert photo.withdraw_stale(early + timedelta(days=2)) == 1                     # a later day takes back the day before's
+
+
+def test_the_switch_off_means_no_question_and_no_reading(core) -> None:  # noqa: F811
+    """D151: the `sleep score` switch (off at the start for another wearer)."""
+    health = HealthData(core, user_id="u", local_date=_today)
+    on = {"v": False}
+    reading = {"is_sleep_score": True, "date_label": "Thu 3. 12.", "score": 90, "duration": "8h"}
+    photo = SleepPhoto(core, health, read=lambda _img: json.dumps(reading), today=_today, enabled=lambda: on["v"])
+    assert photo.ask_tick(NOW) is False and photo.handle("u", (b"png",), NOW) is None
+    assert get_sleep_score(core, "u", "2026-12-03", lambda t: t.astimezone(PRAGUE)) is None
+    on["v"] = True
+    assert photo.ask_tick(NOW) is True
+    on["v"] = False
+    assert photo.withdraw_stale(NOW) == 1                          # switched off before it went out: taken back

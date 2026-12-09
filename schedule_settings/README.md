@@ -16,3 +16,19 @@ one `WORKDAY_END` for every weekday took 1.5 free hours on three days and called
 
 "On weekends I wake up usually at 10 am": Saturday and Sunday mornings stay quiet until his wake time (`schedule_quiet_ends`, migration 097,
 seeded 10:00 for his bot; `quiet_ends_for(db_path)`, read by `WindowConfig.end_of_quiet`). His own setting is never overwritten by the seed.
+
+
+## The week (D151, owner 2026-12-08: "Yes for both")
+
+What was hard-coded for him is per wearer now, in table `schedule_week_days` (migration 118, event `schedule_settings.week_day_changed`):
+
+- `schedule pe wed fri`: PE days, where a school exemption of a day or less is approved by code (D110, `ExemptionService.school_days`);
+- `schedule no task tue`: days without the daily task (D136, `ObedienceTasks.task_free_weekdays`);
+- `schedule optional mon thu`: days with an optional erotic task (D137, `ObedienceTasks.optional_weekdays`);
+- `schedule pe none` clears one; `schedule pe` shows it. Saturday and Sunday can be named too.
+
+`week_days_for(db_path, kind)` is one live set per database (`WeekDays`, behaving like the frozenset it replaced), updated in place, so a
+change applies at once. His install seeds his days once (PE Wed/Fri, no task Tue, optional Mon/Thu); a day he switches off keeps its row
+(`is_on` 0), so the seed never brings it back. Another wearer starts with none. While locked, adding a PE day or a task-free day makes the
+week easier and waits 24 hours like a switch-off (`schedule:week:<kind>:<days>`); removing one, and any change to optional days (they only
+add a task), applies at once.

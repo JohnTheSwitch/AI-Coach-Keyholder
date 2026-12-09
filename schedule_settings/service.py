@@ -32,7 +32,8 @@ from infrastructure.time_format import iso as _iso
 
 logger = logging.getLogger("ai_coach_keyholder.schedule_settings")
 
-__all__ = ["WorkEnds", "work_ends_for", "quiet_ends_for", "ScheduleSettings", "DAYS", "WEEKEND_WAKE_LATEST"]
+__all__ = ["WorkEnds", "work_ends_for", "quiet_ends_for", "WeekDays", "week_days_for", "WEEK_KINDS", "ScheduleSettings", "DAYS",
+           "WEEKEND_WAKE_LATEST"]
 
 WEEKEND_WAKE_LATEST = time(12, 0)       # a weekend morning is quiet until at most noon
 
@@ -66,7 +67,53 @@ class WorkEnds:
                 self._ends[weekday] = end
 
 
+class WeekDays:
+    """D151: the live set of weekdays (0 = Monday) of one week setting. It behaves like the frozenset it replaced (`in`, truth, iteration),
+    and the `schedule` command updates it in place, so ObedienceTasks and ExemptionService see a change at once."""
+
+    def __init__(self, days=()) -> None:
+        self._days = frozenset(int(d) for d in days)
+        self._lock = threading.Lock()
+
+    def all(self) -> frozenset[int]:
+        with self._lock:
+            return self._days
+
+    def __contains__(self, weekday: object) -> bool:
+        return weekday in self.all()
+
+    def __bool__(self) -> bool:
+        return bool(self.all())
+
+    def __iter__(self):
+        return iter(sorted(self.all()))
+
+    def __len__(self) -> int:
+        return len(self.all())
+
+    def __eq__(self, other: object) -> bool:
+        return self.all() == (other.all() if isinstance(other, WeekDays) else other)
+
+    __hash__ = None
+
+    def _replace(self, days) -> None:
+        with self._lock:
+            self._days = frozenset(int(d) for d in days)
+
+
+# D151 (owner, 2026-12-08: "Yes for both"): the wearer's week settings. Adding a PE day or a task-free day makes the week easier, so while
+# locked it waits 24 hours like any switch-off; an optional day only adds a task, so it applies at once.
+WEEK_KINDS: dict[str, tuple[str, str, bool]] = {
+    # kind: (words in the command, what it is, adding a day waits while locked)
+    "pe": ("pe", "PE days (a school exemption of a day or less is approved on them)", True),
+    "no_task": ("no task", "days without the daily task", True),
+    "optional": ("optional", "days with an optional erotic task", False),
+}
+_WEEK_DAY_WORDS = {**{k: v for k, v in _DAY_WORDS.items() if v >= 0}, "sat": 5, "saturday": 5, "so": 5, "sun": 6, "sunday": 6, "ne": 6}
+_ALL_NAMES = _NAMES + ("Saturday", "Sunday")
+
 _SHARED: dict[str, WorkEnds] = {}
+_SHARED_WEEK: dict[tuple[str, str], WeekDays] = {}
 _SHARED_QUIET: dict[str, WorkEnds] = {}
 _SHARED_LOCK = threading.Lock()
 
@@ -101,6 +148,38 @@ def work_ends_for(db_path: str | Path) -> WorkEnds:
         return ends
 
 
+def week_days_for(db_path: str | Path, kind: str) -> WeekDays:
+    """D151: the shared live set of one week setting for this database (loaded on first use; empty without the table)."""
+    if kind not in WEEK_KINDS:
+        raise ValueError(f"unknown week setting {kind!r}")
+    key = (str(Path(db_path).resolve()), kind)
+    with _SHARED_LOCK:
+        days = _SHARED_WEEK.get(key)
+        if days is None:
+            days = _SHARED_WEEK[key] = WeekDays(_read_week(key[0], kind))
+        return days
+
+
+def _read_week(db_path: str, kind: str) -> frozenset[int]:
+    try:
+        uri = Path(db_path).resolve().as_uri() + "?mode=ro"
+        conn = sqlite3.connect(uri, uri=True)
+        try:
+            rows = conn.execute("SELECT weekday FROM schedule_week_days WHERE kind = ? AND is_on = 1", (kind,)).fetchall()
+        finally:
+            conn.close()
+    except Exception:
+        return frozenset()                          # no database or table yet: no such days
+    return frozenset(int(r[0]) for r in rows if 0 <= int(r[0]) <= 6)
+
+
+def _day_list(days) -> str:
+    names = [_ALL_NAMES[d] for d in sorted(days)]
+    if not names:
+        return "none"
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
 def quiet_ends_for(db_path: str | Path) -> WorkEnds:
     """Owner, 2026-11-28: the shared map weekday (5 = Saturday, 6 = Sunday) -> the end of that morning's quiet hours."""
     key = str(Path(db_path).resolve())
@@ -109,6 +188,21 @@ def quiet_ends_for(db_path: str | Path) -> WorkEnds:
         if ends is None:
             ends = _SHARED_QUIET[key] = WorkEnds(_read(key, "SELECT weekday, quiet_end FROM schedule_quiet_ends"))
         return ends
+
+
+def _week_kind(words: list[str]) -> tuple[str, list[str]] | None:
+    """D151: (kind, the rest) for `pe ...`, `no task ...` / `notask ...`, `optional ...`; None for a day-end change."""
+    if not words:
+        return None
+    if words[0] in ("pe", "tv", "tělocvik", "telocvik"):
+        return "pe", words[1:]
+    if words[:2] == ["no", "task"] or words[:2] == ["no", "tasks"]:
+        return "no_task", words[2:]
+    if words[0] in ("notask", "no-task", "task-free", "taskfree"):
+        return "no_task", words[1:]
+    if words[0] in ("optional", "volitelne", "volitelné"):
+        return "optional", words[1:]
+    return None
 
 
 def _parse_time(word: str) -> time | None:
@@ -134,6 +228,7 @@ class ScheduleSettings:
         self._core, self._user, self._default, self._valid = core, user_id, default_end, valid
         self.ends = work_ends_for(db_path)
         self.quiet = quiet_ends_for(db_path)          # owner, 2026-11-28: weekend mornings quiet until his wake time
+        self.week = {kind: week_days_for(db_path, kind) for kind in WEEK_KINDS}     # D151: PE, no-task and optional days
         # Owner, 2026-11-25 ("make it wait 24 hours"): `(user_id, key, now) -> reply | None` (opt_outs.request_off): a change that ends a
         # day EARLIER waits 24 hours while locked; None means it applies at once. A later end (less free time) is always at once.
         self.request_change: Callable[[str, str, datetime], str | None] | None = None
@@ -145,7 +240,13 @@ class ScheduleSettings:
         weekend = ("Weekend mornings are quiet until " + " / ".join(f"{('Saturday', 'Sunday')[d - 5]} {wake[d].strftime('%H:%M')}" for d in sorted(wake))
                    + ".\n") if wake else ""
         return ("Your school/work day ends:\n" + "\n".join(lines) + "\nWeekends and public holidays are free outside quiet hours.\n" + weekend +
-                "Change it: `schedule mon thu fri 15:00`, or `schedule tue default`.")
+                "Change it: `schedule mon thu fri 15:00`, or `schedule tue default`.\n\n" + self.week_listing())
+
+    def week_listing(self) -> str:
+        """D151: the week settings, one line each."""
+        lines = [f"{about[0].upper()}{about[1:]}: {_day_list(self.week[kind].all())}." for kind, (_w, about, _wait) in WEEK_KINDS.items()]
+        return ("Your week:\n" + "\n".join(lines) +
+                "\nChange it: `schedule pe wed fri`, `schedule no task tue`, `schedule optional mon thu` (or `none`).")
 
     def command(self, user_id: str, text: str, now: datetime) -> str | None:
         """`schedule ...`; None for any other message."""
@@ -154,6 +255,9 @@ class ScheduleSettings:
             return None
         if len(words) == 1:
             return self.listing()
+        week = _week_kind(words[1:])
+        if week is not None:
+            return self._week_command(user_id, week[0], week[1], now)
         days: list[int] = []
         for w in words[1:-1]:
             if w not in _DAY_WORDS:
@@ -189,7 +293,13 @@ class ScheduleSettings:
 
     @staticmethod
     def describe(change: str) -> str:
-        """`0,3=14:00` -> "Monday and Thursday's school day to end at 14:00" (for opt_outs)."""
+        """`0,3=14:00` -> "Monday and Thursday's school day to end at 14:00" (for opt_outs); D151: `week:pe:4` -> "Friday as a PE day"."""
+        if change.startswith("week:"):
+            _w, kind, days = (change.split(":", 2) + ["", ""])[:3]
+            picked = [int(d) for d in days.split(",") if d.strip().isdigit() and int(d) <= 6]
+            what = {"pe": "a PE day", "no_task": "a day without the daily task", "optional": "an optional-task day"}.get(kind, "a day")
+            plural = {"pe": "PE days", "no_task": "days without the daily task", "optional": "optional-task days"}.get(kind, "days")
+            return f"{_day_list(picked)} as {what if len(picked) == 1 else plural}"
         days, _, value = change.partition("=")
         names = [_NAMES[int(d)] for d in days.split(",") if d.strip().isdigit() and int(d) < 5]
         who = " and ".join(names) if len(names) < 3 else ", ".join(names[:-1]) + " and " + names[-1]
@@ -197,6 +307,13 @@ class ScheduleSettings:
 
     def apply_change(self, user_id: str, change: str, now: datetime) -> str:
         """A waiting change he confirmed after 24 hours (opt_outs)."""
+        if change.startswith("week:"):
+            _w, kind, days = (change.split(":", 2) + ["", ""])[:3]
+            picked = {int(d) for d in days.split(",") if d.strip().isdigit() and int(d) <= 6}
+            if user_id != self._user or kind not in WEEK_KINDS or not picked:
+                return "That change couldn't be read; nothing changed."
+            self._write_week(kind, self.week[kind].all() | picked, now)
+            return "Done.\n" + self.week_listing()
         days, _, value = change.partition("=")
         end = None if value == "default" else _parse_time(value)
         picked = [int(d) for d in days.split(",") if d.strip().isdigit() and int(d) < 5]
@@ -237,6 +354,82 @@ class ScheduleSettings:
         if done:
             decision("schedule", "Weekend mornings are quiet until his wake time.", days=done)
         return done
+
+    # ------------------------------------------------------------------ D151: the week settings
+
+    def _week_command(self, user_id: str, kind: str, rest: list[str], now: datetime) -> str:
+        _w, about, waits = WEEK_KINDS[kind]
+        if not rest:
+            return f"{about[0].upper()}{about[1:]}: {_day_list(self.week[kind].all())}.\nChange it: `schedule {_w} mon thu`, or `schedule {_w} none`."
+        wanted: set[int] = set()
+        if rest not in (["none"], ["off"], ["clear"], ["zadne"], ["žádné"]):
+            for w in rest:
+                if w not in _WEEK_DAY_WORDS:
+                    return f"I don't know the day \"{w}\". Use mon, tue, wed, thu, fri, sat, sun (or `none`)."
+                wanted.add(_WEEK_DAY_WORDS[w])
+        current = self.week[kind].all()
+        added = wanted - current
+        replies: list[str] = []
+        now_set = set(wanted)
+        if waits and added and self.request_change is not None:
+            waiting = self.request_change(user_id, f"schedule:week:{kind}:{','.join(map(str, sorted(added)))}", now)
+            if waiting is not None:
+                replies.append(waiting)
+                now_set -= added
+        changed = self._write_week(kind, now_set, now) if frozenset(now_set) != current else False
+        if changed:
+            replies.insert(0, "Done.")
+        if not replies:
+            return "That's already set.\n" + self.week_listing()
+        return "\n".join(replies) + "\n" + self.week_listing()
+
+    def seed_week(self, settings: dict[str, set[int]], now: datetime) -> list[tuple[str, int]]:
+        """D151: days that have never been set get these (his own install). A day he switched off keeps its row (is_on 0), so a seed never
+        brings it back. Returns the (kind, weekday) pairs set now."""
+        done: list[tuple[str, int]] = []
+
+        def write(tx: Transaction, _s: object) -> list[tuple[str, int]]:
+            for kind, days in sorted(settings.items()):
+                if kind not in WEEK_KINDS:
+                    continue
+                for d in sorted(days):
+                    if not 0 <= d <= 6 or tx.fetch_one("SELECT 1 FROM schedule_week_days WHERE kind = ? AND weekday = ?", (kind, d)):
+                        continue
+                    tx.execute("INSERT INTO schedule_week_days (kind, weekday, is_on, changed_at) VALUES (?, ?, 1, ?)", (kind, d, _iso(now)))
+                    write_event(tx, DomainEvent(event_type="schedule_settings.week_day_changed", source_module="schedule_settings", occurred_at=now,
+                                                payload={"user_id": self._user, "kind": kind, "weekday": d, "is_on": True, "seeded": True}))
+                    done.append((kind, d))
+            return done
+
+        apply_transition(self._core, write=write)
+        for kind in {k for k, _d in done}:
+            self.week[kind]._replace(self.week[kind].all() | {d for k, d in done if k == kind})
+        if done:
+            decision("schedule", "Week settings seeded.", days=[f"{k}:{d}" for k, d in done])
+        return done
+
+    def _write_week(self, kind: str, days, now: datetime) -> bool:
+        wanted = frozenset(days)
+        changed: list[tuple[int, bool]] = []
+
+        def write(tx: Transaction, _s: object) -> list[tuple[int, bool]]:
+            on_now = {int(r["weekday"]) for r in tx.fetch_all("SELECT weekday FROM schedule_week_days WHERE kind = ? AND is_on = 1", (kind,))}
+            for d in range(7):
+                on = d in wanted
+                if on == (d in on_now):
+                    continue
+                tx.execute("INSERT INTO schedule_week_days (kind, weekday, is_on, changed_at) VALUES (?, ?, ?, ?) ON CONFLICT (kind, weekday) "
+                           "DO UPDATE SET is_on = excluded.is_on, changed_at = excluded.changed_at", (kind, d, int(on), _iso(now)))
+                write_event(tx, DomainEvent(event_type="schedule_settings.week_day_changed", source_module="schedule_settings", occurred_at=now,
+                                            payload={"user_id": self._user, "kind": kind, "weekday": d, "is_on": on, "seeded": False}))
+                changed.append((d, on))
+            return changed
+
+        apply_transition(self._core, write=write)
+        if changed:
+            self.week[kind]._replace(wanted)
+            decision("schedule", "A week setting was changed.", kind=kind, days=[_ALL_NAMES[d] for d in sorted(wanted)])
+        return bool(changed)
 
     def _write(self, days: list[int], end: time | None, now: datetime) -> list[int]:
         changed: list[int] = []

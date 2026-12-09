@@ -109,6 +109,8 @@ wearer a `chaster` identity, sets their route to their Chaster conversation once
 `chaster_router`) and check-in prompts (`chaster_send`) there, buttons as numbered answers; their messages are handled in full
 (`handle_message_as`, `ActionDispatcher` over the runtime's own `dm_actions`).
 
+
+
 ## Readiness check (D119, owner 2026-12-05: "I want multi wearer to be completely functional")
 
 `tests/system/test_chaster_wearer_e2e.py` drives a wearer who joined over Chaster only through the real tenant runtime: their route is
@@ -120,3 +122,30 @@ no longer only with the keyholder inbox watch; lock-day milestones for every wea
 To switch it on live: `ENABLE_MULTI_WEARER=true` in `.env`, restart, then `py -m cli tenants list` (see
 `docs/operations/multi_wearer_runbook.md`). A stranger who messages the keyholder account on Chaster then comes to the owner with
 Approve / Ignore; a Discord wearer is invited with `invite <discord id> <name>`.
+
+
+## Every feature for any wearer (D151, owner 2026-12-08: "Make sure that every feature is available for any user")
+
+`TenantFactory` now also wires, over the wearer's own database:
+
+- the coach's "Done?" question at the end of a commitment's time (`coach_dm.queue_asks` as an extra tick; before, a commitment another
+  wearer made was never asked about);
+- "what is holding my release?" (`system.release_status.ReleaseStatus`), today's tasks (`todays_tasks` and `ObedienceTodayContextProvider`)
+  and their paired lock as the keyholder sees it (`held_lock`, `HeldLockContextProvider`, from `ManagedLockObservationSource.get_latest`);
+- the morning Sleep Score screenshot behind a `sleep score` switch, off at the start (`SleepPhoto(enabled=)`); a short night eases their own
+  training plan;
+- `schedule` (`ScheduleSettings` over their database, answered with `features`): their day ends, weekend wake time and week. PE days,
+  days without the daily task and optional-task days are per wearer (`schedule pe|no task|optional ...`, migration 118); another wearer
+  starts with none, his are seeded on his install. Adding a PE or task-free day waits 24 hours while locked (`opt_outs`, `schedule:week:`);
+- G5, the review of a health opening or exemption when a stored fact puts it in doubt (`claim_review_signal`), when their Honesty domain
+  exists;
+- A5, more photo check-ins on a long lock, from their paired lock's days (`ManagedLockObservationSource.lock_days`).
+
+Claude's review covers them: `tamper-review` lists every managed wearer's open reviews and acts in their database with `--tenant`.
+
+The gateway path now passes Discord pictures on (it dropped them, so turning multi-wearer on would have stopped the owner's own
+screenshots being read). Pictures in Chaster messages are not read yet: the inbound message's attachment shape has not been checked, so
+a wearer on the Chaster channel cannot use the Sleep Score or Duolingo screenshots.
+
+Operator and platform pieces stay the owner's alone, by design: the tamper and settings watches, the update and model watches, the
+keyholder activity watch, toy control (Intiface runs on his PC).

@@ -20,7 +20,7 @@ that is not written here, and anything involving another person.
 
 ## What next (plan of 2026-12-07, owner: "try to do a roadmap of what to do")
 
-Where it stands: D1-D150 are built; the system changes daily (D132-D150 in three days), so this plan favours watching what was just built,
+Where it stands: D1-D151 are built; the system changes daily (D132-D151 in four days), so this plan favours watching what was just built,
 reliability and training over new features. Each item says whose move it is. Items marked **needs his yes** are proposals only.
 
 **1. This week: watch what was just built (Claude, no approval needed)**
@@ -337,6 +337,7 @@ live trial, the token-pace review on 2026-11-27 (already scheduled).
 | D148 | **Duolingo** | Owner, 2026-12-08: German grades fell, so he restarted Duolingo (streak 8) and asked to "incorporate it into the system". Chose +0.05 a day, nothing lost on a missed day, a reminder at 20:00. A streak screenshot in a DM is read by the vision model; code counts one new streak day a day (`learning/`, migration 117). | Done |
 | D149 | **Honesty can go up** | Owner, 2026-12-08: "we should make a way that honesty can go down and up". He chose verified tasks (+0.005 per task or sheet of lines verified by others), honest weeks (+0.02 for 7 days with no Honesty incident) and owning up (+0.01, at most half what the incident cost; taken back if it is withdrawn). `trust_manager/README.md`. | Done |
 | D150 | **Duolingo for other wearers** | Owner, 2026-12-08: "Make it a feature that is able for other users too". A `duolingo` feature switch: on for him, off at the start for another wearer; wired per tenant (`learning/README.md`). | Done |
+| D151 | **Every feature for any wearer** | Owner, 2026-12-08: "Make sure that every feature is available for any user", and "Yes for both". For another wearer, over their own database: the coach's "Done?" question on a commitment (it was never asked: a bug), "what is holding my release?", today's tasks and their paired lock in the chat, the Sleep Score screenshot (a `sleep score` switch, off at the start), `schedule`, the health-claim review (G5) and more photo check-ins on a long lock (A5). The week is per wearer: `schedule pe wed fri`, `schedule no task tue`, `schedule optional mon thu` (migration 118; his days seeded on his install; adding a PE or task-free day waits 24 hours while locked). `tamper-review` lists every wearer's open reviews and acts with `--tenant`. Fixed: Discord pictures were dropped on the multi-wearer path (his screenshots would have stopped being read once it is on); an exemption approved while the lock is already open counts as opened, not as Chaster's 400. Not built: pictures sent in Chaster messages are not read yet (Sleep Score and Duolingo need Discord). | Done |
 | D8 | **Multi-wearer is the next priority** | A Chaster user (longest lock 5 h) asked to join. Order: parity gaps (features, lines, obedience + own gear, release earning/window, morning report + protocol, reviews, temptations, recovery, relock picture), nothing of the owner's leaking to another wearer, onboarding with an experience level (a beginner profile goes to the owner first), then a live dry run with his own spare accounts |
 
 ## The rest of the roadmap: approved to build without waiting (owner, 2026-11-28)

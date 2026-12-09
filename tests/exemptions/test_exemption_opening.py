@@ -429,6 +429,35 @@ class TestTheExecutor:
         ext = chaster.config.extension("temporary-opening")
         assert ext.config["openingTime"] == 900 and ext.regularity == 172800.0
 
+    def test_a_lock_already_open_counts_as_opened_and_nothing_is_changed(self) -> None:
+        # Live, 2026-12-08: a health exemption approved during his open hygiene opening got HTTP 400 and counted as never opened.
+        chaster = Chaster(open_status=400)
+        chaster.opened_at = iso(NOW - timedelta(minutes=10))
+        result = _executor(chaster).open_for(6)
+        assert result.outcome is OpeningOutcome.OPENED and result.detail == "already_open" and result.saved is None
+        assert chaster.posts == [] and chaster.opens == []
+
+    def test_a_400_while_it_opened_meanwhile_is_opened_with_the_settings_put_back(self) -> None:
+        chaster = Chaster(open_status=400)
+        real_send = chaster.send
+
+        def send(method, url, **kwargs):
+            chaster.opened_at = iso(NOW)                       # opened by the wearer between the read and the call
+            return real_send(method, url, **kwargs)
+
+        chaster.send = send
+        executor = ExemptionOpening(lock_id=LOCK, account_user_id="owner", control=Control(False), reader=chaster, transport=chaster,
+                                    token_manager=chaster, lock_client=chaster, send=send, clock=FrozenClock(NOW))
+        result = executor.open_for(6)
+        assert result.outcome is OpeningOutcome.OPENED and result.detail == "already_open" and result.saved is None
+        ext = chaster.config.extension("temporary-opening")
+        assert ext.config["openingTime"] == 900 and ext.regularity == 172800.0
+
+    def test_an_unreadable_opening_state_is_never_open(self) -> None:
+        chaster = Chaster(open_status=400)
+        chaster.get_temporary_opening = lambda **_k: (_ for _ in ()).throw(OSError("down"))
+        assert _executor(chaster).open_for(6).outcome is OpeningOutcome.UNAVAILABLE
+
     def test_a_server_error_or_a_raised_call_is_ambiguous(self) -> None:
         assert _executor(Chaster(open_status=502)).open_for(6).outcome is OpeningOutcome.AMBIGUOUS
         assert _executor(Chaster(open_raises=OSError("reset"))).open_for(6).outcome is OpeningOutcome.AMBIGUOUS

@@ -89,9 +89,11 @@ def build_obedience(config, core, *, proof_checks, signals, window_cfg, notes: l
                                        midnight=lambda d: window_cfg.to_utc(d + timedelta(days=1), time(0, 0)),
                                        window_started=_window_started(core)))
     tasks.training = plan                                     # work queue Q4c: the bot wires its `log` and its Monday buttons
-    if training_plan is None:
-        tasks.task_free_weekdays = frozenset({1})            # D136 (owner, 2026-12-06): no daily task on Tuesdays
-        tasks.optional_weekdays = frozenset({0, 3})          # D137 (owner, 2026-12-06): an optional task Monday and Thursday
+    # D136/D137 (owner, 2026-12-06: no daily task on Tuesdays, an optional one Monday and Thursday), per wearer since D151: `schedule no task`
+    # and `schedule optional` in THIS database (his values are seeded on his install; another wearer starts with none).
+    from schedule_settings.service import week_days_for
+    tasks.task_free_weekdays = week_days_for(core.db_path, "no_task")
+    tasks.optional_weekdays = week_days_for(core.db_path, "optional")
     from obedience.service import get_verified_training
     plan.done_on = lambda d, u=user_id: bool(get_verified_training(core, u, d))   # live, 2026-11-28: only leg days he did count
     from obedience.service import get_training_outcomes

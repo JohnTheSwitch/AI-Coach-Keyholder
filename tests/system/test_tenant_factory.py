@@ -100,7 +100,7 @@ class TestFactory:
         runtime = w.factory.build(t.id)
         assert runtime.db_path == w.platform.tenant_dir / f"{t.id}.sqlite" and runtime.db_path.exists()
         with runtime.core.transaction() as tx:
-            assert tx.fetch_one("SELECT MAX(version) AS v FROM schema_version")["v"] == 117
+            assert tx.fetch_one("SELECT MAX(version) AS v FROM schema_version")["v"] == 118
             identity = tx.fetch_one("SELECT user_account_id FROM user_channel_identities WHERE channel = 'discord' AND external_id = '2000002'")
         assert identity["user_account_id"] == runtime.wearer_user_id
 
@@ -466,7 +466,7 @@ class TestImportBoundaries:
         assert offenders == []
 
     def test_the_main_database_schema_is_unchanged_by_phase_e2(self) -> None:
-        assert max(int(p.name.split("_")[0]) for p in (ROOT / "database" / "migrations").glob("*.sql")) == 117   # 117: D148 Duolingo days; 116: D143 exemption appeal drafts; 115: D139 keyholder actions (owner, 2026-12-07)
+        assert max(int(p.name.split("_")[0]) for p in (ROOT / "database" / "migrations").glob("*.sql")) == 118   # 118: D151 week settings; 117: D148 Duolingo days; 116: D143 exemption appeal drafts; 115: D139 keyholder actions (owner, 2026-12-07)
 
 
 class TestParity5Exemptions:
@@ -783,3 +783,99 @@ class TestEverythingAvailableIfTheyChoose:
         assert "task board" in [name for name, _ in runtime.extra_ticks] and not runtime.features.is_on(runtime.wearer_user_id, "task_board")
         assert all("Deep Diver" not in t.text and "air bike" not in t.text and "gym" not in t.text for t in GENERIC_BOARD)
         assert board._pool is GENERIC_BOARD
+
+
+class TestD151EveryFeatureForAnyWearer:
+    """D151 (owner, 2026-12-08: "Make sure that every feature is available for any user")."""
+
+    def test_answers_and_context_read_their_own_records(self, w) -> None:
+        t = w.wearer("Alex", "2000002")
+        runtime = w.factory.build(t.id)
+        service = runtime.application_service
+        assert service.todays_tasks is not None and service.todays_tasks(runtime.wearer_user_id, NOW) == []
+        assert service.held_lock is not None and service.held_lock() is None            # no confirmed lock pairing: unknown, never "locked"
+        namespaces = {getattr(p, "namespace", None) for p in service._conversation_engine._providers}
+        assert "held_lock" in namespaces and "todays_tasks" in namespaces
+        if runtime.wiring.release_task is not None and runtime.wiring.supervision is not None:
+            assert service.release_status is not None
+
+    def test_the_coach_asks_about_their_commitments(self, w) -> None:
+        # Before D151 a commitment another wearer made was never asked about ("Done?"): the coach's queue_asks never ran for them.
+        assert w.config.enable_coach
+        t = w.wearer("Alex", "2000002")
+        runtime = w.factory.build(t.id)
+        coach = runtime.application_service._coach
+        assert coach is not None
+        ticks = dict(runtime.extra_ticks)
+        assert "commitment questions" in ticks and ticks["commitment questions"].__self__ is coach
+        assert ticks["commitment questions"](NOW) == 0
+        runtime.cycle()
+
+    def test_sleep_score_is_wired_and_starts_off(self, w) -> None:
+        t = w.wearer("Alex", "2000002")
+        runtime = w.factory.build(t.id)
+        user = runtime.wearer_user_id
+        assert "sleep score" in [name for name, _ in runtime.extra_ticks] and runtime.application_service.sleep_photo is not None
+        assert not runtime.features.is_on(user, "sleep_score")
+        assert runtime.application_service.sleep_photo.handle(user, (b"png",), NOW) is None
+        assert runtime.application_service.sleep_photo.ask_tick(NOW) is False
+        runtime.features.command(user, "sleep score on", NOW)
+        assert runtime.features.is_on(user, "sleep_score")
+
+    def test_schedule_is_theirs_and_their_week_starts_empty(self, w) -> None:
+        t = w.wearer("Alex", "2000002")
+        runtime = w.factory.build(t.id)
+        user = runtime.wearer_user_id
+        assert runtime.schedule is not None
+        listing = runtime.application_service.features_command(user, "schedule", NOW)
+        assert "Your school/work day ends" in listing and "PE days (a school exemption of a day or less is approved on them): none." in listing
+        assert runtime.application_service.features_command(user, "features", NOW)              # the switches still answer
+        reply = runtime.application_service.features_command(user, "schedule pe wed", NOW)
+        assert reply.startswith("Done.") or "isn't done at once" in reply                     # locked: an easier week waits 24 hours
+        assert (2 in runtime.exemptions.school_days) == reply.startswith("Done.")
+        from schedule_settings.service import week_days_for
+        assert week_days_for(runtime.db_path, "pe") is runtime.exemptions.school_days
+        with w.main.transaction() as tx:                                                      # never the owner's database
+            assert tx.fetch_one("SELECT COUNT(*) AS n FROM schedule_week_days")["n"] == 0
+
+    def test_their_health_claims_are_reviewed_when_they_have_an_honesty_domain(self) -> None:
+        text = (ROOT / "system" / "tenant_factory.py").read_text(encoding="utf-8")
+        assert "exemptions.raise_claim = claim_review_signal(runtime.detectors.signals, trust_domain=honesty)" in text
+        assert "wiring.check_ins.lock_days = " in text
+
+    def test_pictures_reach_every_wearer_through_the_gateway(self) -> None:
+        bot = (ROOT / "bot" / "discord_bot.py").read_text(encoding="utf-8")
+        start = bot.index("async def _on_message_via_gateway")
+        assert "images=await _dm_images(message)" in bot[start:start + 1200]
+
+
+class TestD151ClaudeReviewAcrossWearers:
+    """D151 (owner, 2026-12-08: "Yes for both"): `tamper-review` lists every managed wearer's open reviews and acts in the right database."""
+
+    def test_it_lists_and_acts_per_tenant(self, w, monkeypatch) -> None:
+        import io
+        from types import SimpleNamespace as NS
+        import cli.main as cli
+        t = w.wearer("Alex", "2000002")
+        runtime = w.factory.build(t.id)
+        listed = []
+        monkeypatch.setattr("infractions.signals.get_open_tamper_findings",
+                            lambda core: listed.append(str(core.db_path)) or ([] if str(core.db_path) == str(w.main_path) else [{
+                                "id": "sig-9", "kind": "system_tampering", "claude_review": None, "status": "waiting", "created_at": "c",
+                                "review_after": "r", "confirm_after": None, "detail": "d", "facts": "f", "explanation": "x", "appeal": None}]))
+        monkeypatch.setattr(cli, "_owner_core", lambda args, out: (NS(db_path=w.main_path), w.main))
+        sources = lambda: (OWNER, [("tenant_0", w.main_path), (t.id, runtime.db_path)])
+        out = io.StringIO()
+        args = NS(owner_id=OWNER, signal_id=None, confirm=False, reject=False, reason=None, yes=False, tenant=None)
+        assert cli.run_tamper_review(args, out=out, now=lambda: NOW, sources=sources) == 0
+        text = out.getvalue()
+        assert "No open tamper findings." in text and f"{t.id} (another wearer; act with --tenant {t.id})" in text and "Their answer: x" in text
+        acted = []
+        monkeypatch.setattr("infractions.signals.InfractionSignals.review_by_claude",
+                            lambda self, sid, **k: acted.append((str(self._core.db_path) if hasattr(self, "_core") else None, sid)) or "confirmed")
+        out = io.StringIO()
+        args = NS(owner_id=OWNER, signal_id="sig-9", confirm=True, reject=False, reason="mine", yes=True, tenant=t.id)
+        assert cli.run_tamper_review(args, out=out, now=lambda: NOW, sources=sources) == 0
+        assert f"sig-9 of {t.id}: confirmed" in out.getvalue()
+        args = NS(owner_id=OWNER, signal_id="sig-9", confirm=True, reject=False, reason="mine", yes=True, tenant="tenant_404")
+        assert cli.run_tamper_review(args, out=io.StringIO(), now=lambda: NOW, sources=sources) == 3

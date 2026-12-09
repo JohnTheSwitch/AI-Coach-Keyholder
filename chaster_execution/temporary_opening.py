@@ -89,6 +89,10 @@ class ExemptionOpening:
         extension = config.extension("temporary-opening")
         if config.status != "locked" or extension is None or not config.can_edit_extensions:
             return OpeningResult(outcome=OpeningOutcome.UNAVAILABLE, detail="not_openable")
+        # Live, 2026-12-08: a health exemption approved while his hygiene opening was still open got HTTP 400 and counted as never opened.
+        # A lock that is already open is open: nothing is changed, and the relock is checked from now on like any opening.
+        if self._already_open():
+            return OpeningResult(outcome=OpeningOutcome.OPENED, saved=None, detail="already_open")
         saved = {"openingTime": extension.config.get("openingTime"), "regularity": extension.regularity}
         plan = plan_opening_settings(config, opening_seconds=round(hours * 3600), regularity=CLEAR_COOLDOWN_REGULARITY)
         if plan.refusal is not None:
@@ -107,10 +111,22 @@ class ExemptionOpening:
             self._restore_regularity(saved)
             return OpeningResult(outcome=OpeningOutcome.OPENED, saved=saved)
         logger.warning("Chaster refused the opening with HTTP %s.", response.status_code)
-        self.restore(saved)
+        restored = self.restore(saved)
         if 400 <= response.status_code < 500:
+            if self._already_open():                       # opened meanwhile (or the read before missed it): it is open, not refused
+                return OpeningResult(outcome=OpeningOutcome.OPENED, saved=None if restored else saved, detail="already_open")
             return OpeningResult(outcome=OpeningOutcome.UNAVAILABLE, detail=f"http_{response.status_code}")
         return OpeningResult(outcome=OpeningOutcome.AMBIGUOUS, saved=saved, detail=f"http_{response.status_code}")
+
+    def _already_open(self) -> bool:
+        """True only when Chaster says the temporary opening is open now (`openedAt` set); an unread state is never open."""
+        try:
+            body = self._tokens.call_with_token(self._account, now=self._clock.now(),
+                                                operation=lambda t: self._client.get_temporary_opening(access_token=t, lock_id=self.lock_id))
+        except Exception:
+            logger.warning("Could not read whether the lock is already open.", exc_info=True)
+            return False
+        return isinstance(body, dict) and body.get("openedAt") is not None
 
     def status(self, *, opened_at: datetime) -> OpeningStatus | None:
         """What Chaster shows now, or None when it cannot be read: an unread state never counts as relocked."""

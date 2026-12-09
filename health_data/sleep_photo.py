@@ -108,9 +108,11 @@ ASK_UNTIL = time(12, 0)    # live, 2026-12-08: asked at 05:27, the PC went off, 
 
 class SleepPhoto:
     def __init__(self, core: CoreDatabase, health, *, read: Callable[[bytes], str], today: Callable[[datetime], date],
-                 local: Callable[[datetime], datetime] | None = None) -> None:
-        """`health`: health_data.service.HealthData (its user is the only one served). `local`: his wall clock (None: no ASK_UNTIL cut-off)."""
+                 local: Callable[[datetime], datetime] | None = None, enabled: Callable[[], bool] = lambda: True) -> None:
+        """`health`: health_data.service.HealthData (its user is the only one served). `local`: his wall clock (None: no ASK_UNTIL cut-off).
+        `enabled`: the wearer's `sleep score` switch (D151, features/service.py): off, no question goes out and a screenshot is not read."""
         self._core = core
+        self._enabled = enabled
         self._health = health
         self._read = read
         self._today = today
@@ -122,7 +124,7 @@ class SleepPhoto:
     def withdraw_stale(self, now: datetime) -> int:
         """Takes back every morning question still waiting once it is no longer that morning (a later day, or past ASK_UNTIL)."""
         today = self._today(now)
-        late = self._too_late(now)
+        late = self._too_late(now) or not self._enabled()
 
         def write(tx: Transaction, _s: object) -> int:
             rows = tx.fetch_all("SELECT dedupe_key FROM notifications WHERE kind = 'sleep_photo' AND user_id = ? AND status = 'pending' "
@@ -142,7 +144,7 @@ class SleepPhoto:
 
     def handle(self, user_id: str, images: tuple[bytes, ...], now: datetime) -> str | None:
         """The reply to a DM with pictures, or None when none of them is a Sleep Score (the message is then handled as usual)."""
-        if user_id != self.user_id or not images:
+        if user_id != self.user_id or not images or not self._enabled():
             return None
         today = self._today(now)
         for image in images[:2]:
@@ -180,7 +182,7 @@ class SleepPhoto:
     def ask_tick(self, now: datetime) -> bool:
         """Once a day: the morning question, queued (not immediate) so quiet hours hold it until he is up; never after ASK_UNTIL."""
         self.withdraw_stale(now)
-        if self._too_late(now):
+        if self._too_late(now) or not self._enabled():
             return False
         today = self._today(now)
         if self._health.get_apple_score(today) is not None:

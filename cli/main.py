@@ -800,33 +800,69 @@ def run_incident_withdraw(args, *, out, now) -> int:
     return 0
 
 
-def run_tamper_review(args, *, out, now) -> int:
+def _print_findings(rows, out, *, who: str = "His") -> None:
+    for r in rows:
+        print(f"{r['id']}  {r['kind']}{' / ' + r['claude_review'] if r['claude_review'] else ''}  {r['status']}  raised {r['created_at']}  "
+              f"review by {r['review_after'] if r['status'] != 'decided' else r['confirm_after']}\n  {r['detail']}\n  {r['facts']}"
+              + (f"\n  {who} answer: {r['explanation']}" if r['explanation'] else "") + (f"\n  {who} appeal: {r['appeal']}" if r['appeal'] else ""),
+              file=out)
+
+
+def run_tamper_review(args, *, out, now, sources=None) -> int:
     """Owner, 2026-11-30 ("Claude reviews, 48 h"): Claude's review of tamper findings. Without --signal-id: lists the open ones (read-only).
     With it: --confirm (Claude's own work or a mistake: never counts) or --reject (counts in two hours), a --reason, and --yes."""
     config, core = _owner_core(args, out)
     if core is None:
         return 3
+    from infrastructure.database import Database as CoreDatabase
     from infractions.signals import get_open_tamper_findings
+    # D151 (owner, 2026-12-08: "Yes for both"): every managed wearer's open reviews too, read-only from their own database, under their
+    # tenant id; `--tenant <id>` acts on one of theirs in THAT database (default tenant_0, his own). `sources`: build_idea_sources.
+    tenant = getattr(args, "tenant", None) or "tenant_0"
+
+    def tenant_dbs() -> list:
+        try:
+            _owner, found = (sources or build_idea_sources)()
+        except Exception as exc:
+            print(f"Other wearers could not be read ({exc.__class__.__name__}); only your own findings are listed.", file=out)
+            return []
+        return [(label, path) for label, path in found if label != "tenant_0"]
+
     if not args.signal_id:
         rows = get_open_tamper_findings(core)
         if not rows:
             print("No open tamper findings.", file=out)
-        for r in rows:
-            print(f"{r['id']}  {r['kind']}{' / ' + r['claude_review'] if r['claude_review'] else ''}  {r['status']}  raised {r['created_at']}  "
-                  f"review by {r['review_after'] if r['status'] != 'decided' else r['confirm_after']}\n  {r['detail']}\n  {r['facts']}"
-                  + (f"\n  His answer: {r['explanation']}" if r['explanation'] else "") + (f"\n  His appeal: {r['appeal']}" if r['appeal'] else ""), file=out)
+        _print_findings(rows, out)
+        for label, path in tenant_dbs():
+            if not Path(path).exists():
+                continue
+            try:
+                theirs = get_open_tamper_findings(CoreDatabase(path))
+            except Exception as exc:
+                print(f"{label}: its findings could not be read ({exc.__class__.__name__}).", file=out)
+                continue
+            if theirs:
+                print(f"\n{label} (another wearer; act with --tenant {label}):", file=out)
+                _print_findings(theirs, out, who="Their")
         return 0
     if args.confirm == args.reject or not args.reason or not args.yes:
         print("Refused: give exactly one of --confirm / --reject, a --reason, and --yes.", file=out)
         return 3
+    db_path = config.db_path
+    if tenant != "tenant_0":
+        match = [path for label, path in tenant_dbs() if label == tenant]
+        if not match or not Path(match[0]).exists():
+            print(f"Refused: no managed wearer database for {tenant}.", file=out)
+            return 3
+        db_path, core = match[0], CoreDatabase(match[0])
     from infractions.signals import InfractionSignals
-    signals = InfractionSignals(config.db_path, core=core, excuses=None, judge=None, register_incident=lambda s, n: None,
+    signals = InfractionSignals(db_path, core=core, excuses=None, judge=None, register_incident=lambda s, n: None,
                                 confirm_incident=lambda *a: None)
     done = signals.review_by_claude(args.signal_id, confirmed=args.confirm, reason=args.reason, now=now())
     if done is None:
         print("Nothing changed: no open tamper finding with that id.", file=out)
         return 3
-    print(f"Tamper finding {args.signal_id}: {done} ({args.reason}).", file=out)
+    print(f"Tamper finding {args.signal_id}{'' if tenant == 'tenant_0' else ' of ' + tenant}: {done} ({args.reason}).", file=out)
     return 0
 
 
@@ -1477,6 +1513,7 @@ def main(argv: list[str], *, out: TextIO | None = None,
     tr.add_argument("--reject", action="store_true", help="not confirmed: it counts in two hours")
     tr.add_argument("--reason")
     tr.add_argument("--yes", action="store_true", help="confirm")
+    tr.add_argument("--tenant", help="D151: another wearer's tenant id, as the list shows it (default: your own, tenant_0)")
     oc = sub.add_parser("obedience-credit-training", help="Owner, 2026-11-15: count a training session a wear exemption cancelled as verified.")
     oc.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
     oc.add_argument("--date", required=True, help="the local date YYYY-MM-DD")

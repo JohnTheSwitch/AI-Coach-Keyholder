@@ -39,5 +39,8 @@ def test_nobody_else_gets_it_by_default(tmp_path) -> None:
 
 
 def test_the_wiring_sets_it_for_the_owner_only() -> None:
+    # D151: per wearer from `schedule no task`; his Tuesday is seeded on his install only, another wearer starts with none.
     text = (ROOT / "system" / "obedience_wiring.py").read_text(encoding="utf-8")
-    assert "if training_plan is None:\n        tasks.task_free_weekdays = frozenset({1})" in text.replace("\r\n", "\n")
+    assert 'tasks.task_free_weekdays = week_days_for(core.db_path, "no_task")' in text
+    bot = (ROOT / "bot" / "discord_bot.py").read_text(encoding="utf-8")
+    assert '"no_task": {1}' in bot and "if _his:" in bot

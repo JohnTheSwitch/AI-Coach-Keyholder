@@ -101,4 +101,6 @@ def test_nobody_else_gets_it_and_the_wiring_sets_monday_and_thursday(tmp_path) -
     w.tasks._plan_optional(MONDAY)
     assert optional_row(w) is None
     text = (ROOT / "system" / "obedience_wiring.py").read_text(encoding="utf-8").replace("\r\n", "\n")
-    assert "tasks.optional_weekdays = frozenset({0, 3})" in text
+    assert 'tasks.optional_weekdays = week_days_for(core.db_path, "optional")' in text       # D151: per wearer
+    bot = (ROOT / "bot" / "discord_bot.py").read_text(encoding="utf-8")
+    assert '"optional": {0, 3}' in bot                                      # his Monday and Thursday, seeded on his install

@@ -557,8 +557,10 @@ class CoachKeyholderBot(discord.Client):
         """Multi-wearer path (Phase E3): the gateway picks the tenant; the exchange is stored only in THAT tenant's database
         (never for strangers or invitees)."""
         now = self.clock.now()
+        # D151: the pictures too (the Sleep Score and Duolingo screenshots of the owner and of every wearer); before, this path dropped them,
+        # so turning multi-wearer on would have stopped his screenshots being read.
         incoming = IncomingMessage(channel="discord", external_user_id=str(message.author.id), text=message.content,
-                                   received_at=now, external_message_id=str(message.id))
+                                   received_at=now, external_message_id=str(message.id), images=await _dm_images(message))
         try:
             reply = await self.gateway.handle(incoming)
         except Exception:
@@ -613,7 +615,10 @@ MAX_DM_IMAGES, MAX_DM_IMAGE_BYTES = 2, 10 * 1024 * 1024
 async def _dm_images(message) -> tuple[bytes, ...]:
     """Owner, 2026-12-03 (the morning Sleep Score screenshot): up to two pictures from a DM, each at most 10 MB. A failure is no pictures."""
     out = []
-    for attachment in list(getattr(message, "attachments", None) or [])[:MAX_DM_IMAGES]:
+    attachments = getattr(message, "attachments", None)
+    if not isinstance(attachments, (list, tuple)):           # discord.py gives a list; anything else carries no pictures
+        return ()
+    for attachment in list(attachments)[:MAX_DM_IMAGES]:
         if not str(getattr(attachment, "content_type", "") or "").startswith("image/") or (attachment.size or 0) > MAX_DM_IMAGE_BYTES:
             continue
         try:
@@ -1050,6 +1055,8 @@ def main() -> None:
             schedule.seed({0: _t(15, 0), 3: _t(15, 0), 4: _t(15, 0), 1: _t(17, 0), 2: _t(17, 0)}, clock.now())
             # Owner, 2026-11-28: "On weekends I wake up usually at 10 am" -> "Yes, quiet until 10:00".
             schedule.seed_quiet({5: _t(10, 0), 6: _t(10, 0)}, clock.now())
+            # D151: his week as it was hard-coded (D110 PE Wed/Fri, D136 no task Tue, D137 optional Mon/Thu); `schedule pe|no task|optional`.
+            schedule.seed_week({"pe": {2, 4}, "no_task": {1}, "optional": {0, 3}}, clock.now())
         except Exception:
             logger.exception("His school-day ends could not be set; WORKDAY_END applies.")
     # Owner, 2026-11-28: "a higher initial timer ... when the system picks it up and freezes it, it would also set the timer to 0" (and "This
@@ -1242,7 +1249,8 @@ def main() -> None:
         exemption_service.hygiene_trust_domain = config.hygiene_trust_domain or "hygiene"
         from zoneinfo import ZoneInfo
         exemption_service.local_zone = ZoneInfo(config.app_timezone)     # D108: school/work exemptions end the same evening
-        exemption_service.school_days = frozenset({2, 4})               # D110, owner 2026-12-05: PE on Wednesday and Friday (his only)
+        from schedule_settings.service import week_days_for            # D110 (owner 2026-12-05: PE Wed and Fri); D151: `schedule pe`
+        exemption_service.school_days = week_days_for(config.db_path, "pe")
 
         def exemption_reason(user_id, text, now, service=exemption_service):
             return service.give_reason(user_id, text, now) if service.awaiting_reason(user_id) else None
@@ -1721,8 +1729,10 @@ def main() -> None:
             if getattr(obedience, "training", None) is not None:
                 obedience.training.short_night = health.short_night          # hours asleep from the screenshot
             from zoneinfo import ZoneInfo as _Zone
+            from features.service import get_feature_on as _sleep_on
             sleep_photo = SleepPhoto(core, health, read=ollama_reader(config.ollama_host, SLEEP_PHOTO_MODEL), today=obedience._ports.today,
-                                     local=lambda at, z=_Zone(config.app_timezone): at.astimezone(z))
+                                     local=lambda at, z=_Zone(config.app_timezone): at.astimezone(z),
+                                     enabled=lambda: _sleep_on(core, obedience.user_id, "sleep_score"))      # D151: `sleep score off|on`
             sleep_photo.withdraw_stale(clock.now())        # before the dispatcher starts: a question left from a morning the PC was off
             application_service.sleep_photo = sleep_photo
             bot.sleep_photo_loop = sleep_photo.loop(clock)

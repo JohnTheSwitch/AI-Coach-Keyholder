@@ -23,6 +23,10 @@ List the open items (read-only):
 py -m cli tamper-review --owner-id <OWNER_USER_ID>
 ```
 
+Since D151 the list also shows every managed wearer's open reviews, read from their own database under their tenant id. Decide theirs the
+same way, on their records, and add `--tenant <tenant id>` to the command below so it acts in their database. Without it the command acts
+on the owner's own findings.
+
 | Kind | What it is | If nobody reviews it |
 |---|---|---|
 | `tampering`, subject `dirty:` | the bot started with uncommitted code changes | counts as SYSTEM_TAMPERING after 48 h |

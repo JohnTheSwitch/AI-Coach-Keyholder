@@ -92,7 +92,7 @@ Live, 4 Dec: a 24-hour PE exemption was relocked at 01:53 the next night, hours 
 
 ## PE days are approved by code (owner, 2026-12-05, D110)
 
-He has PE only on Wednesday and Friday this school year. A `work_school` exemption of a day or less asked on one of `ExemptionService.school_days` (local weekday; the bot sets {Wed, Fri} for the owner only, empty for other wearers) is approved by code (`decided_by = 'school_day'`), never by the model, so a wrong decline like 1 Dec cannot happen; it ends at 18:00 (D108) and earns on time like any exemption (D105). The reason is still asked and stored. Other days, other categories and longer requests go to the judge as before. A changed timetable means changing the set in `bot/discord_bot.py`.
+He has PE only on Wednesday and Friday this school year. A `work_school` exemption of a day or less asked on one of `ExemptionService.school_days` (local weekday; the bot sets {Wed, Fri} for the owner only, empty for other wearers) is approved by code (`decided_by = 'school_day'`), never by the model, so a wrong decline like 1 Dec cannot happen; it ends at 18:00 (D108) and earns on time like any exemption (D105). The reason is still asked and stored. Other days, other categories and longer requests go to the judge as before. Since D151 the set is per wearer: `schedule pe wed fri` changes it (his days are seeded once on his install).
 
 
 ## The judge's suggested length (D123, owner 2026-12-05; "Reason first")
@@ -117,3 +117,13 @@ A dance class was declined as "plans" although the clothes would show the device
   ended), clipped to the range; health exemptions (`category = 'health'` or `decided_by = 'judge_health'`) and hygiene openings are left out.
   The daily evaluation scales the clean-day progress by it.
 - `get_exemption_openings(core, since)` (D139): when the bot opened the lock for an exemption, for the keyholder-action watch.
+
+
+## Already open counts as opened (live 2026-12-08, D151)
+
+A health exemption approved while his hygiene opening was still open got HTTP 400 from Chaster and was recorded as never opened. The
+opening (`chaster_execution/temporary_opening.py` `ExemptionOpening.open_for`) now reads Chaster's opening state first: when the lock is
+already open, nothing is changed and it counts as opened (`detail` `already_open`, nothing to restore), and the relock is checked from then
+on like any opening. A 4xx after the settings were written is checked the same way. An unreadable state never counts as open.
+
+PE days (D110) are per wearer since D151: `schedule pe wed fri` (`schedule_settings/README.md`).

@@ -125,6 +125,7 @@ class TenantRuntime:
     # (name, callable(now)); run once per cycle, a failure stays in its pass.
     extra_ticks: list = field(default_factory=list)
     lock_source: object | None = None                 # system.managed_lock_source.ManagedLockObservationSource of THIS tenant's paired lock
+    schedule: object | None = None                    # schedule_settings.service.ScheduleSettings of THIS wearer (D151)
 
     def handle_message(self, incoming: IncomingMessage) -> OutgoingMessage:
         """The tenant's own application entry (the Discord routing of E3 calls it). It never sees another tenant's data."""
@@ -323,6 +324,18 @@ class TenantFactory:
         if wiring.release_engine is not None:
             providers = providers + (ReleasePhaseContextProvider(get_phase=wiring.release_phase),)
         providers = providers + (IronContractContextProvider(is_locked=wiring.iron_contract.locked_for_context),)
+        # D151 (owner, 2026-12-08: "Make sure that every feature is available for any user"): the owner's read-only context, over THIS
+        # wearer's records: their paired lock as the keyholder sees it ("you're not literally locked") and today's tasks.
+        from conversation_engine.context_providers.held_lock_provider import HeldLockContextProvider
+        from conversation_engine.context_providers.obedience_today_provider import ObedienceTodayContextProvider
+        from obedience.service import get_obedience_today
+        from system.composition import window_config_from
+        window = window_config_from(cfg)
+
+        def todays_tasks(user_id, at, c=window):
+            return get_obedience_today(core, user_id, c.local(at).date().isoformat())
+
+        providers = providers + (HeldLockContextProvider(get_latest=source.get_latest), ObedienceTodayContextProvider(read=todays_tasks))
 
         process_id = str(uuid.uuid4())
         on_system_startup(core, process_id, s.clock, wiring.rules_engine, wiring.supervision, release_task=wiring.release_task)
@@ -353,6 +366,7 @@ class TenantFactory:
             exemption_reply=exemption_reply, coach=coach_dm)
         runtime = TenantRuntime(tenant_id=tenant.id, db_path=path, core=core, wearer_user_id=wearer.id, application_service=service,
                                 wiring=wiring, process_id=process_id, clock=s.clock, notes=list(wiring.notes), lock_source=source)
+        self._answers(runtime, service, wiring, window, todays_tasks, coach_dm)          # D151
         detectors = self._detectors(path, core, cfg, wearer.id, tokens, connections, wiring)
         if detectors is not None and detectors.signals is not None:
             from system.dm_actions import InfractionDm, discord_user_resolver as _resolver
@@ -385,6 +399,13 @@ class TenantFactory:
             if wiring.check_ins is not None:
                 wiring.check_ins.prompt_suffix = coach_dm.prompt_suffix
             self._proof_checks(tenant.id, runtime, service, cfg, core, coach_dm, wiring)
+        if exemptions is not None and runtime.detectors is not None and runtime.detectors.signals is not None:
+            # D151: G5 for every wearer: a health opening or health exemption is reviewed afterwards when a stored fact puts it in doubt.
+            from trust_manager.repository import TrustManager
+            honesty = getattr(cfg, "honesty_trust_domain", None) or "honesty"
+            if TrustManager(path, core=core).get_domain_state(honesty) is not None:
+                from infractions.health_claims import claim_review_signal
+                exemptions.raise_claim = claim_review_signal(runtime.detectors.signals, trust_domain=honesty)
         if exemptions is not None:
             from system.dm_actions import ExemptionDm, discord_user_resolver
             runtime.exemptions = exemptions
@@ -406,6 +427,51 @@ class TenantFactory:
             runtime.chat_adapter, runtime.chat_poller = chat[1], chat[2]
         logger.info("Tenant %s is ready (%d note(s)).", tenant.id, len(runtime.notes))
         return runtime
+
+    # ------------------------------------------------------------------ D151: the owner's answers and passes, for every wearer
+
+    def _answers(self, runtime, service, wiring, window, todays_tasks, coach_dm) -> None:
+        """D151 (owner, 2026-12-08: "Make sure that every feature is available for any user"), over THIS wearer's database:
+        - "what is the task today?" from their own records;
+        - their paired lock as the keyholder sees it, read when they ask about the lock;
+        - "what is holding my release?" from their own release engine's vetoes (Proposal A);
+        - the coach's "Done?" question at the end of a commitment's time (a commitment they made was never asked about: a bug)."""
+        service.todays_tasks = todays_tasks
+        source = runtime.lock_source
+        if source is not None:
+            service.held_lock = source.get_latest
+            service.held_lock_clock = lambda at, c=window: c.local(at).strftime("%d %b %H:%M")
+        rt = getattr(wiring, "release_task", None)
+        if rt is not None and getattr(wiring, "supervision", None) is not None and hasattr(rt, "holds"):
+            from system.release_status import ReleaseStatus
+            service.release_status = ReleaseStatus(
+                user_id=rt.user_id, holds=rt.holds, supervision_domains=wiring.supervision.get_active_domains,
+                supervision_end=wiring.supervision.get_estimated_end, window_config=window,
+                photo_mode=lambda w=wiring: getattr(w, "check_ins", None) is not None and w.check_ins.photos_on()).answer
+        if coach_dm is not None:
+            runtime.extra_ticks.append(("commitment questions", coach_dm.queue_asks))
+
+    def _sleep_score(self, runtime, service, core: CoreDatabase, window) -> None:
+        """D151: the morning Sleep Score screenshot (owner's since 2026-12-03, D141) for THIS wearer, behind their `sleep score` switch, which
+        starts off. A night of 70+ adds to their next token through their own daily evaluation; a short night eases their own training plan."""
+        try:
+            from features.service import get_feature_on
+            from health_data.service import HealthData
+            from health_data.sleep_photo import SleepPhoto
+            from system.sleep_photo_wiring import SLEEP_PHOTO_MODEL, ollama_reader
+            wearer = runtime.wearer_user_id
+            today = lambda now, c=window: c.local(now).date()
+            health = HealthData(core, user_id=wearer, local_date=today)
+            training = getattr(runtime.obedience, "training", None) if runtime.obedience is not None else None
+            if training is not None:
+                training.short_night = health.short_night
+            sleep_photo = SleepPhoto(core, health, read=ollama_reader(self._shared.config.ollama_host, SLEEP_PHOTO_MODEL), today=today,
+                                     local=window.local, enabled=lambda: get_feature_on(core, wearer, "sleep_score"))
+        except Exception:
+            logger.exception("Tenant %s: the Sleep Score screenshot could not be set up; NOT active.", runtime.tenant_id)
+            return
+        service.sleep_photo = sleep_photo
+        runtime.extra_ticks.append(("sleep score", sleep_photo.ask_tick))
 
     # ------------------------------------------------------------------ parity 10: feature switches and the 24-hour switch-off wait
 
@@ -433,7 +499,23 @@ class TenantFactory:
             opt_outs.register(key, lambda user, now, k=key: service.apply_off(k, user, now))
         opt_outs.register_features(features.apply_off, label=lambda key: FEATURES[key][0] if key in FEATURES else None)
         features.request_off, features.withdraw = opt_outs.request_off, opt_outs.withdraw
-        service.opt_outs, service.features_command = opt_outs, features.command
+        # D151: `schedule` for every wearer: their own day ends, weekend wake time and week (PE, no-task and optional days), in THIS
+        # database; a change that frees time waits 24 hours while locked, like a switch-off.
+        from schedule_settings.service import ScheduleSettings
+
+        def end_fits(end, c=window, room=cfg.unlock_window_max_offset_minutes):
+            if not c.work_start < end:
+                return f"That's before your day starts ({c.work_start.strftime('%H:%M')})."
+            if end.hour * 60 + end.minute + room >= c.quiet_start.hour * 60 + c.quiet_start.minute:
+                return "That's too late in the day: the evening has to leave room before quiet hours."
+            return None
+
+        schedule = ScheduleSettings(core, db_path=core.db_path, user_id=runtime.wearer_user_id, default_end=window.work_end, valid=end_fits)
+        opt_outs.register_schedule(schedule.apply_change, label=schedule.describe)
+        schedule.request_change = opt_outs.request_off
+        runtime.schedule = schedule
+        service.opt_outs = opt_outs
+        service.features_command = lambda user_id, text, now, f=features.command, sc=schedule.command: f(user_id, text, now) or sc(user_id, text, now)
         runtime.opt_outs, runtime.features = opt_outs, features
         runtime.dm_actions["optout"] = OptOutDm(opt_outs, resolve_user=discord_user_resolver(core), now=self._shared.clock.now)
 
@@ -545,7 +627,8 @@ class TenantFactory:
 
     # A new wearer's limits and gear are unknown until onboarding asks (roadmap D8): these start off and the gear list starts empty.
     SEEDED_OFF = ("erotic_tasks", "workouts", "temptations", "protocol", "recovery_tasks", "task_board",   # owner, 2026-11-16: the beginner level starts with these off
-                  "duolingo")                    # D150: only for a wearer who learns on Duolingo; `duolingo on` starts it
+                  "duolingo",                    # D150: only for a wearer who learns on Duolingo; `duolingo on` starts it
+                  "sleep_score")                 # D151: only for a wearer with a Sleep Score app; `sleep score on` starts it
 
     def _obedience(self, runtime, service, cfg, core: CoreDatabase) -> None:
         """Owner, 2026-11-16 (multi-wearer first): the daily obedience task for an additional wearer, on THEIR confirmed paired lock through
@@ -673,6 +756,7 @@ class TenantFactory:
         source = runtime.lock_source
         runtime.extra_ticks.append(("milestones", build_milestones(core, user_id=wearer, lock_days=getattr(source, "lock_days", None)).tick))
         self._duolingo(runtime, service, core, window)
+        self._sleep_score(runtime, service, core, window)                # D151
         recovery = None
         checks = runtime.proof_checks
         if checks is not None:
@@ -795,6 +879,9 @@ class TenantFactory:
             return reader.picture_times(user_id=wearer_id, lock_ids=ids, now=now) if ids else None
 
         wiring.check_ins.photo_times = photo_times
+        source = runtime.lock_source
+        if source is not None and hasattr(source, "lock_days"):     # D151: A5, more photo check-ins on a long lock, from their paired lock
+            wiring.check_ins.lock_days = lambda now, src=source: (lambda found: None if found is None else found[1])(src.lock_days(now))
         wiring.check_ins.photo_suspended = (lambda now, rt=runtime, u=wearer_id:
                                             rt.exemptions is not None and rt.exemptions.wear_exemption_in_force(u))
         service.photo_check_ins = PhotoCheckInSwitch(consent=wiring.check_ins.photo_consent, user_id=wearer_id)
@@ -856,6 +943,8 @@ class TenantFactory:
         service.hygiene_trust_domain = domain
         from zoneinfo import ZoneInfo
         service.local_zone = ZoneInfo(cfg.app_timezone)                 # D108: the wearer's own evening
+        from schedule_settings.service import week_days_for
+        service.school_days = week_days_for(path, "pe")                 # D151: their own PE days (`schedule pe`), none at the start
         from system.partner_wiring import wire_partner
         wire_partner(service)
         if s.model is not None:
