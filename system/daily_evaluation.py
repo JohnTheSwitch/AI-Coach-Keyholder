@@ -86,6 +86,7 @@ class DayFacts:
     edge: Decimal = Decimal(0)    # owner, 2026-11-28: edging during a release session that day (+0.05, the bot ran the toy)
     clean_week: bool = False      # owner, 2026-12-02: this day completes 7 (14, 21 ...) days in a row without an incident
     sleep: Decimal = Decimal(0)   # owner, 2026-12-02: the night's sleep bonus
+    learning: Decimal = Decimal(0)   # D148 (owner, 2026-12-08): +0.05 for a counted Duolingo streak day; earned, never scaled
     # D140 (owner, 2026-12-07: "Scale by caged hours, but not the part of the tokens that I deserved (like workout). Only scale the ones like
     # tokens for a clean day etc."): the share of the day he was locked, by the exemptions that opened the lock (never health). It scales the
     # clean-day progress and the clean-week bonus; training, the week bonus, raises, the board, surprises, edging and sleep are his in full.
@@ -95,7 +96,7 @@ class DayFacts:
     def training_bonus(self) -> Decimal:
         return (TRAINING_BONUS["full"] * self.training_full + TRAINING_BONUS["short"] * self.training_short
                 + (WEEK_BONUS if self.week_complete else Decimal(0)) + min(RAISE_BONUS * self.raises, RAISE_BONUS_MAX) + self.board + self.surprise + self.edge
-                + (CLEAN_WEEK_BONUS * self.caged if self.clean_week else Decimal(0)) + self.sleep)
+                + (CLEAN_WEEK_BONUS * self.caged if self.clean_week else Decimal(0)) + self.sleep + self.learning)
 
 
 def get_daily_evaluations(core: CoreDatabase, user_id: str, start: date, end: date) -> list[dict]:
@@ -190,6 +191,7 @@ class DailyEvaluationTask:
             board=self._board(lo, hi), surprise=self._surprise(lo, hi), cost=self._cost(lo, hi) + self._training_forfeits(day, lo, hi),
             edge=self._edge(lo, hi),
             clean_week=not day_incidents and self._clean_week(day, end), sleep=self._sleep(day), caged=self._caged(lo, hi, start, end),
+            learning=self._learning(day),
         )
 
     def _caged(self, lo: str, hi: str, start: datetime, end: datetime) -> Decimal:
@@ -209,6 +211,14 @@ class DailyEvaluationTask:
                 reach = b
         share = Decimal(1) - Decimal(str(out.total_seconds())) / Decimal(str((end - start).total_seconds()))
         return min(Decimal(1), max(Decimal(0), share)).quantize(Decimal("0.0001"))
+
+    def _learning(self, day: date) -> Decimal:
+        try:
+            from learning.duolingo import DUOLINGO_BONUS, get_duolingo_done
+            return DUOLINGO_BONUS if get_duolingo_done(self._core, self._user, day.isoformat()) else Decimal(0)
+        except Exception:
+            logger.exception("Duolingo could not be read; the day counts without it.")
+            return Decimal(0)
 
     def _sleep(self, day: date) -> Decimal:
         try:

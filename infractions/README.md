@@ -180,3 +180,20 @@ detector finding; health or safety clears it, an approved exemption or vacation 
 One act, one finding (D144, owner 2026-12-08: "I approve: Two incidents for one act"; live, 07:21-07:22: an extension changed,
 then an opening, 8 seconds apart, raised two findings): entries less than `ONE_ACT` (15 min) after the previous one are grouped
 (`group_acts`) into one finding named after the first entry, whose question and facts list them all.
+
+## The health button asks first; health on the lock is reviewed (D145-D146, owner 2026-12-08: "Yes, I want the changes")
+
+Live, 8 Dec: meant for this morning's two keyholder findings, his second health press landed on the day before's missed-workout card,
+and the opening itself was cleared by health although he had said it was for a sport event.
+
+- D146: "It was a health or safety need" now asks "A health or safety need for this one: <finding> (raised <date>)?" with **Yes, health
+  or safety** (`infraction:hyes`, which clears it as before) and **No, not this one** (`infraction:hno`, nothing changes).
+- D145: health on a finding in the SYSTEM_TAMPERING group (keyholder action, self-unfreeze, self-edit) still clears it at once, and
+  also goes to Claude's `late_health` review, like a late press: confirmed unless the facts contradict a health need.
+
+## `findings`, and a pressed card keeps the others' buttons (D147, live 2026-12-08)
+
+The dispatcher sends cards that are due together as one message; pressing a button removed every button on it, so the extension-change
+card lost its Explain when he answered the opening card. Now only the pressed card's buttons go (`remaining_actions`), "No, not this
+one" gives the card's buttons back, and `findings` in the DM lists his open findings (not Claude's reviews) with their buttons again
+(`InfractionSignals.open_cards`).

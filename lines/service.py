@@ -506,7 +506,7 @@ class LineService:
                                   "WHERE id = ? AND status = 'open'", (_iso(now), row["id"])).rowcount
                 if done:
                     write_event(tx, DomainEvent(event_type="lines.completed", source_module="lines", occurred_at=now,
-                                                payload={"line_assignment_id": row["id"]}))
+                                                payload={"line_assignment_id": row["id"], "verified": True}))   # D149: Honesty
                     enqueue_in_transaction(tx, user_id=self.user_id, kind="lines", dedupe_key=f"lines:verified:{row['id']}", now=now, immediate=True,
                                            text="Your sheet of lines was verified. That's done.")
                 return bool(done)

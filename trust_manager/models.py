@@ -85,6 +85,9 @@ class EvidenceType(StrEnum):
     COMMITMENT_KEPT = "commitment_kept"               # owner, 2026-11-13: the wearer reported a daily commitment as kept
     TASK_VERIFIED = "task_verified"                   # owner, 2026-11-17: an obedience, training or board task verified in Chaster
     PROOF_VERIFIED = "proof_verified"                 # owner, 2026-11-13: a spot check's photo was verified by the Chaster community (Honesty)
+    HONEST_TASK = "honest_task"                       # D149 (owner, 2026-12-08): a task or sheet of lines verified by others (Honesty)
+    OWNED_UP = "owned_up"                             # D149: he owned up to a finding that became a confirmed incident (Honesty)
+    HONEST_WEEK = "honest_week"                       # D149: seven days with no Honesty incident
 
 
 @dataclass(frozen=True, kw_only=True)

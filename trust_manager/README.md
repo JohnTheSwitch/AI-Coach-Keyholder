@@ -172,3 +172,16 @@ exact text shown) is written first and its id becomes `created_via_consent_id` (
 `withdraw_incident(id, reason, now)`: only a confirmed incident, once. One `incident_withdrawals` row; a `manual_review` correction with the
 opposite weight of its INCIDENT_IMPACT evidence (netted like a voided check-in); `incident.withdrawn`. The incident and its confirmation
 history stay; `get_confirmed_incidents_since` (and graduation) no longer return it. First use: 28 Nov, his date (D68).
+
+## Honesty can go up (D149, owner 2026-12-08)
+
+"We should make a way that honesty can go down and up." Before, only a passed spot check (+0.01) raised Honesty. He chose three more
+ways, all in the Honesty domain (`config.honesty_trust_domain`, passed to `system/startup.build_consumer_registry` as `honesty_domain`):
+
+| Evidence | When | Weight |
+|---|---|---|
+| `honest_task` | a task (`obedience.task_decided`, passed and verified) or a sheet of lines (`lines.completed` with `verified`) verified by others | +0.005, once per task or sheet |
+| `owned_up` | an incident he owned up to (`admitted` on the finding, or `cooperation_self_disclosed`) reaches confirmed | +0.01, at most half what the incident cost, so owning up never pays on its own; taken back if the incident is withdrawn |
+| `honest_week` | after an evaluated day, 7 days with no Honesty incident (any not withdrawn, even one still waiting) since the domain began, the last honest week or the last such incident | +0.02, at most once per 7 days |
+
+The weights are in `checkin_scoring.py`. A task verified in its own domain still earns `task_verified` there as well.

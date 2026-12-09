@@ -544,7 +544,8 @@ class TenantFactory:
     # ------------------------------------------------------------------ parity 12: obedience tasks
 
     # A new wearer's limits and gear are unknown until onboarding asks (roadmap D8): these start off and the gear list starts empty.
-    SEEDED_OFF = ("erotic_tasks", "workouts", "temptations", "protocol", "recovery_tasks", "task_board")   # owner, 2026-11-16: the beginner level starts with these off
+    SEEDED_OFF = ("erotic_tasks", "workouts", "temptations", "protocol", "recovery_tasks", "task_board",   # owner, 2026-11-16: the beginner level starts with these off
+                  "duolingo")                    # D150: only for a wearer who learns on Duolingo; `duolingo on` starts it
 
     def _obedience(self, runtime, service, cfg, core: CoreDatabase) -> None:
         """Owner, 2026-11-16 (multi-wearer first): the daily obedience task for an additional wearer, on THEIR confirmed paired lock through
@@ -633,6 +634,24 @@ class TenantFactory:
 
     # ------------------------------------------------------------------ recovery tasks, lines on paper, the weekly review, health uses
 
+    def _duolingo(self, runtime, service, core: CoreDatabase, window) -> None:
+        """D150 (owner, 2026-12-08: "Make it a feature that is able for other users too"): the Duolingo streak screenshot (D148) for THIS
+        wearer, behind their `duolingo` switch, which starts off. The day's +0.05 comes through their own daily evaluation."""
+        try:
+            from features.service import get_feature_on
+            from learning.duolingo import READ_PROMPT, READ_SCHEMA, DuolingoStreak
+            from system.sleep_photo_wiring import SLEEP_PHOTO_MODEL, ollama_reader
+            wearer = runtime.wearer_user_id
+            duolingo = DuolingoStreak(core, user_id=wearer, read=ollama_reader(self._shared.config.ollama_host, SLEEP_PHOTO_MODEL, prompt=READ_PROMPT,
+                                                                                 schema=READ_SCHEMA),
+                                      today=lambda now: window.local(now).date(), local=window.local,
+                                      enabled=lambda: get_feature_on(core, wearer, "duolingo"))
+        except Exception:
+            logger.exception("Tenant %s: Duolingo could not be set up; NOT active.", runtime.tenant_id)
+            return
+        service.duolingo = duolingo
+        runtime.extra_ticks.append(("duolingo", duolingo.remind_tick))
+
     def _recovery_paper_review(self, runtime, service, cfg, core: CoreDatabase, wiring, coach_dm) -> None:
         """Owner, 2026-11-17 ("make all the things available for other users, if they choose so, just customisable to their needs"), the
         owner's own pieces for THIS wearer, over THIS database:
@@ -653,6 +672,7 @@ class TenantFactory:
         from system.milestones_wiring import build_milestones     # D116: days in their paired lock and tasks done (`milestones off`)
         source = runtime.lock_source
         runtime.extra_ticks.append(("milestones", build_milestones(core, user_id=wearer, lock_days=getattr(source, "lock_days", None)).tick))
+        self._duolingo(runtime, service, core, window)
         recovery = None
         checks = runtime.proof_checks
         if checks is not None:

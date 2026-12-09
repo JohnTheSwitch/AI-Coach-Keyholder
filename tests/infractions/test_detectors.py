@@ -251,7 +251,8 @@ class TestMandatoryAccessIsOutsideAllOfThis:
         w.break_(NOW, 45)
         signal = w.q("SELECT id FROM infraction_signals")[0]["id"]
         w.at = NOW + timedelta(hours=1)
-        assert "doesn't count" in w.dm.press(discord_user_id="42", action="health", ident=signal).text
+        assert "for this one" in w.dm.press(discord_user_id="42", action="health", ident=signal).text          # D146: which one, first
+        assert "doesn't count" in w.dm.press(discord_user_id="42", action="hyes", ident=signal).text
         w.advance(NOW + GRACE * 2)
         assert w.status() == [("hygiene_duration", "cleared")] and w.incidents() == []
 
@@ -550,7 +551,8 @@ class TestTheSystemDecides:
         signal = self._signal(w)
         w.model.replies = [verdict("not_explained")]
         self._answer(w, signal, "No reason.")
-        assert "doesn't count" in w.dm.press(discord_user_id="42", action="health", ident=signal["id"]).text
+        assert "for this one" in w.dm.press(discord_user_id="42", action="health", ident=signal["id"]).text
+        assert "doesn't count" in w.dm.press(discord_user_id="42", action="hyes", ident=signal["id"]).text
         w.advance(NOW + GRACE * 3)
         assert w.incidents() == []
 

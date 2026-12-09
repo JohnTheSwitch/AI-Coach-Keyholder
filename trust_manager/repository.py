@@ -23,6 +23,7 @@ from infrastructure.database import Transaction, apply_transition
 from infrastructure.outbox import DomainEvent, write_event
 from trust_manager.checkin_scoring import (
     CHECKIN_EVIDENCE_CONFIDENCE, COMMITMENT_KEPT_WEIGHT, COMMITMENT_NOT_KEPT_WEIGHT, HYGIENE_ON_TIME_WEIGHT, hygiene_on_time_weight, TASK_VERIFIED_WEIGHT, PROOF_VERIFIED_WEIGHT, checkin_evidence_spec,
+    HONEST_TASK_WEIGHT, OWNED_UP_WEIGHT, HONEST_WEEK_WEIGHT, HONEST_WEEK,
 )
 from trust_manager.goal_scoring import (
     GoalAssessmentDirection,
@@ -895,6 +896,60 @@ class TrustManager:
             tx, trust_domain=trust_domain, evidence_type=EvidenceType.PROOF_VERIFIED, source_entity_type="proof_check",
             source_entity_id=check_id, weight=PROOF_VERIFIED_WEIGHT, confidence=CHECKIN_EVIDENCE_CONFIDENCE, triggered_by="proof_check", now=now,
             explanation="A spot check was passed: the community verified the photo.",
+        )
+
+    # D149 (owner, 2026-12-08: "we should make a way that honesty can go down and up"; he chose verified tasks, honest weeks and owning up).
+    def _record_honest_task_in_transaction(self, tx: Transaction, *, source_entity_type: str, source_entity_id: str, trust_domain: str,
+                                           now: datetime) -> TrustEvidence | None:
+        """A task or a sheet of lines that other people verified: his report held up. Once per task (or sheet)."""
+        return self._record_minor_evidence_in_transaction(
+            tx, trust_domain=trust_domain, evidence_type=EvidenceType.HONEST_TASK, source_entity_type=source_entity_type,
+            source_entity_id=source_entity_id, weight=HONEST_TASK_WEIGHT, confidence=CHECKIN_EVIDENCE_CONFIDENCE, triggered_by="honest_task", now=now,
+            explanation="A task was verified by others: the report held up.",
+        )
+
+    def _record_owned_up_in_transaction(self, tx: Transaction, *, incident_id: str, trust_domain: str, now: datetime) -> TrustEvidence | None:
+        """He owned up to a finding that became a confirmed incident. At most half of what the incident itself cost, so owning up never pays
+        on its own (an incident costs at least 0.01, trust_manager/severity.py)."""
+        ev = tx.fetch_one("SELECT raw_weight, evidence_confidence FROM trust_evidence WHERE source_entity_type = 'incident' AND source_entity_id = ? "
+                          "AND evidence_type = ?", (incident_id, EvidenceType.INCIDENT_IMPACT.value))
+        cost = abs(float(ev["raw_weight"]) * float(ev["evidence_confidence"])) if ev is not None else OWNED_UP_WEIGHT * 2
+        return self._record_minor_evidence_in_transaction(
+            tx, trust_domain=trust_domain, evidence_type=EvidenceType.OWNED_UP, source_entity_type="incident", source_entity_id=incident_id,
+            weight=round(min(OWNED_UP_WEIGHT, cost / 2), 6), confidence=CHECKIN_EVIDENCE_CONFIDENCE, triggered_by="owned_up", now=now,
+            explanation="He owned up to an incident himself.",
+        )
+
+    def _take_back_owned_up_in_transaction(self, tx: Transaction, *, incident_id: str, now: datetime) -> TrustEvidence | None:
+        """A withdrawn incident was never one, so owning up to it earns nothing: the gain is taken back by one opposite piece of evidence."""
+        ev = tx.fetch_one("SELECT domain_id, raw_weight FROM trust_evidence WHERE source_entity_type = 'incident' AND source_entity_id = ? "
+                          "AND evidence_type = ?", (incident_id, EvidenceType.OWNED_UP.value))
+        if ev is None:
+            return None
+        return self._record_minor_evidence_in_transaction(
+            tx, trust_domain=ev["domain_id"], evidence_type=EvidenceType.OWNED_UP, source_entity_type="owned_up_withdrawn",
+            source_entity_id=incident_id, weight=-float(ev["raw_weight"]), confidence=CHECKIN_EVIDENCE_CONFIDENCE, triggered_by="owned_up", now=now,
+            explanation="The incident he owned up to was withdrawn.",
+        )
+
+    def _record_honest_week_in_transaction(self, tx: Transaction, *, trust_domain: str, day: str, now: datetime) -> TrustEvidence | None:
+        """Seven days with no incident in the Honesty domain (any that is not withdrawn, even one still waiting) since the domain began,
+        the last honest week, or the last such incident, whichever is latest. Checked after each evaluated day; at most one per 7 days."""
+        domain = tx.fetch_one("SELECT created_at FROM trust_domains WHERE domain_id = ? AND is_active = 1", (trust_domain,))
+        if domain is None:
+            return None
+        marks = [_parse_iso(domain["created_at"])]
+        week = tx.fetch_one("SELECT MAX(created_at) AS at FROM trust_evidence WHERE domain_id = ? AND evidence_type = ?",
+                            (trust_domain, EvidenceType.HONEST_WEEK.value))
+        incident = tx.fetch_one("SELECT MAX(created_at) AS at FROM incidents WHERE trust_domain = ? "
+                                "AND id NOT IN (SELECT incident_id FROM incident_withdrawals)", (trust_domain,))
+        marks += [_parse_iso(r["at"]) for r in (week, incident) if r is not None and r["at"]]
+        if now - max(marks) < timedelta(days=HONEST_WEEK):
+            return None
+        return self._record_minor_evidence_in_transaction(
+            tx, trust_domain=trust_domain, evidence_type=EvidenceType.HONEST_WEEK, source_entity_type="honest_week", source_entity_id=day,
+            weight=HONEST_WEEK_WEIGHT, confidence=CHECKIN_EVIDENCE_CONFIDENCE, triggered_by="honest_week", now=now,
+            explanation=f"{HONEST_WEEK} days with no Honesty incident.",
         )
 
     def record_misuse_cost_in_transaction(self, tx: Transaction, *, incident_id: str, target: float, now: datetime) -> bool:

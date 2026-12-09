@@ -134,3 +134,51 @@ class TestOneAct:
         acts = [("a", t, "x"), ("b", t + ONE_ACT - timedelta(seconds=1), "x"), ("c", t + 2 * ONE_ACT - timedelta(seconds=2), "x"),
                 ("d", t + 3 * ONE_ACT + timedelta(minutes=5), "x")]
         assert [[i for i, _a, _k in g] for g in group_acts(list(reversed(acts)))] == [["a", "b", "c"], ["d"]]
+
+
+class TestHealthOnTheLock:
+    """D145-D146 (owner, 2026-12-08: "Yes, I want the changes"): health on a keyholder action goes to Claude's review; the button asks
+    which finding first, and "No" changes nothing."""
+
+    def test_the_button_asks_first_and_a_lock_finding_goes_to_review(self, core) -> None:
+        w = watch(core, [entry(NOW - timedelta(hours=1), "temporary_opening_opened")])
+        w.poll(NOW)
+        signals = w._signals
+        with core.transaction() as tx:
+            sid = tx.fetch_one("SELECT id FROM infraction_signals")["id"]
+            user = tx.fetch_one("SELECT user_id FROM infraction_signals")["user_id"]
+        ask = signals.press(user_id=user, signal_id=sid, action="health", now=NOW)
+        assert "for this one" in ask.text and [a.label for a in ask.actions] == ["Yes, health or safety", "No, not this one"]
+        assert "Nothing changed" in signals.press(user_id=user, signal_id=sid, action="hno", now=NOW).text
+        with core.transaction() as tx:
+            assert tx.fetch_one("SELECT status FROM infraction_signals WHERE id = ?", (sid,))["status"] == "waiting"
+        assert "doesn't count" in signals.press(user_id=user, signal_id=sid, action="hyes", now=NOW).text
+        with core.transaction() as tx:
+            review = tx.fetch_one("SELECT kind, claude_review, detail FROM infraction_signals WHERE kind = 'health_claim'")
+            note = tx.fetch_all("SELECT text FROM notifications WHERE text LIKE 'Cleared: health%'")
+        assert review["claude_review"] == "late_health" and "on something done to your lock" in review["detail"] and len(note) == 1
+
+
+def test_findings_lists_the_open_ones_with_their_buttons(core) -> None:  # noqa: F811
+    """D147 (live, 2026-12-08): two cards went out as one message and a press on one took the other's Explain away; `findings` brings
+    them back, and "No" on the health question gives the buttons again."""
+    at = NOW - timedelta(hours=2)
+    w = watch(core, [entry(at, "temporary_opening_opened"), entry(at + timedelta(hours=1), "lock_unfrozen")])
+    w.poll(NOW)
+    with core.transaction() as tx:
+        rows = tx.fetch_all("SELECT id, user_id FROM infraction_signals ORDER BY created_at, rowid")
+    user = rows[0]["user_id"]
+    cards = w._signals.open_cards(user)
+    assert cards.text.startswith("Your open findings:") and "1. " in cards.text and "2. " in cards.text
+    assert [a.label for a in cards.actions] == ["Explain (1)", "Health (1)", "Explain (2)", "Health (2)"]
+    no = w._signals.press(user_id=user, signal_id=rows[0]["id"], action="hno", now=NOW)
+    assert [a.label for a in no.actions] == ["Explain", "It was a health or safety need"]
+    assert w._signals.open_cards("nobody").text == "You have no open findings."
+
+
+def test_a_pressed_card_keeps_the_other_cards_buttons() -> None:
+    import inspect
+
+    from bot import action_buttons
+    src = inspect.getsource(action_buttons.DmActionButton.callback)
+    assert "remaining_actions(interaction.message, self.ident)" in src and "edit(view=None)" not in src

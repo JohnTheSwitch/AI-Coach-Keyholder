@@ -191,6 +191,7 @@ class ApplicationService:
         # Brat taming B2 (owner, 2026-11-14): lines.service.LineService; a DM holding the owed sentence is counted before any model.
         self.lines = None
         self.sleep_photo = None         # health_data.sleep_photo.SleepPhoto (owner, 2026-12-03): a Sleep Score screenshot in a DM
+        self.duolingo = None            # learning.duolingo.DuolingoStreak (D148, owner 2026-12-08): a Duolingo streak screenshot
         # Work queue Q4c (owner, 2026-11-15): training.service.TrainingPlan; `log squat 105 4x9` is recorded before any model.
         self.training_log = None
         self.training_extra = None      # `extra training` (owner, 2026-11-16)
@@ -317,6 +318,10 @@ class ApplicationService:
                 read = self.sleep_photo.handle(user.id, tuple(incoming.images), incoming.received_at)
                 if read is not None:
                     return OutgoingMessage(text=read)
+            if incoming.images and self.duolingo is not None:
+                read = self.duolingo.handle(user.id, tuple(incoming.images), incoming.received_at)
+                if read is not None:
+                    return OutgoingMessage(text=read)
             confirmed = self._confirm_pending_forget(incoming.text, context)
             if confirmed is not None:
                 return confirmed
@@ -342,6 +347,8 @@ class ApplicationService:
                     return reason_reply
 
             said = " ".join((incoming.text or "").lower().split())
+            if self.explanations is not None and said in ("findings", "my findings", "open findings") and hasattr(self.explanations, "open_cards"):
+                return self.explanations.open_cards(user.id)          # D147: his open findings again, with their buttons
             if self.proof_switch is not None and said in ("proof checks off", "proof checks on"):
                 # Loophole fix 2026-11-16: switching spot checks off waits like the other switch-offs while locked (G3); on is immediate.
                 if self.opt_outs is not None:

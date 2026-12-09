@@ -29,7 +29,7 @@ py -m cli tamper-review --owner-id <OWNER_USER_ID>
 | `tampering`, subject `commit:` | a commit without the Claude co-author line | counts after 48 h |
 | `tampering`, subject `history:` | stored history (events, Trust evidence, tokens, findings, incidents, lines, tasks) changed while the bot was off | counts after 48 h |
 | `tampering`, subject `cli:` | an owner command cleared a consequence (incident-withdraw, penalty-window-end, Trust reset, obedience-credit-training) | counts after 48 h |
-| `health_claim` / `late_health` | the health button pressed after he owned up or lost (already cleared: health always comes first) | stays cleared |
+| `health_claim` / `late_health` | the health button pressed after he owned up or lost, or (D145, 2026-12-08) on any finding about the lock itself (keyholder action, self-unfreeze, self-edit) (already cleared: health always comes first) | stays cleared |
 | any kind / `unjudged` | the local model could not judge his answer for 3 days | counts as unexplained after 48 h |
 
 ## How to decide

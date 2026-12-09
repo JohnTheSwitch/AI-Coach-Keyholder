@@ -66,6 +66,7 @@ def build_consumer_registry(
     rules_engine: RulesEngineService | None = None, supervision: SupervisionService | None = None,
     release_engine=None, release_user_id: str | None = None,   # kept for call compatibility; tokens come from the daily pool
     conditioning=None, penalty_notices: dict | None = None, extra_consumers: dict | None = None,
+    honesty_domain: str = "honesty",                 # D149: config.honesty_trust_domain; every wearer's default
 ) -> ConsumerRegistry:
     """
     The real, working cross-module wiring this project's architecture
@@ -203,6 +204,38 @@ def build_consumer_registry(
                                                                now=event.occurred_at)
 
     registry.register("obedience.task_decided", "trust_manager", on_obedience_task_decided)
+
+    # D149 (owner, 2026-12-08: "we should make a way that honesty can go down and up"; he chose verified tasks, honest weeks and owning up).
+    def on_task_proven(tx, event) -> None:
+        p = event.payload
+        if p.get("status") == "passed" and p.get("outcome") == "verified":
+            trust_manager._record_honest_task_in_transaction(tx, source_entity_type="obedience_task", source_entity_id=p["obedience_task_id"],
+                                                             trust_domain=honesty_domain, now=event.occurred_at)
+
+    def on_lines_proven(tx, event) -> None:
+        if event.payload.get("verified") is True:
+            trust_manager._record_honest_task_in_transaction(tx, source_entity_type="line_assignment", source_entity_id=event.payload["line_assignment_id"],
+                                                             trust_domain=honesty_domain, now=event.occurred_at)
+
+    def on_owned_up(tx, event) -> None:
+        p = event.payload
+        if p.get("new_confirmation") != "confirmed":
+            return
+        from infractions.signals import get_admitted_in_transaction
+        if p.get("cooperation_self_disclosed") is True or get_admitted_in_transaction(tx, p["incident_id"]):
+            trust_manager._record_owned_up_in_transaction(tx, incident_id=p["incident_id"], trust_domain=honesty_domain, now=event.occurred_at)
+
+    def on_owned_up_withdrawn(tx, event) -> None:
+        trust_manager._take_back_owned_up_in_transaction(tx, incident_id=event.payload["incident_id"], now=event.occurred_at)
+
+    def on_honest_week(tx, event) -> None:
+        trust_manager._record_honest_week_in_transaction(tx, trust_domain=honesty_domain, day=event.payload["local_date"], now=event.occurred_at)
+
+    registry.register("obedience.task_decided", "trust_manager_honesty", on_task_proven)
+    registry.register("lines.completed", "trust_manager_honesty", on_lines_proven)
+    registry.register("incident.confirmation_changed", "trust_manager_honesty", on_owned_up)
+    registry.register("incident.withdrawn", "trust_manager_honesty", on_owned_up_withdrawn)
+    registry.register("daily_evaluation.completed", "trust_manager_honesty", on_honest_week)
     registry.register("check_in.insufficient", "trust_manager", on_check_in_insufficient)
 
     def on_commitment_missed(tx, event) -> None:

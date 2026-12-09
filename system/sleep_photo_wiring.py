@@ -17,12 +17,13 @@ SLEEP_PHOTO_MODEL = "qwen3-vl:8b-instruct"
 READ_TIMEOUT_SECONDS = 180
 
 
-def ollama_reader(host: str, model: str) -> Callable[[bytes], str]:
+def ollama_reader(host: str, model: str, *, prompt: str = READ_PROMPT, schema: dict = READ_SCHEMA) -> Callable[[bytes], str]:
+    """Also the Duolingo streak reader (D148) with its own prompt and schema."""
     def read(image: bytes) -> str:
         body = {
-            "model": model, "stream": False, "think": False, "keep_alive": "2m", "format": READ_SCHEMA,
+            "model": model, "stream": False, "think": False, "keep_alive": "2m", "format": schema,
             "options": {"temperature": 0, "seed": 42},
-            "messages": [{"role": "user", "content": READ_PROMPT, "images": [base64.b64encode(image).decode("ascii")]}],
+            "messages": [{"role": "user", "content": prompt, "images": [base64.b64encode(image).decode("ascii")]}],
         }
         response = requests.post(f"{host.rstrip('/')}/api/chat", json=body, timeout=(10, READ_TIMEOUT_SECONDS), allow_redirects=False)
         response.raise_for_status()

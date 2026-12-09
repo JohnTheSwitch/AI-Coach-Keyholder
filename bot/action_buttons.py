@@ -140,7 +140,8 @@ class DmActionButton(discord.ui.DynamicItem[discord.ui.Button], template=DM_ACTI
         await interaction.followup.send(reply.text, **({"view": view} if view is not None else {}))
         if interaction.message is not None:
             try:
-                await interaction.message.edit(view=None)
+                # D147 (live, 2026-12-08): cards sent together share one message; only the pressed card's buttons go away.
+                await interaction.message.edit(view=actions_view(remaining_actions(interaction.message, self.ident)))
             except Exception:
                 logger.warning("Could not remove the buttons from the message.")
 

@@ -371,6 +371,16 @@ class InfractionSignals:
         if action == "health" and row["kind"] == SignalKind.HEALTH_CLAIM.value:
             action = "explain"                       # G5: the claim is the health need; there is no shortcut past the review
         if action == "health":
+            # D146 (owner, 2026-12-08: live, a press on yesterday's card instead of the one meant): the button asks which finding first.
+            if row["status"] not in ("waiting", "open", "decided", "offered", "judging"):
+                return OutgoingMessage(text="This one is already settled.")
+            raised = (row["created_at"] or "")[:10]
+            return OutgoingMessage(text=f"A health or safety need for this one: {row['detail']} (raised {raised})?",
+                                   actions=(ActionSpec(action_id=f"infraction:hyes:{signal_id}", label="Yes, health or safety", style="success"),
+                                            ActionSpec(action_id=f"infraction:hno:{signal_id}", label="No, not this one", style="secondary")))
+        if action == "hno":
+            return OutgoingMessage(text="Nothing changed. To tell me what happened, press Explain.", actions=self._card_buttons(row))
+        if action == "hyes":
             return OutgoingMessage(text=_HEALTH if self.clear_as_health(user_id=user_id, signal_id=signal_id, now=now) else "This one is already settled.")
         if action == "explain":
             if row["status"] not in ("waiting", "open"):
@@ -390,6 +400,34 @@ class InfractionSignals:
             self._await(signal_id, "appeal", now)
             return OutgoingMessage(text="Write your appeal in your next message: what did I get wrong, or what haven't you told me yet?")
         return OutgoingMessage(text="That isn't one of the options.")
+
+    @staticmethod
+    def _card_buttons(row) -> tuple[ActionSpec, ...]:
+        """The buttons a finding's card offers in its present state: Explain while it waits, Appeal once decided."""
+        if row["status"] in ("waiting", "open"):
+            return _explain_buttons(row["id"])
+        if row["status"] == "decided" and _appeals(row) < MAX_APPEALS:
+            return _appeal_buttons(row["id"])
+        return ()
+
+    def open_cards(self, user_id: str) -> OutgoingMessage:
+        """D147 (live, 2026-12-08: two cards were sent as one message, and a press on one took the other's buttons away): `findings` lists
+        his open findings again, each with its buttons. Claude's reviews are not his to answer and are left out."""
+        with self._core.transaction() as tx:
+            rows = tx.fetch_all("SELECT * FROM infraction_signals WHERE user_id = ? AND status IN ('waiting', 'open', 'decided') "
+                                "AND COALESCE(claude_review, '') = '' AND kind != ? ORDER BY created_at", (user_id, SignalKind.TAMPERING.value))
+        if not rows:
+            return OutgoingMessage(text="You have no open findings.")
+        lines, actions = [], []
+        for n, row in enumerate(rows[:8], start=1):
+            due = row["review_after"] if row["status"] in ("waiting", "open") else row["confirm_after"]
+            what = "answer by" if row["status"] in ("waiting", "open") else "counts at"
+            lines.append(f"{n}. {row['detail']} (raised {(row['created_at'] or '')[:16].replace('T', ' ')} UTC; {what} "
+                         f"{(due or '')[:16].replace('T', ' ')} UTC)")
+            for spec in self._card_buttons(row):
+                label = "Health" if spec.label.startswith("It was a health") else spec.label
+                actions.append(ActionSpec(action_id=spec.action_id, label=f"{label} ({n})", style=spec.style))
+        return OutgoingMessage(text="Your open findings:" + chr(10) + chr(10).join(lines), actions=tuple(actions[:25]))
 
     def _answer_offer(self, row, *, own: bool, now: datetime) -> OutgoingMessage:
         if row["status"] != "offered":
@@ -441,14 +479,17 @@ class InfractionSignals:
         if row is None or row["user_id"] != user_id or row["kind"] == SignalKind.HEALTH_CLAIM.value:
             return False
         late = row["status"] == "decided" or ("admitted" in row.keys() and row["admitted"] == 1)
+        # D145 (owner, 2026-12-08): health on a finding about the lock itself (an opening, an unfreeze, an edit) is reviewed by Claude too.
+        tampering = RULE_GROUPS.get(SignalKind(row["kind"])) == "SYSTEM_TAMPERING"
         if not self._clear(signal_id, "wearer_health", now):
             return False
-        if late:                                     # owner, 2026-11-30: after he owned up or lost, Claude reviews it (health still came first)
+        if late or tampering:                        # owner, 2026-11-30: after he owned up or lost, Claude reviews it (health still came first)
             self._raise_late_health(row, now)
         return True
 
     def _raise_late_health(self, row, now: datetime) -> None:
-        why = "after you owned up" if ("admitted" in row.keys() and row["admitted"] == 1) else "after it was decided"
+        why = ("after you owned up" if ("admitted" in row.keys() and row["admitted"] == 1) else "after it was decided" if row["status"] == "decided"
+               else "on something done to your lock")
         new_id = str(uuid4())
 
         def write(tx: Transaction, _s: object) -> None:

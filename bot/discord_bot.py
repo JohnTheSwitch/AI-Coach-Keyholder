@@ -212,6 +212,7 @@ class CoachKeyholderBot(discord.Client):
         self.claude_ops_loop = None              # claude_ops.service.ClaudeOps.loop: Claude's queued commands (owner, 2026-12-01)
         self.health_data = None                  # health_data.service.HealthData (owner, 2026-12-03: Claude enters Apple's Sleep Score)
         self.sleep_photo_loop = None             # health_data.sleep_photo.SleepPhoto.loop: the morning Sleep Score question (owner, 2026-12-03)
+        self.duolingo_loop = None                # learning.duolingo.DuolingoStreak.loop: the 20:00 reminder (D148)
         self.milestones_loop = None              # milestones.service.Milestones.loop: milestone cards (D116, owner 2026-12-05)
         self.keyholder_activity_loop = None      # system.keyholder_activity.KeyholderActivityWatch.loop (D120, owner 2026-12-05)
         self._extension_guard_task: asyncio.Task | None = None
@@ -300,6 +301,8 @@ class CoachKeyholderBot(discord.Client):
             self._health_pattern_task = asyncio.create_task(self.health_pattern_loop, name="health-pattern")
         if self.sleep_photo_loop is not None:
             self._sleep_photo_task = asyncio.create_task(self.sleep_photo_loop, name="sleep-photo")
+        if self.duolingo_loop is not None:
+            self._duolingo_task = asyncio.create_task(self.duolingo_loop, name="duolingo")
         if self.milestones_loop is not None:
             self._milestones_task = asyncio.create_task(self.milestones_loop, name="milestones")
         if self.keyholder_activity_loop is not None:
@@ -1726,6 +1729,21 @@ def main() -> None:
             logger.info("Sleep Score screenshots are read (%s); the bot asks for one each morning.", SLEEP_PHOTO_MODEL)
         except Exception:
             logger.exception("The Sleep Score screenshot could not be set up; NOT active.")
+        # D148 (owner, 2026-12-08): his Duolingo streak screenshot, +0.05 a day, a reminder at 20:00, nothing lost without it.
+        try:
+            from features.service import get_feature_on as _feature_on
+            from learning.duolingo import READ_PROMPT as _DP, READ_SCHEMA as _DS, DuolingoStreak
+            from system.sleep_photo_wiring import SLEEP_PHOTO_MODEL as _VM, ollama_reader as _reader
+            from zoneinfo import ZoneInfo as _Zone2
+            duolingo = DuolingoStreak(core, user_id=obedience.user_id, read=_reader(config.ollama_host, _VM, prompt=_DP, schema=_DS),
+                                      today=obedience._ports.today, local=lambda at, z=_Zone2(config.app_timezone): at.astimezone(z),
+                                      enabled=lambda: _feature_on(core, obedience.user_id, "duolingo"))
+            duolingo.remind_tick(clock.now())          # before the dispatcher starts: an earlier day's reminder is taken back
+            application_service.duolingo = duolingo
+            bot.duolingo_loop = duolingo.loop(clock)
+            logger.info("Duolingo streak screenshots count (+0.05 a day); a reminder at 20:00 when none came.")
+        except Exception:
+            logger.exception("Duolingo could not be set up; NOT active.")
     # D116 (owner, 2026-12-05, "On for me too"): milestone cards (days in the lock, tasks done); `milestones off` stops them.
     if config.owner_user_id:
         try:

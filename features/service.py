@@ -42,6 +42,7 @@ FEATURES: dict[str, tuple[str, str]] = {
     "recovery_tasks": ("recovery tasks", "chores offered during a Penalty Window, each verified one taking 2 hours off it"),
     # Owner, 2026-11-16: only the relock after a release earned with a token; hygiene, exemption and relock-picture checks stay mandatory.
     "milestones": ("milestones", "milestone cards: days in the lock and tasks done (D116)"),
+    "duolingo": ("duolingo", "a Duolingo streak screenshot each day: +0.05 toward the next token, a reminder at 20:00 (D148)"),
     "release_relock": ("release relock", "the 2-hour window to relock after a token release (off: no consequence for relocking later)"),
 }
 _BY_WORDS = {words: key for key, (words, _about) in FEATURES.items()}

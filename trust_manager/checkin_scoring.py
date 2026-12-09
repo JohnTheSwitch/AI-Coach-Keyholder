@@ -12,7 +12,7 @@ from trust_manager.models import EvidenceType
 
 __all__ = [
     "CHECKIN_MISSED_WEIGHT", "CHECKIN_MISSED_WEIGHTS", "CHECKIN_INSUFFICIENT_WEIGHT", "CHECKIN_EVIDENCE_CONFIDENCE", "checkin_evidence_spec",
-    "COMMITMENT_NOT_KEPT_WEIGHT", "CHECKIN_ANSWERED_WEIGHT", "SUPERVISION_PHOTO_WEIGHT", "TASK_VERIFIED_WEIGHT", "HYGIENE_ON_TIME_WEIGHT", "COMMITMENT_KEPT_WEIGHT",
+    "COMMITMENT_NOT_KEPT_WEIGHT", "CHECKIN_ANSWERED_WEIGHT", "SUPERVISION_PHOTO_WEIGHT", "TASK_VERIFIED_WEIGHT", "HYGIENE_ON_TIME_WEIGHT", "COMMITMENT_KEPT_WEIGHT", "HONEST_TASK_WEIGHT", "OWNED_UP_WEIGHT", "HONEST_WEEK_WEIGHT", "HONEST_WEEK",
 ]
 
 # Owner-specified matrix (v0.39 section 11.9): the drop grows with the number of CONSECUTIVE missed check-ins.
@@ -61,6 +61,11 @@ COMMITMENT_NOT_KEPT_WEIGHT = -0.01
 # Owner, 2026-11-13: a commitment reported as kept earns as much as not keeping it costs (before, commitments could only lower Trust).
 COMMITMENT_KEPT_WEIGHT = 0.01
 PROOF_VERIFIED_WEIGHT = 0.01                     # owner, 2026-11-13: "a passed check (+0.01)" in the Honesty domain
+# D149 (owner, 2026-12-08, "a way that honesty can go down and up"): what raises Honesty besides a passed spot check.
+HONEST_TASK_WEIGHT = 0.005                       # a task or a sheet of lines verified by the Chaster community
+OWNED_UP_WEIGHT = 0.01                           # owning up: always less than what the incident itself costs
+HONEST_WEEK_WEIGHT = 0.02                        # seven days in a row with no Honesty incident
+HONEST_WEEK = 7                                  # days
 
 
 def checkin_evidence_spec(kind: str, streak: int = 1) -> tuple[EvidenceType, float, float]:

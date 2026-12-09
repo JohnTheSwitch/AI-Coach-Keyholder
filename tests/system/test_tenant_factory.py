@@ -100,7 +100,7 @@ class TestFactory:
         runtime = w.factory.build(t.id)
         assert runtime.db_path == w.platform.tenant_dir / f"{t.id}.sqlite" and runtime.db_path.exists()
         with runtime.core.transaction() as tx:
-            assert tx.fetch_one("SELECT MAX(version) AS v FROM schema_version")["v"] == 116
+            assert tx.fetch_one("SELECT MAX(version) AS v FROM schema_version")["v"] == 117
             identity = tx.fetch_one("SELECT user_account_id FROM user_channel_identities WHERE channel = 'discord' AND external_id = '2000002'")
         assert identity["user_account_id"] == runtime.wearer_user_id
 
@@ -466,7 +466,7 @@ class TestImportBoundaries:
         assert offenders == []
 
     def test_the_main_database_schema_is_unchanged_by_phase_e2(self) -> None:
-        assert max(int(p.name.split("_")[0]) for p in (ROOT / "database" / "migrations").glob("*.sql")) == 116   # 116: D143 exemption appeal drafts; 115: D139 keyholder actions (owner, 2026-12-07)
+        assert max(int(p.name.split("_")[0]) for p in (ROOT / "database" / "migrations").glob("*.sql")) == 117   # 117: D148 Duolingo days; 116: D143 exemption appeal drafts; 115: D139 keyholder actions (owner, 2026-12-07)
 
 
 class TestParity5Exemptions:
@@ -739,6 +739,18 @@ class TestEverythingAvailableIfTheyChoose:
         assert not runtime.features.is_on(user, "recovery_tasks")
         assert runtime.features.command(user, "recovery tasks on", NOW) in ("Recovery tasks is on again.", "Recovery tasks is on.")
         runtime.cycle()                                                                              # the extra passes run without error
+
+    def test_duolingo_is_wired_and_starts_off(self, w) -> None:
+        """D150 (owner, 2026-12-08: "Make it a feature that is able for other users too")."""
+        t = w.wearer("Alex", "2000002")
+        runtime = w.factory.build(t.id)
+        user = runtime.wearer_user_id
+        assert "duolingo" in [name for name, _ in runtime.extra_ticks] and runtime.application_service.duolingo is not None
+        assert not runtime.features.is_on(user, "duolingo")
+        assert runtime.application_service.duolingo.handle(user, (b"png",), NOW) is None          # off: the picture is an ordinary message
+        runtime.features.command(user, "duolingo on", NOW)
+        assert runtime.features.is_on(user, "duolingo")
+        runtime.cycle()
 
     def test_with_spot_checks_recovery_tasks_and_paper_lines_are_wired(self, w) -> None:
         from types import SimpleNamespace as NS
