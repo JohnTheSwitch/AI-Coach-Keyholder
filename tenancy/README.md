@@ -149,3 +149,9 @@ a wearer on the Chaster channel cannot use the Sleep Score or Duolingo screensho
 
 Operator and platform pieces stay the owner's alone, by design: the tamper and settings watches, the update and model watches, the
 keyholder activity watch, toy control (Intiface runs on his PC).
+
+## Their kinks (D152)
+
+Each wearer's erotic tasks follow their own kink profile and the shared catalogue (`kinks/README.md`), beside the tasks the owner writes
+for them (`custom_tasks/`). The questionnaire is sent once while their profile is empty.
+

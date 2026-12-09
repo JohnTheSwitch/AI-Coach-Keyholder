@@ -168,6 +168,15 @@ GEAR: dict[str, str] = {
     "bondage_harness": "Hidden Desire bondage harness (collar, waist strap, velcro cuffs)",
     "airpods": "AirPods with noise cancellation",          # owner, 2026-11-15 (B5): sensory deprivation
     "leash": "leash",                                       # B6: waiting at the door (clips to the harness waist ring only)
+    # D152 (owner, 2026-12-09): generic pieces other wearers own, for the kink catalogue (kinks/); the owner's own tasks never use them.
+    "wand": "wand vibrator",
+    "clothespins": "clothespins",
+    "straps": "bondage straps",
+    "handcuffs": "handcuffs",
+    "sleeve": "vibrating sleeve",
+    "pup_hood": "pup hood",
+    "butt_plug": "butt plug",
+    "dildo": "dildo",
 }
 DEFAULT_OWNED = frozenset({"airpods", "deep_diver", "bijou_large", "rimfire_s", "dildo_purple", "dildo_big", "rope_cotton", "rope_hemp", "toy_cuffs",
                            "gag"})
@@ -188,6 +197,8 @@ ROLE: dict[str, str] = {
     "rope_hemp": "hemp rope", "toy_cuffs": "fluffy cuffs", "leather_cuffs": "leather cuffs", "padlocks": "small padlocks",
     "blindfold": "blindfold", "collar": "collar", "clamps": "nipple clamps", "gag": "ball gag",
     "bondage_harness": "bondage harness (collar, waist strap, velcro cuffs)", "airpods": "noise-cancelling earphones", "leash": "leash",
+    "wand": "wand vibrator", "clothespins": "clothespins", "straps": "bondage straps", "handcuffs": "handcuffs", "sleeve": "vibrating sleeve",
+    "pup_hood": "pup hood", "butt_plug": "butt plug", "dildo": "dildo",
 }
 NAME_VARIANTS: dict[str, tuple[str, ...]] = {
     "deep_diver": ("gray Satisfyer Deep Diver (vibrating plug)", "gray Satisfyer Deep Diver", "gray Deep Diver", "Satisfyer Deep Diver", "Deep Diver"),
@@ -202,6 +213,10 @@ NAME_VARIANTS: dict[str, tuple[str, ...]] = {
 }
 GEAR_ALIASES.update({role.replace(" ", "_"): key for key, role in ROLE.items() if "(" not in role})
 GEAR_ALIASES.update({"bondage_harness": "bondage_harness", "earphones": "airpods", "vibrator_plug": "deep_diver", "vibrating_butt_plug": "deep_diver"})
+GEAR_ALIASES.update({"magic_wand": "wand", "wand_vibrator": "wand", "clothes_pins": "clothespins", "pegs": "clothespins", "strap": "straps",
+                     "short_straps": "straps", "handcuff": "handcuffs", "metal_handcuffs": "handcuffs", "sleeve_vibrator": "sleeve",
+                     "hood": "pup_hood", "buttplug": "butt_plug", "plug": "butt_plug", "lovense": "deep_diver", "anal_vibrator": "deep_diver",
+                     "vibrating_plug": "deep_diver"})      # D152: the generic words another wearer uses
 
 IMPLIED = {"bondage_harness": frozenset({"collar"})}          # the harness has a collar: collar tasks work with it
 
@@ -831,6 +846,7 @@ class ObedienceTasks:
         # Owner, 2026-11-17: another wearer's erotic tasks are only the ones the owner wrote from their limits and they approved
         # (custom_tasks/); None for the owner, whose catalogue is his own.
         self.custom = None
+        self.kinks = None             # D152: kinks.service.KinkProfile of another wearer: catalogue tasks from their kink profile
         self.trust_domain: str | None = None        # owner, 2026-11-17: the check-in domain a verified task earns in (None: it earns nothing)
         # D136 (owner, 2026-12-06: "from now on Tuesdays no obedience tasks, because I wouldn't have time for that"): weekdays (Monday 0)
         # on which no daily task is planned at all, erotic or workout. Set by the wiring for the owner; empty for anyone else.
@@ -1060,11 +1076,17 @@ class ObedienceTasks:
                                 (self.user_id, since, day.isoformat()))
         recent = {r["catalog_key"] for r in rows}
         yesterday = {r["catalog_key"] for r in rows if r["local_date"] == (day - timedelta(days=1)).isoformat()}
-        fits = [t for t in self.custom.approved() if mode in t.modes and t.needs <= owned and t.key not in yesterday]
+        fits = [Task(t.key, t.text, "erotic", t.needs, t.modes) for t in self.custom.approved()
+                if mode in t.modes and t.needs <= owned and t.key not in yesterday]
+        if self.kinks is not None:                # D152: the shared catalogue, only areas they love or like, their gear, never a rejected one
+            try:
+                fits += [Task(k.key, k.text, "erotic", self.kinks.gear_for(k, owned), k.modes) for k in self.kinks.fitting(owned, mode)
+                         if k.key not in yesterday]
+            except Exception:
+                logger.exception("The kink catalogue could not be read; their own tasks only.")
         if not fits:
             return CUSTOM_FALLBACK
-        task = self._rng.choice([t for t in fits if t.key not in recent] or fits)
-        return Task(task.key, task.text, "erotic", task.needs, task.modes)
+        return self._rng.choice([t for t in fits if t.key not in recent] or fits)
 
     def _avoided(self, day: date) -> tuple[set[str], frozenset]:
         """(task keys, their parts) he avoided in the AVOID_DAYS before `day`: postponed ("someone's around") or failed. Never the health or

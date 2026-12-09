@@ -1091,12 +1091,14 @@ def _tenant_custom_tasks(args, services, out, now) -> int:
         print("No such tenant (your own tasks are the built-in catalogue).", file=out)
         return 3
     path = resolve_db_path(tenant, services.tenant_dir)
-    if not path.exists() or not tenant.discord_id:
+    if not path.exists() or not (tenant.discord_id or tenant.chaster_account_id):
         print("That tenant has no database yet.", file=out)
         return 3
     core = CoreDatabase(path)
+    # D152: a wearer who joined over Chaster has a Chaster identity only (before, they were refused here).
+    channel, external = ("discord", tenant.discord_id) if tenant.discord_id else ("chaster", tenant.chaster_account_id)
     with core.transaction() as tx:
-        row = tx.fetch_one("SELECT user_account_id FROM user_channel_identities WHERE channel = 'discord' AND external_id = ?", (tenant.discord_id,))
+        row = tx.fetch_one("SELECT user_account_id FROM user_channel_identities WHERE channel = ? AND external_id = ?", (channel, external))
     if row is None:
         print("That wearer has not written to the bot yet.", file=out)
         return 3
@@ -1107,6 +1109,12 @@ def _tenant_custom_tasks(args, services, out, now) -> int:
         with core.transaction() as tx:
             gear = [r["gear"] for r in tx.fetch_all("SELECT gear FROM obedience_gear WHERE user_id = ? AND owned = 1", (custom.user_id,))]
         print("gear: " + (", ".join(f"{g} ({ROLE.get(g, g)})" for g in sorted(gear)) or "(none)"), file=out)
+        from kinks.catalogue import AREAS
+        from kinks.service import LEVELS, get_kink_profile
+        profile = get_kink_profile(core, custom.user_id)           # D152
+        for level in LEVELS:
+            names = [AREAS[a][0] for a in AREAS if profile.get(a) == level]
+            print(f"kinks {level}: {', '.join(names) or '-'}", file=out)
         for t in custom.tasks():
             print(f"  {t.number}. [{t.status}]{' temptation:' if t.kind == 'temptation' else ''} {t.text}", file=out)
         with core.transaction() as tx:

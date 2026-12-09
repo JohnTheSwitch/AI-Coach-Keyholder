@@ -126,6 +126,7 @@ class TenantRuntime:
     extra_ticks: list = field(default_factory=list)
     lock_source: object | None = None                 # system.managed_lock_source.ManagedLockObservationSource of THIS tenant's paired lock
     schedule: object | None = None                    # schedule_settings.service.ScheduleSettings of THIS wearer (D151)
+    kinks: object | None = None                       # kinks.service.KinkProfile of THIS wearer (D152)
 
     def handle_message(self, incoming: IncomingMessage) -> OutgoingMessage:
         """The tenant's own application entry (the Discord routing of E3 calls it). It never sees another tenant's data."""
@@ -642,8 +643,25 @@ class TenantFactory:
         from custom_tasks.service import CustomTasks
         custom = CustomTasks(core, user_id=runtime.wearer_user_id)
         runtime.custom_tasks = custom
-        service.custom_tasks_command = custom.command
-        runtime.features.unavailable["erotic_tasks"] = custom.not_yet
+        # D152 (owner, 2026-12-09: "highly adaptable to different people's kinks"): their kink profile and the shared catalogue beside the
+        # tasks the owner writes for them; asked once while the profile is empty.
+        from kinks.service import KinkProfile
+        from obedience.service import effective
+
+        def owned_gear(rt=runtime):
+            return effective(rt.obedience.owned_gear()) if rt.obedience is not None else frozenset()
+
+        kinks = KinkProfile(core, user_id=runtime.wearer_user_id, owned=owned_gear)
+        runtime.kinks = kinks
+        service.custom_tasks_command = lambda user_id, text, now, c=custom.command, k=kinks.command: c(user_id, text, now) or k(user_id, text, now)
+
+        def erotic_not_yet(user_id=None, c=custom, k=kinks):
+            if c.not_yet(user_id) is None or k.not_ready() is None:
+                return None
+            return f"Erotic tasks aren't available for you yet. {k.not_ready()} Your keyholder can also write tasks for you (`tasks`)."
+
+        runtime.features.unavailable["erotic_tasks"] = erotic_not_yet
+        runtime.extra_ticks.append(("kink questionnaire", kinks.ask_tick))
         runtime.features.unavailable["workouts"] = custom.plan_not_yet
         runtime.features.unavailable["temptations"] = custom.temptation_not_yet
         from advanced_mode.repository import AdvancedModeAdministration       # owner, 2026-11-16: a new wearer starts at Beginner
@@ -662,6 +680,7 @@ class TenantFactory:
         obedience.default_owned = frozenset()
         obedience.generic_names = True                    # leak audit: pieces by role, and the wearer's own names in task texts
         obedience.custom = custom                         # only their own approved tasks, never the owner's catalogue
+        obedience.kinks = runtime.kinks                   # D152: and the shared catalogue, from their kink profile
         runtime.obedience = obedience
         from system.plans_wiring import wire_plans        # owner, 2026-11-29: "I have plans" for every wearer
         wire_plans(obedience, core, service, getattr(getattr(runtime, "wiring", None), "daily", None))

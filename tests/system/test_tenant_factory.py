@@ -100,7 +100,7 @@ class TestFactory:
         runtime = w.factory.build(t.id)
         assert runtime.db_path == w.platform.tenant_dir / f"{t.id}.sqlite" and runtime.db_path.exists()
         with runtime.core.transaction() as tx:
-            assert tx.fetch_one("SELECT MAX(version) AS v FROM schema_version")["v"] == 118
+            assert tx.fetch_one("SELECT MAX(version) AS v FROM schema_version")["v"] == 119
             identity = tx.fetch_one("SELECT user_account_id FROM user_channel_identities WHERE channel = 'discord' AND external_id = '2000002'")
         assert identity["user_account_id"] == runtime.wearer_user_id
 
@@ -466,7 +466,7 @@ class TestImportBoundaries:
         assert offenders == []
 
     def test_the_main_database_schema_is_unchanged_by_phase_e2(self) -> None:
-        assert max(int(p.name.split("_")[0]) for p in (ROOT / "database" / "migrations").glob("*.sql")) == 118   # 118: D151 week settings; 117: D148 Duolingo days; 116: D143 exemption appeal drafts; 115: D139 keyholder actions (owner, 2026-12-07)
+        assert max(int(p.name.split("_")[0]) for p in (ROOT / "database" / "migrations").glob("*.sql")) == 119   # 119: D152 kink profile; 118: D151 week settings; 117: D148 Duolingo days; 116: D143 exemption appeal drafts; 115: D139 keyholder actions (owner, 2026-12-07)
 
 
 class TestParity5Exemptions:
@@ -879,3 +879,20 @@ class TestD151ClaudeReviewAcrossWearers:
         assert f"sig-9 of {t.id}: confirmed" in out.getvalue()
         args = NS(owner_id=OWNER, signal_id="sig-9", confirm=True, reject=False, reason="mine", yes=True, tenant="tenant_404")
         assert cli.run_tamper_review(args, out=io.StringIO(), now=lambda: NOW, sources=sources) == 3
+
+
+class TestD152KinkProfile:
+    """D152 (owner, 2026-12-09: "highly adaptable to different people's kinks")."""
+
+    def test_their_profile_makes_erotic_tasks_available_and_is_asked_once(self, w) -> None:
+        t = w.wearer("Alex", "2000002")
+        runtime = w.factory.build(t.id)
+        user, service = runtime.wearer_user_id, runtime.application_service
+        assert runtime.kinks is not None and "kink questionnaire" in [n for n, _ in runtime.extra_ticks]
+        assert "Rate the kink areas first" in runtime.features.command(user, "erotic tasks on", NOW)
+        assert runtime.kinks.ask_tick(NOW) is True and runtime.kinks.ask_tick(NOW) is False
+        assert service.custom_tasks_command(user, "kinks love discipline", NOW).startswith("Done.")
+        assert runtime.features.command(user, "erotic tasks on", NOW) in ("Erotic tasks is on again.", "Erotic tasks is on.")
+        assert "Tasks that fit you now" in service.custom_tasks_command(user, "kink tasks", NOW)
+        with w.main.transaction() as tx:                                                       # never the owner's database
+            assert tx.fetch_one("SELECT COUNT(*) AS n FROM kink_profile")["n"] == 0

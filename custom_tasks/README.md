@@ -39,3 +39,8 @@ Tables `wearer_limits` and `custom_tasks` (migration 093), written only here. Ev
   "upper": "saturday", "short": ["tuesday", "friday"]}` (one or two short-session days; with two they are asked on the first which one,
   no answer means the second). Left out, the owner's days apply.
 
+## Beside the kink catalogue (D152)
+
+Their daily task also draws from the shared catalogue for the kink areas they love or like (`kinks/`); `erotic tasks on` waits until a
+task here is approved or a catalogue task fits. `tenants limits` shows their kink profile too, and works for a wearer who joined over Chaster.
+
