@@ -99,3 +99,15 @@ short leg session and Thursday its own short upper-body one, both optional every
 kind (a plan without it keeps the one-a-week short session). A make-up takes only a short day of its own kind ("Same split"): a missed leg day
 comes back on Monday, a missed upper day on Thursday. The Sunday week bonus (`system/daily_evaluation.py::_week_complete`) needs every full
 session plus at least one short one; skipping a short session costs nothing else.
+
+## Another wearer's plan, end to end (D172, 2026-12-10)
+
+- **Units:** `lb` and `lb/hand` beside kilograms, `band` (no weight) and `min` (the reps are minutes; rest `-` shows none). A step of 0 means there is no heavier weight: at the top of the
+  range they are told to make it harder. `Plan.mass` is the unit of weight added to body weight.
+- **The answer to the plan** (`custom_tasks/service.py` `plan_buttons`, `system/wearer_everyday.py` `_about_the_plan`): the whole plan arrives with three answers, also understood in their
+  own words while it waits (`about_the_plan`). Yes approves it and switches the workouts on. "Change something" takes their next words (`TrainingInterview.want_change`, migration 125)
+  and tells the keyholder; `tenants limits` shows them, and a new `tenants training-propose` sends the next version.
+- **When:** `Ports.workout_time` lets their session come any time outside quiet hours, so it is there in the morning and due by the end of the day, also on a work day and while somebody is
+  home. The owner's own sessions still come at the start of his free time.
+- **Reporting without commands:** `entries_in_words` finds the plan's exercises and their sets in an ordinary message, `log_in_words` keeps them (a weight they leave out is the plan's), and
+  "done" beside them closes the session (`says_session_done`). `log ...` still works.

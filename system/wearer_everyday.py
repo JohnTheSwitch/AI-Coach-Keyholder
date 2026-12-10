@@ -27,12 +27,13 @@ from infrastructure.decision_log import decision
 from infrastructure.pass_errors import log_fallback
 from infrastructure.text import plain_text
 from schedule_settings.alone import DAY_NAMES
+from custom_tasks.service import plan_buttons
 from system.gear_talk import mentioned
 from system.seal_check import wants_seal_check
 from system.wearer_rules import rule_answer, rule_question
 from system.wearer_intent import may_be_a_request
 from system.wearer_words import gym_from_words
-from system.wearer_requests import (AloneWords, alone_from_words, hours_alone, safeword, says_back, never_again, says_done, says_not_alone, switch_request, wants_a_task, wants_to_stop,
+from system.wearer_requests import (AloneWords, alone_from_words, hours_alone, safeword, says_back, never_again, says_done, says_session_done, about_the_plan, says_not_alone, switch_request, wants_a_task, wants_to_stop,
                                     work_hours_from_words)
 
 logger = logging.getLogger("ai_coach_keyholder.system.wearer_everyday")
@@ -103,12 +104,14 @@ class Everyday:
         self.obedience = None                    # obedience.service.ObedienceTasks, once it runs
         self.exemptions = None                   # exemptions.service.ExemptionService
         self._asked_at: datetime | None = None   # when they were last asked when they are alone
+        self.start_workouts: Callable[[datetime], object] | None = None      # D172: the `workouts` switch, after their yes to the plan
         self.set_tasks: Callable[[bool, datetime], object] | None = None     # writes the `erotic tasks` switch after the answer about the photos
         self.photos: Callable[[], bool] = lambda: True                       # D162: False when their tasks need no photo: nothing to agree to
         self.rules: Callable[[], object] | None = None                       # `()` -> system.wearer_rules.RuleFacts
         self.release_status: Callable[[str, str, datetime], object] | None = None
         self.meaning: Callable[[str], str | None] | None = None              # D164: text -> a label of system/wearer_intent.py; None: no model
         self.let_out: Callable[[datetime], object] | None = None             # D164: the ways to be let out, when they ask in unusual words
+        self.custom = None                       # D172: custom_tasks.service.CustomTasks, for their training plan
         self.interview = None                    # D170: custom_tasks/training_interview.py TrainingInterview
         self.seal = None                         # D168: system/seal_check.py SealCheck
         self.gear = None                         # D165: system/gear_talk.py GearTalk, asks whether gear they mention goes on their list
@@ -133,6 +136,8 @@ class Everyday:
 
     def command(self, user_id: str, text: str, now: datetime) -> str | None:
         """The exact feature and schedule commands; erotic tasks start only after the answer about who sees the photos."""
+        if user_id == self._user and self.custom is not None and " ".join((text or "").lower().split()) == "workouts on" and (waiting := self.custom.waiting_plan()) is not None:
+            return OutgoingMessage(text=self.custom.command(user_id, "training plan", now), actions=plan_buttons(waiting))
         if (user_id == self._user and self.interview is not None and " ".join((text or "").lower().split()) == "workouts on" and not self._on("workouts")
                 and (asked := self.interview.start(now)) is not None):
             return asked
@@ -154,6 +159,8 @@ class Everyday:
         """The two buttons under that question (typed as 1 or 2 in Chaster), and under "is that what you mean?" (D164)."""
         if action in ("gear_yes", "gear_no") and self.gear is not None:
             return self.gear.press(user_id=user_id, row_id=row_id, action=action, now=now)
+        if user_id == self._user and action in ("plan_yes", "plan_change", "plan_no") and self.custom is not None:
+            return self._about_the_plan(action, now) if str(self.custom.waiting_plan()) == row_id else "That plan isn't waiting any more. `training plan` shows yours."
         if user_id == self._user and action == "training_no" and self.interview is not None:
             return self.interview.decline(now)
         if user_id == self._user and action.startswith("seal_") and self.seal is not None:
@@ -283,6 +290,10 @@ class Everyday:
             return self.command(user_id, f"{switch[0]} {switch[1]}", now)
         if wants_a_task(text):
             return self._a_task(user_id, now)
+        if self.custom is not None and self.custom.waiting_plan() is not None and (answer := about_the_plan(text)) is not None:
+            return self._about_the_plan(answer, now, text)
+        if (sets := self._sets(user_id, text, now)) is not None:
+            return sets
         if self.obedience is not None and not self.photos() and says_done(text) and (task := self.obedience.open_task()) is not None:
             return self.obedience.press(user_id=user_id, row_id=task["id"], action="done", now=now)
         if never_again(text) and (gone := self._never_again(now)) is not None:
@@ -295,6 +306,33 @@ class Everyday:
         if answered is not None:
             return answered
         return self._own.command(user_id, text, now) if self._own is not None else None
+
+    def _about_the_plan(self, action: str, now: datetime, text: str = "") -> str:
+        """D172: the answer to the training plan they were sent. Yes also starts the workouts: that is what they said yes to."""
+        if action == "plan_yes":
+            self.custom.decide_plan(True, now)
+            if self.start_workouts is not None:
+                self.start_workouts(now)
+            return ("Good. It's your plan now. On a training day I send you the session in the morning, and you do it when it suits you that day. Tell me when you've done it, and what you "
+                    "managed. Something hurts? Stop and tell me; that never counts against you.")
+        self.custom.decide_plan(False, now)
+        if self.interview is None:
+            return "Then that plan is gone."
+        return self.interview.change_in_words(text, now) if action == "plan_change" else self.interview.decline(now)
+
+    def _sets(self, user_id: str, text: str, now: datetime) -> str | None:
+        """D172: "Done. Goblet squats 20 lb 12, 10, 10": the sets are kept, and the session that is out counts as done when they say so."""
+        training = getattr(self.obedience, "training", None) if self.obedience is not None else None
+        said = training.log_in_words(user_id, text, now) if training is not None and self._on("workouts") else None
+        if said is None:
+            return None
+        task = self.obedience.open_task()
+        if task is None or not str(task.get("catalog_key") or "").startswith("training:") or self.photos():
+            return said
+        if not says_session_done(text):
+            return f"{said}\nTell me when the whole session is done."
+        done = self.obedience.press(user_id=user_id, row_id=task["id"], action="done", now=now)
+        return f"{getattr(done, 'text', done)}\n{said}"
 
     def _company(self, now: datetime) -> str | None:
         """D163: somebody is home. The rest of today counts as not alone, and the task that is asked about or out comes off. None when none is."""

@@ -76,6 +76,33 @@ def says_done(text: str) -> bool:
     return any(_DONE.fullmatch(part) is not None and _DONE_IN_PASSING.fullmatch(part) is not None for part in said)
 
 
+_SESSION_DONE = re.compile(rf"(?<!not )(?<!almost )(?<!nearly )(?<!half )\b(?:{_DONE_WORD}|that's it|that was it|i did (?:it|them|all|everything|my (?:workout|session|training)))\b")
+
+
+def says_session_done(text: str) -> bool:
+    """D172: beside the sets they name, they say the training session is over ("Done. Push-ups 10, 9, 8")."""
+    return isinstance(text, str) and _SESSION_DONE.search(" ".join(plain_text(text).split())) is not None
+
+
+_PLAN_YES = re.compile(r"\b(?:start (?:with )?(?:it|the plan|the training plan|with the plan)|i (?:approve|accept) (?:it|the (?:training )?plan)|approve the (?:training )?plan|yes,? to the (?:training )?plan|"
+                       r"(?:the |this |that )?(?:training )?plan (?:is|looks|sounds|seems) (?:really |very |so )?(?:good|great|fine|perfect|ok|okay|right|amazing|doable)|(?:i )?(?:like|love) the (?:training )?plan|let's (?:do|start) (?:it|the plan))\b")
+_PLAN_BUT = re.compile(r"\b(?:but|except|however|could (?:you|we)|can (?:you|we)|change|different|instead|too (?:much|long|hard|many|easy)|rather|not)\b")
+_PLAN_NO = re.compile(r"\b(?:i don't want (?:the|this|that|a) (?:training )?plan|no (?:training )?plan (?:for me|please))\b")
+_ABOUT_PLAN = re.compile(r"\b(?:training )?plan\b")
+
+
+def about_the_plan(text: str) -> str | None:
+    """D172: what a message says about the training plan that waits for their answer: plan_yes, plan_change, plan_no, or None."""
+    if not isinstance(text, str) or len(text) > 400:
+        return None
+    folded = " ".join(plain_text(text).split())
+    if _PLAN_NO.search(folded) is not None:
+        return "plan_no"
+    if _PLAN_BUT.search(folded) is not None:
+        return "plan_change" if _ABOUT_PLAN.search(folded) is not None else None
+    return "plan_yes" if _PLAN_YES.search(folded) is not None else None
+
+
 _NEVER_AGAIN = re.compile(r"\b(?:don't|do not|never|please don't|stop)\b[^.!?]{0,30}\b(?:give|giving|send|sending|set|setting)\b[^.!?]{0,20}\b(?:it|that|this|that one|this one|those|that task|this task|"
                           r"that kind of task|this kind of task)\b[^.!?]{0,20}\b(?:again|any ?more)\b|\bnever (?:that|this) (?:one|task) again\b|\bnot that (?:one|task) again\b")
 

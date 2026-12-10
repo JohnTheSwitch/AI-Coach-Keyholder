@@ -96,7 +96,9 @@ ALIASES: dict[str, str] = {
 
 SESSION_KEYS = ("legs_a", "legs_a_short", "legs_b", "legs_b_short", "upper", "upper_short")
 DAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
-UNITS = ("kg", "kg/hand", "plates", "bw")
+# D172 (2026-12-10): "lb" and "lb/hand" for a wearer who counts in pounds, "band" for an exercise band, "min" for cardio (the reps are minutes).
+UNITS = ("kg", "kg/hand", "lb", "lb/hand", "plates", "bw", "band", "min")
+NO_LOAD = frozenset({"bw", "band", "min"})
 
 
 @dataclass(frozen=True)
@@ -116,6 +118,11 @@ class Plan:
     # week, and a make-up there must be of the same kind. Empty: the one-a-week short session on `short_days` as before.
     short_kinds: tuple = ()
 
+    @property
+    def mass(self) -> str:
+        """The unit of a weight added to body weight."""
+        return "lb" if any(e.unit.startswith("lb") for e in self.exercises.values()) else "kg"
+
 
 # Owner, 2026-12-01 ("I think the sessions built rn are good, I just need to change when to do them"): Tuesday and Wednesday are his
 # longest days, Monday to Thursday he is short of sleep, Sunday is dance school, Saturday is his first free day (and often a date in the
@@ -127,6 +134,11 @@ class Plan:
 # one, both optional every week (a short leg session the day before Friday's legs would be legs two days running).
 OWNER_PLAN = Plan(EXERCISES, SESSIONS, WARM_UP, ALIASES, return_squat=95.0, harder_bw="slower, or the vest",
                   legs_day=4, upper_day=6, short_days=(0, 3), busy_days=(1, 2, 5), short_kinds=((0, "legs"), (3, "upper")))
+
+
+def short_name(ex: Exercise) -> str:
+    """"Treadmill" of "Treadmill, brisk walk", as they would say it."""
+    return ex.name.split("(")[0].split(",")[0].strip()
 
 
 def plan_from_json(data: dict) -> Plan:
@@ -149,7 +161,7 @@ def plan_from_json(data: dict) -> Plan:
         if not (1 <= ex.sets <= 10 and 1 <= ex.low <= ex.high <= 100 and ex.start >= 0 and ex.step >= 0):
             raise ValueError(f"{ex.key}: sets, reps, start or step out of range")
         exercises[ex.key] = ex
-        for word in (ex.key, ex.key.replace("_", " "), ex.name.lower(), *(e.get("aliases") or [])):
+        for word in (ex.key, ex.key.replace("_", " "), ex.name.lower(), short_name(ex).lower(), *(e.get("aliases") or [])):
             aliases[str(word).lower()] = ex.key
     if not exercises:
         raise ValueError("the plan has no exercises")
@@ -185,13 +197,21 @@ def _day(name) -> int:
     raise ValueError(f"unknown day '{name}' (use monday ... sunday)")
 
 
-def _load(ex: Exercise, load: float) -> str:
-    return {"kg": f"{load:g} kg", "kg/hand": f"{load:g} kg per hand", "plates": f"{load:g} large plates",
-            "bw": f"body weight + {load:g} kg" if load > 0 else "body weight"}[ex.unit]
+def _load(ex: Exercise, load: float, mass: str = "kg") -> str:
+    return {"kg": f"{load:g} kg", "kg/hand": f"{load:g} kg per hand", "lb": f"{load:g} lb", "lb/hand": f"{load:g} lb per hand", "plates": f"{load:g} large plates",
+            "band": "with a band", "min": "", "bw": f"body weight + {load:g} {mass}" if load > 0 else "body weight"}[ex.unit]
 
 
-def plan_summary(plan: Plan) -> str:
-    """The plan as the wearer reads it before approving."""
+def sets_text(ex: Exercise, sets: int, load: str) -> str:
+    """"3 x 8-12, 20 lb per hand", or "20-30 min" for cardio."""
+    if ex.unit == "min":
+        span = f"{ex.low} min" if ex.low == ex.high else f"{ex.low}-{ex.high} min"
+        return span if sets == 1 else f"{sets} x {span}"
+    return f"{sets} x {ex.low}-{ex.high}, {load}"
+
+
+def plan_summary(plan: Plan, *, photos: bool = True) -> str:
+    """The plan as the wearer reads it before approving. `photos`: False for a wearer whose tasks need no photo (D162)."""
     kinds = dict(plan.short_kinds)
     short = ("Optional short sessions: " + ", ".join(f"{DAY_NAMES[d]} {'legs' if k == 'legs' else 'upper body'}" for d, k in sorted(kinds.items()))
              + " (each can be skipped; the week bonus needs one of them)" if kinds else
@@ -199,7 +219,8 @@ def plan_summary(plan: Plan) -> str:
              f"{DAY_NAMES[plan.short_days[0]]}; skipping it costs nothing)" if len(plan.short_days) == 2 else
              f"One short session on {DAY_NAMES[plan.short_days[0]]} (skipping it costs nothing)")
     lines = [f"{DAY_NAMES[plan.legs_day]}: the full leg day (A and B alternate). {DAY_NAMES[plan.upper_day]}: the full upper-body day. "
-             f"{short}. Full sessions are mandatory. Proof in Chaster after each: " + plan.proof]
+             f"{short}. " + ("Full sessions are mandatory. Proof in Chaster after each: " + plan.proof if photos else
+                                "A full session counts like a task: missing it without a reason is a miss. When you've done one, tell me; no photo.")]
     for key in SESSION_KEYS:
         title, keys = plan.sessions[key]
         lines.append(f"**{title}**")
@@ -207,5 +228,7 @@ def plan_summary(plan: Plan) -> str:
             lines.append(plan.warm_up[key])
         for k in keys:
             ex = plan.exercises[k]
-            lines.append(f"- {ex.name}: {ex.sets} x {ex.low}-{ex.high}, start {_load(ex, ex.start)}, rest {ex.rest}" + (f" ({ex.note})" if ex.note else ""))
+            start = _load(ex, ex.start, plan.mass)
+            lines.append(f"- {ex.name}: {sets_text(ex, ex.sets, start if ex.unit in ('bw', 'band') and not photos else f'start {start}')}"
+                         + (f", rest {ex.rest}" if ex.rest and ex.rest != "-" else "") + (f" ({ex.note})" if ex.note else ""))
     return "\n".join(lines)

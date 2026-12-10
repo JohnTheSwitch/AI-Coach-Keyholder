@@ -1148,6 +1148,8 @@ def _tenant_custom_tasks(args, services, out, now) -> int:
         return 0
     if args.tenant_command == "training-propose":
         import json
+        from obedience.service import task_photos_on
+        custom.photos = lambda: task_photos_on(core, custom.user_id)              # D172: the plan they read says how a session is reported
         try:
             with open(args.file, encoding="utf-8") as fh:
                 data = json.load(fh)

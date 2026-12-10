@@ -648,6 +648,9 @@ class Ports:
     training_tick: Callable[[datetime], None] | None = None  # Q4c: the Monday question about the short session
     feature_on: Callable[[str], bool] = lambda feature: True   # owner, 2026-11-16 (features/): "workouts", "erotic_tasks"
     midnight: Callable[[date], datetime] | None = None     # the end of a local day (owner, 2026-11-23: a toy pause moves a deadline up to it)
+    # D172: when another wearer's training session may be given: any time outside quiet hours, so it comes in the morning and the day is theirs to
+    # place it; None (the owner): free_time.
+    workout_time: Callable[[datetime], bool] | None = None
     task_time: Callable[[datetime], bool] | None = None    # D161: when the daily task may come (the hours a wearer is alone); None: free_time
     alone_until: Callable[[datetime], datetime | None] = lambda at: None   # D163: the end of the hours they are alone, while they are; else None
     only_alone: Callable[[datetime], bool] = lambda at: False     # D163: tasks only while alone, so "not alone" means no task instead of a discreet one
@@ -937,13 +940,15 @@ class ObedienceTasks:
 
     def _plan(self, now: datetime, *, training_only: bool = False) -> None:
         day = self._ports.today(now)
-        if (self._row_for(day) is not None or self._ports.paused(now) or not self._ports.free_time(now)
-                or day.weekday() in self.task_free_weekdays):
-            return
-        moments = self._moments(now, self._ports.free_time)
-        if not moments:
+        if self._row_for(day) is not None or self._ports.paused(now) or day.weekday() in self.task_free_weekdays:
             return
         workouts_on, erotic_on = self._ports.feature_on("workouts"), self._ports.feature_on("erotic_tasks")
+        early = workouts_on and self._ports.workout_time is not None and self._ports.workout_time(now) and self._training_today(day)
+        if not early and not self._ports.free_time(now):
+            return
+        moments = self._moments(now, self._ports.workout_time if early else self._ports.free_time)
+        if not moments:
+            return
         training = self._ports.training(day) if self._ports.training is not None and workouts_on else None
         if training is None and (training_only or not erotic_on):
             return                                  # owner, 2026-11-16 (features/): erotic tasks off and no training session today
@@ -966,6 +971,19 @@ class ObedienceTasks:
 
         apply_transition(self._core, write=write)
         decision("obedience", "Today's obedience task was planned.", day=day.isoformat(), task=task.key, planned_at=_iso(planned))
+
+    def _training_today(self, day: date) -> bool:
+        """Read-only (D172): the plan has a session that day."""
+        plan = getattr(self, "training", None)
+        try:
+            return plan is not None and plan.is_training_day(day)
+        except Exception:
+            logger.exception("Whether today is a training day could not be read; the session comes in free time.")
+            return False
+
+    def _fits(self, row: dict) -> Callable[[datetime], bool]:
+        """When this task may be out: a training session of another wearer the whole day, anything else in free time."""
+        return self._ports.workout_time if row.get("details") and self._ports.workout_time is not None else self._ports.free_time
 
     def _moments(self, now: datetime, fits: Callable[[datetime], bool]) -> list[datetime]:
         """Today's moments, 15 minutes apart, at which a task may come with its photo hour still inside."""
@@ -1391,7 +1409,7 @@ class ObedienceTasks:
                 self._ports.raise_failure(row, "unanswered", now)
                 decision("obedience", "The alone question was still unanswered at midnight: a missed task.", day=row["local_date"])
             return False
-        if (self._ports.today(now).isoformat() != row["local_date"] or (not anytime and not asked and not self._ports.free_time(now + PHOTO_DEADLINE))
+        if (self._ports.today(now).isoformat() != row["local_date"] or (not anytime and not asked and not self._fits(row)(now + PHOTO_DEADLINE))
                 or self._ports.paused(now)):
             if self._close(row, "skipped", "no_free_slot", now) and not self._ports.paused(now):   # the free time is over: no task today, no consequence
                 self._tell_moved(row, "no free time was left", now)
@@ -1444,12 +1462,13 @@ class ObedienceTasks:
         deadline = now + PHOTO_DEADLINE + timedelta(minutes=task_minutes(text))   # owner, 2026-11-16 (A0): the task's own time + 1 hour
         if row.get("details"):                                          # a training session: the log photo is due by the end of free time
             at = now + PHOTO_DEADLINE
-            while self._ports.today(at + PLAN_STEP).isoformat() == row["local_date"] and self._ports.free_time(at + PLAN_STEP):
+            fits = self._fits(row)
+            while self._ports.today(at + PLAN_STEP).isoformat() == row["local_date"] and fits(at + PLAN_STEP):
                 at += PLAN_STEP
             if self._ports.task_time is not None:                       # D161: free time may have a gap (alone by day, the work day's end later)
                 later = at + PLAN_STEP
                 while self._ports.today(later).isoformat() == row["local_date"]:
-                    at, later = (later if self._ports.free_time(later) else at), later + PLAN_STEP
+                    at, later = (later if fits(later) else at), later + PLAN_STEP
             deadline = at
         alone_until = self._ports.alone_until(now) if mode == ALONE and not row.get("details") else None
         if alone_until is not None:

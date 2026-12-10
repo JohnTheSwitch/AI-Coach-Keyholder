@@ -619,7 +619,12 @@ class TenantFactory:
     def _training_interview(self, runtime, core: CoreDatabase, day) -> None:
         """D170 (owner, 2026-12-10): what their training plan needs to know, asked by the bot in ordinary words."""
         custom, obedience, kinks = runtime.custom_tasks, runtime.obedience, runtime.kinks
-        if custom is None or obedience is None or kinks is None:
+        if custom is None:
+            return
+        day.custom = custom                                   # D172: their answer to the plan, in words or with a button
+        day.start_workouts = lambda at: runtime.features.set(runtime.wearer_user_id, "workouts", True, at)
+        custom.photos = lambda: runtime.proof_checks is None or runtime.proof_checks.photos()
+        if obedience is None or kinks is None:
             return
         from custom_tasks.training_interview import PROMPT, TrainingInterview
         from kinks.service import get_kink_profile

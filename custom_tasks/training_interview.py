@@ -35,6 +35,7 @@ logger = logging.getLogger("ai_coach_keyholder.custom_tasks.training_interview")
 
 OPEN_FOR = timedelta(days=14)
 MAX_ANSWERS = 6000
+CHANGE_WITHIN = timedelta(hours=3)
 
 _TOPICS: dict[str, tuple[str, re.Pattern]] = {
     "equipment": ("what equipment you have, and how heavy your weights are", re.compile(
@@ -74,10 +75,20 @@ def topics_in(text: str) -> list[str]:
 
 
 def get_training_answers(core: CoreDatabase, user_id: str) -> dict | None:
-    """Read-only: {"asked_at", "answers", "answered_at", "declined_at"}, or None when they were never asked."""
+    """Read-only: {"asked_at", "answers", "answered_at", "declined_at", "change_asked_at"}, or None when they were never asked."""
     with core.transaction() as tx:
-        row = tx.fetch_one("SELECT asked_at, answers, answered_at, declined_at FROM training_interviews WHERE user_id = ?", (user_id,))
+        row = tx.fetch_one("SELECT asked_at, answers, answered_at, declined_at, change_asked_at FROM training_interviews WHERE user_id = ?", (user_id,))
     return dict(row) if row is not None else None
+
+
+_SAYS_NOTHING = frozenset(("a an the this that it its i i'd i'm we you he my your our me is are be was looks look sounds seems good great fine ok okay nice perfect very really so but except however and or to in "
+                           "of for with about on can could would should will do does don't not want like need have rather please sir miss maam ma'am thank thanks change changed changes changing "
+                           "different something some things thing anything bit little few instead training plan workout workouts yes no maybe make see").split())
+
+
+def says_what(text: str) -> bool:
+    """D172: the message names what should be different in the plan, not only that something should."""
+    return len([w for w in re.findall(r"[a-z0-9']+", text.lower().replace("’", "'")) if w not in _SAYS_NOTHING]) >= 2
 
 
 class TrainingInterview:
@@ -145,7 +156,11 @@ class TrainingInterview:
         if user_id != self._user or not isinstance(text, str) or len(text) > 3000:
             return None
         row = get_training_answers(self._core, self._user)
-        if row is None or row["declined_at"] is not None or now - parse_iso(row["asked_at"]) > OPEN_FOR or self._has_plan():
+        if row is None or row["declined_at"] is not None or self._has_plan():
+            return None
+        if row["change_asked_at"] is not None and now - parse_iso(row["change_asked_at"]) <= CHANGE_WITHIN and len(text.split()) >= 2:
+            return self._change(row, text, now)
+        if now - parse_iso(row["asked_at"]) > OPEN_FOR:
             return None
         if _NO_PLAN.fullmatch(_folded(text)) is not None:
             return self.decline(now)
@@ -168,6 +183,38 @@ class TrainingInterview:
             return ("Noted, thank you. What I'd still like to know, if you haven't told me yet:\n" + "\n".join(f"- {m}" for m in missing)) if first or len(missing) <= 2 else "Noted, thank you."
         return ("That's everything I need. Your plan gets written from it, and I send it to you to read. Nothing starts before you say yes." if first or topics_in(row["answers"]) != list(_TOPICS) else
                 "Noted, I've added it.")
+
+    def want_change(self, now: datetime) -> str:
+        """D172: they read the plan and want something different; their next words say what."""
+        self._open_for_change(now)
+        return "Tell me what should be different: other days, shorter or longer, easier or harder, an exercise you don't like. In your own words."
+
+    def change_in_words(self, text: str, now: datetime) -> str:
+        """D172: "The plan looks good but can we skip Saturdays?": they said what already, so nothing is asked again."""
+        if not says_what(text):
+            return self.want_change(now)
+        self._open_for_change(now)
+        return self._change(get_training_answers(self._core, self._user), text, now)
+
+    def _open_for_change(self, now: datetime) -> None:
+        def write(tx: Transaction, _s: object) -> None:
+            tx.execute("INSERT INTO training_interviews (user_id, asked_at, change_asked_at) VALUES (?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET asked_at = excluded.asked_at, "
+                       "change_asked_at = excluded.change_asked_at, declined_at = NULL", (self._user, _iso(now), _iso(now)))
+            self._event(tx, "training_change_wanted", now)
+
+        apply_transition(self._core, write=write)
+
+    def _change(self, row: dict, text: str, now: datetime) -> str:
+        kept = f"{row['answers']}\nWants changed: {text.strip()}".strip()[-MAX_ANSWERS:]
+
+        def write(tx: Transaction, _s: object) -> None:
+            tx.execute("UPDATE training_interviews SET answers = ?, answered_at = ?, change_asked_at = NULL WHERE user_id = ?", (kept, _iso(now), self._user))
+            self._event(tx, "training_answered", now, topics=["change"])
+
+        apply_transition(self._core, write=write)
+        decision("training", "The wearer said what should be different in their training plan.")
+        self._say(f"training:change:{_iso(now)}", "They want something changed in their training plan. Claude can read what and write it again.")
+        return "Noted. I have it changed and send you the new plan. Nothing starts before you say yes to it."
 
     def _is_answer(self, text: str, found: list[str]) -> bool:
         if self._meaning is not None:

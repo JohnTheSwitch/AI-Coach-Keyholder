@@ -121,14 +121,14 @@ def test_their_training_plan_is_given_only_after_they_approve_it(tmp_path) -> No
     assert plan.day_task(saturday) is None and custom.plan_not_yet() is not None                 # no plan: no session at all
     assert plan.log(U, "log squat 100 4x8", NOW) is None and plan.extra(U, "extra training", NOW) is None
     custom.propose_plan(PLAN, NOW)
-    assert any("`training plan`" in t for t in _notices(w))
+    assert any("Your training plan is ready" in t and "Goblet squat" in t for t in _notices(w))
     shown = custom.command(U, "training plan", NOW)
     assert "waiting for your decision" in shown and "Goblet squat: 3 x 8-12, start 20 kg" in shown and "dumbbells" in shown
     assert plan.day_task(saturday) is None                                                        # proposed is not approved
     assert custom.command(U, "training plan approve", NOW).startswith("Approved")
     day = plan.day_task(saturday)
     assert day.key == "training:legs_a" and "Goblet squat" in day.details and "Back squat" not in day.details
-    assert day.text == "Workout done: Legs A. Photo of your dumbbells only." and "`log goblet 20 3x8`" in day.details
+    assert day.text == "Workout done: Legs A. Photo of your dumbbells only." and '"Done. Goblet squat 20 kg 8, 8, 8"' in day.details
     assert plan.log(U, "log goblet squat 20 12,12,12", NOW).text.startswith("Logged: Goblet squat. Every set")
     assert "Exercises: goblet" in plan.log(U, "log squat 100 4x8", NOW).text
     assert "slower" in plan.log(U, "log pushup 12,12,12", NOW).text and "vest" not in plan.log(U, "log pushup 12,12,12", NOW).text

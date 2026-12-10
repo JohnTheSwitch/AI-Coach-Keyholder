@@ -107,6 +107,7 @@ def test_the_whole_way_over_chaster(tmp_path) -> None:
             break
         e.say("1")
     e.runtime.everyday.interview = TrainingInterview(e.runtime.core, user_id=e.runtime.wearer_user_id, gym=lambda: [], wanted=lambda: True, has_plan=lambda: False)
+    assert e.runtime.everyday.custom is e.runtime.custom_tasks and e.runtime.everyday.start_workouts is not None     # D172: the plan's answers, for everybody
     assert "I want you on a training plan" in e.say("workouts on") and not e.runtime.features.is_on(e.runtime.wearer_user_id, "workouts")
     assert "That's everything I need" in e.say(ALL)
     assert e.runtime.everyday.press(user_id=e.runtime.wearer_user_id, row_id="interview", action="training_no", now=NOW) == DECLINED

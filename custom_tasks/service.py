@@ -36,9 +36,10 @@ from infrastructure.database import Database as CoreDatabase
 from infrastructure.database import Transaction, apply_transition
 from infrastructure.outbox import DomainEvent, write_event
 from infrastructure.time_format import iso as _iso
+from application.models import ActionSpec
 from notifications.queue import enqueue_in_transaction
 
-__all__ = ["CustomTasks", "CustomTask", "LIMIT_FIELDS", "MODES", "KINDS", "NOT_YET", "PLAN_NOT_YET", "TEMPTATION_NOT_YET"]
+__all__ = ["CustomTasks", "plan_buttons", "CustomTask", "LIMIT_FIELDS", "MODES", "KINDS", "NOT_YET", "PLAN_NOT_YET", "TEMPTATION_NOT_YET"]
 
 LIMIT_FIELDS = {"hard": "Hard limits (never)", "soft": "Soft limits (only carefully, or ask first)", "likes": "What you'd like"}
 MODES = ("alone", "discreet", "both")
@@ -76,11 +77,17 @@ def _row(r) -> CustomTask:
                       r["kind"] if "kind" in r.keys() else "task")
 
 
+def plan_buttons(number: int) -> tuple[ActionSpec, ...]:
+    return (ActionSpec(action_id=f"wearer:plan_yes:{number}", label="Yes, start with it", style="primary"), ActionSpec(action_id=f"wearer:plan_change:{number}", label="Change something"),
+            ActionSpec(action_id=f"wearer:plan_no:{number}", label="No plan for me"))
+
+
 class CustomTasks:
     def __init__(self, core: CoreDatabase, *, user_id: str) -> None:
         self._core = core
         self.user_id = user_id
         self._plan_cache: tuple[str, object] | None = None
+        self.photos = lambda: True                       # D172: False for a wearer whose tasks need no photo (the plan then asks for none)
 
     # ------------------------------------------------------------------ reads
 
@@ -168,8 +175,8 @@ class CustomTasks:
     def propose_plan(self, data: dict, now: datetime) -> int:
         """A training plan the owner wrote for this wearer (validated by training.plan.plan_from_json); an older plan still waiting is
         replaced. The approved plan stays in force until this one is approved. Returns its number."""
-        from training.plan import plan_from_json
-        plan_from_json(data)                                              # raises ValueError with the reason
+        from training.plan import plan_from_json, plan_summary
+        plan = plan_from_json(data)                                       # raises ValueError with the reason
 
         def write(tx: Transaction, _s: object) -> int:
             number = int(tx.fetch_one("SELECT COALESCE(MAX(number), 0) + 1 AS n FROM wearer_training_plans WHERE user_id = ?", (self.user_id,))["n"])
@@ -180,8 +187,8 @@ class CustomTasks:
             write_event(tx, DomainEvent(event_type="custom_tasks.plan_proposed", source_module="custom_tasks", occurred_at=now,
                                         payload={"user_id": self.user_id, "number": number}))
             enqueue_in_transaction(tx, user_id=self.user_id, kind="custom_tasks", dedupe_key=f"custom_tasks:plan:{number}", now=now,
-                                   text="Your keyholder wrote a training plan for you. Send `training plan` to read it, then `training plan approve` "
-                                        "or `training plan reject`. No workout is given to you before you approve it.")
+                                   text="Your training plan is ready. Read it, then tell me. Nothing starts before you say yes.\n\n" + plan_summary(plan, photos=self.photos()),
+                                   actions=plan_buttons(number))
             return number
 
         return apply_transition(self._core, write=write)
@@ -212,12 +219,20 @@ class CustomTasks:
         waiting, approved = self._plan_row("proposed"), self._plan_row("approved")
         if waiting is not None:
             head = "A training plan waiting for your decision" + (" (it would replace your current one)" if approved is not None else "") + ":\n"
-            return (head + plan_summary(plan_from_json(json.loads(waiting["plan_json"])))
-                    + "\n`training plan approve` or `training plan reject`.")
+            return head + plan_summary(plan_from_json(json.loads(waiting["plan_json"])), photos=self.photos()) + "\nTell me \"start the plan\", or what should be different."
         if approved is not None:
-            return ("Your training plan:\n" + plan_summary(self.training_plan())
+            return ("Your training plan:\n" + plan_summary(self.training_plan(), photos=self.photos())
                     + "\n`training plan reject` takes it back at any time (workouts then stop).")
         return "No training plan has been written for you yet. Your keyholder writes it, and you approve it before any workout."
+
+    def waiting_plan(self) -> int | None:
+        """D172: the number of the training plan that waits for their decision."""
+        row = self._plan_row("proposed")
+        return None if row is None else int(row["number"])
+
+    def decide_plan(self, approve: bool, now: datetime) -> str:
+        """The buttons under the plan (D172), as `training plan approve` / `training plan reject`."""
+        return self._decide_plan(approve, now)
 
     def _decide_plan(self, approve: bool, now: datetime) -> str:
         def write(tx: Transaction, _s: object) -> str | None:

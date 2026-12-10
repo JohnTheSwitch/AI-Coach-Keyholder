@@ -1333,3 +1333,29 @@ def test_no_extra_task_in_a_penalty_windows_first_day(tmp_path) -> None:
     assert "first day" in w.tasks.extra_task_command(U, "extra task at 18:30", MORNING)
     w.tasks._ports = replace(w.tasks._ports, window_started=lambda: MORNING - timedelta(hours=25))
     assert w.tasks.extra_task_command(U, "extra task at 18:30", MORNING).startswith("Good.")
+
+
+def test_another_wearers_session_comes_in_the_morning_of_a_work_day(tmp_path) -> None:
+    """D172: a workout needs no free time and nobody's absence, so it is there in the morning and due by the end of the day; the owner's is unchanged."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from training.service import TrainingDay
+    w = World(tmp_path)
+    day = TrainingDay(key="training:upper", text="Workout done: Upper. Photo of the mat only.", details="**Upper**\n- Push-up", optional=False)
+    evening = lambda at: 17 <= at.hour < 22
+    morning = MORNING.replace(hour=7, minute=30)
+
+    def ports(**extra):
+        w.tasks._ports = replace(w.tasks._ports, free_time=evening, training=lambda d: day, **extra)
+        w.tasks.training = SimpleNamespace(is_training_day=lambda d: True)
+
+    ports()
+    w.tasks._plan(morning)
+    assert w.tasks._row_for(morning.date()) is None                                    # the owner's waits for free time
+    ports(workout_time=lambda at: 7 <= at.hour < 22)
+    w.tasks._plan(morning)
+    row = w.tasks._row_for(morning.date())
+    assert row["catalog_key"] == "training:upper" and row["planned_at"][11:16] == "07:45"
+    w.tasks._start_due(morning + timedelta(minutes=20))
+    row = w.tasks._row_for(morning.date())
+    assert row["status"] == "assigned" and row["deadline"][11:13] == "21"
