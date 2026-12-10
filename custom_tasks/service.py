@@ -177,6 +177,7 @@ class CustomTasks:
         replaced. The approved plan stays in force until this one is approved. Returns its number."""
         from training.plan import plan_from_json, plan_summary
         plan = plan_from_json(data)                                       # raises ValueError with the reason
+        summary = plan_summary(plan, photos=self.photos())                # read before the transaction: the photo switch opens its own
 
         def write(tx: Transaction, _s: object) -> int:
             number = int(tx.fetch_one("SELECT COALESCE(MAX(number), 0) + 1 AS n FROM wearer_training_plans WHERE user_id = ?", (self.user_id,))["n"])
@@ -187,7 +188,7 @@ class CustomTasks:
             write_event(tx, DomainEvent(event_type="custom_tasks.plan_proposed", source_module="custom_tasks", occurred_at=now,
                                         payload={"user_id": self.user_id, "number": number}))
             enqueue_in_transaction(tx, user_id=self.user_id, kind="custom_tasks", dedupe_key=f"custom_tasks:plan:{number}", now=now,
-                                   text="Your training plan is ready. Read it, then tell me. Nothing starts before you say yes.\n\n" + plan_summary(plan, photos=self.photos()),
+                                   text="Your training plan is ready. Read it, then tell me. Nothing starts before you say yes.\n\n" + summary,
                                    actions=plan_buttons(number))
             return number
 

@@ -84,6 +84,14 @@ class TestTheAnswerToThePlan:
         assert "Goblet squat: 3 x 8-12" in row["text"] and "Nothing starts before you say yes" in row["text"] and "`" not in row["text"]
         assert all(label in row["actions_json"] for label in ("Yes, start with it", "Change something", "No plan for me"))
 
+    def test_the_photo_switch_is_read_from_the_same_database(self, tmp_path) -> None:
+        """Live, 2026-12-10: the CLI reads the switch with its own transaction, so it must not happen while the plan is being saved."""
+        from obedience.service import set_task_photos, task_photos_on
+        x = Wearer(tmp_path)
+        set_task_photos(x.w.core, U, False, MORNING)
+        x.custom.photos = lambda: task_photos_on(x.w.core, U)
+        assert x.custom.propose_plan(DATA, MORNING) == 1 and "no photo" in x.custom.command(U, "training plan", MORNING)
+
     def test_yes_starts_the_workouts(self, tmp_path) -> None:
         x = Wearer(tmp_path)
         x.custom.propose_plan(DATA, MORNING)
