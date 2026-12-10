@@ -1140,6 +1140,10 @@ def _tenant_custom_tasks(args, services, out, now) -> int:
             print(f"  {t.number}. [{t.status}]{' temptation:' if t.kind == 'temptation' else ''} {t.text}", file=out)
         with core.transaction() as tx:
             plans = tx.fetch_all("SELECT number, status FROM wearer_training_plans WHERE user_id = ? ORDER BY number", (custom.user_id,))
+        from custom_tasks.training_interview import get_training_answers
+        interview = get_training_answers(core, custom.user_id)                      # D170
+        print("training questions: " + ("not asked yet" if interview is None else "they want no plan" if interview["declined_at"] else
+                                        f"asked {interview['asked_at'][:16]}, " + (f"answered:\n{interview['answers']}" if interview["answers"] else "no answer yet")), file=out)
         print("training plans: " + (", ".join(f"{r['number']} [{r['status']}]" for r in plans) or "(none)"), file=out)
         return 0
     if args.tenant_command == "training-propose":

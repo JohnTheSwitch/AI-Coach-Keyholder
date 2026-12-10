@@ -496,3 +496,24 @@ class TestMentioning:
         text = day.rt.everyday.recover([(NOW.replace(hour=8), "I'm home alone until 3 today"), (NOW, "I work from 8 to 5")], NOW.replace(hour=9))
         assert "I have now:\n- you're alone today until 15:00" in text and "- your work day ends at 17:00, Monday to Friday." in text and ASK_WHEN_ALONE in text
         assert day.rt.everyday.recover([(NOW, "Good morning")], NOW) is None and HOURS_FIXED_AT.tzinfo is not None
+
+
+def test_the_training_questions_are_wired_to_their_own_list(day) -> None:
+    """D170: asked once by itself, with the equipment on their list, to somebody who likes exercise."""
+    gear = set()
+    day.rt.obedience = SimpleNamespace(gear_name=lambda g: {"treadmill": "treadmill"}[g], owned_gear=lambda: frozenset(gear | {"collar"}))
+    day.e.supervisor._factory._training_interview(day.rt, day.rt.core, day.rt.everyday)
+    tick = dict(day.rt.extra_ticks)["training interview"]
+
+    def asked():
+        with day.rt.core.transaction() as tx:
+            return [r["text"] for r in tx.fetch_all("SELECT text FROM notifications WHERE dedupe_key = 'training:interview'")]
+
+    tick(NOW)
+    assert asked() == []
+    day.rt.kinks.command(day.user, "kinks like exercise", NOW)
+    tick(NOW)
+    assert asked() == []
+    gear.add("treadmill")
+    tick(NOW), tick(NOW)
+    assert len(asked()) == 1 and "So far I know: treadmill." in asked()[0]

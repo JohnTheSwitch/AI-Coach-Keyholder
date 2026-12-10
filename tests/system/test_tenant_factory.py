@@ -100,7 +100,7 @@ class TestFactory:
         runtime = w.factory.build(t.id)
         assert runtime.db_path == w.platform.tenant_dir / f"{t.id}.sqlite" and runtime.db_path.exists()
         with runtime.core.transaction() as tx:
-            assert tx.fetch_one("SELECT MAX(version) AS v FROM schema_version")["v"] == 123
+            assert tx.fetch_one("SELECT MAX(version) AS v FROM schema_version")["v"] == 124
             identity = tx.fetch_one("SELECT user_account_id FROM user_channel_identities WHERE channel = 'discord' AND external_id = '2000002'")
         assert identity["user_account_id"] == runtime.wearer_user_id
 
@@ -466,7 +466,7 @@ class TestImportBoundaries:
         assert offenders == []
 
     def test_the_main_database_schema_is_unchanged_by_phase_e2(self) -> None:
-        assert max(int(p.name.split("_")[0]) for p in (ROOT / "database" / "migrations").glob("*.sql")) == 123   # 123: D168 seal; 121: D161 alone hours; 120: D153 partner weekend; 119: D152 kink profile; 118: D151 week settings; 117: D148 Duolingo days; 116: D143 exemption appeal drafts; 115: D139 keyholder actions (owner, 2026-12-07)
+        assert max(int(p.name.split("_")[0]) for p in (ROOT / "database" / "migrations").glob("*.sql")) == 124   # 124: D170 training questions; 123: D168 seal; 121: D161 alone hours; 120: D153 partner weekend; 119: D152 kink profile; 118: D151 week settings; 117: D148 Duolingo days; 116: D143 exemption appeal drafts; 115: D139 keyholder actions (owner, 2026-12-07)
 
 
 class TestParity5Exemptions:

@@ -115,6 +115,10 @@ class CustomTasks:
         """For the `temptations on` switch."""
         return None if self.temptations() else TEMPTATION_NOT_YET
 
+    def has_plan(self) -> bool:
+        """D170: a training plan waits for their decision or is in force."""
+        return self._plan_row("proposed") is not None or self._plan_row("approved") is not None
+
     def plan_not_yet(self, _user_id: str | None = None) -> str | None:
         """For the `workouts on` switch."""
         return None if self.training_plan() is not None else PLAN_NOT_YET

@@ -566,6 +566,7 @@ class TenantFactory:
             from system.gear_talk import GearTalk, gear_meaning
             day.gear = GearTalk(user_id=wearer, obedience=runtime.obedience, meaning=gear_meaning(self._shared.model))
         self._seal(runtime, service, core, day)
+        self._training_interview(runtime, core, day)
         if runtime.proof_checks is not None:
             day.photos = runtime.proof_checks.photos
             if runtime.kinks is not None:
@@ -600,16 +601,42 @@ class TenantFactory:
         """D168 (owner, 2026-12-10): the numbered seal on a backup key, checked from a photo when the wearer wants it."""
         from system.seal_check import NOT_MINE, READ_PROMPT, READ_SCHEMA, SealCheck
         from system.sleep_photo_wiring import SLEEP_PHOTO_MODEL, ollama_reader
-        s, tenant_id = self._shared, runtime.tenant_id
+        s = self._shared
 
-        def tell(key: str, text: str) -> None:
-            if s.notify_owner is not None:
-                tenant = self._registry.get(tenant_id)
-                s.notify_owner(f"{tenant_id}:{key}", f"{tenant.display_name if tenant is not None else 'A wearer'}: {text}")
-
-        day.seal = service.seal_check = SealCheck(core, user_id=runtime.wearer_user_id, tell_keyholder=tell,
+        day.seal = service.seal_check = SealCheck(core, user_id=runtime.wearer_user_id, tell_keyholder=self._teller(runtime.tenant_id),
                                                   read=ollama_reader(s.config.ollama_host, SLEEP_PHOTO_MODEL, prompt=READ_PROMPT, schema=READ_SCHEMA))
         service.unread_picture = NOT_MINE
+
+    def _teller(self, tenant_id: str):
+        """(key, text) -> a line for the person with the keyholder account, with the wearer's name in front."""
+        def tell(key: str, text: str) -> None:
+            if self._shared.notify_owner is not None:
+                tenant = self._registry.get(tenant_id)
+                self._shared.notify_owner(f"{tenant_id}:{key}", f"{tenant.display_name if tenant is not None else 'A wearer'}: {text}")
+
+        return tell
+
+    def _training_interview(self, runtime, core: CoreDatabase, day) -> None:
+        """D170 (owner, 2026-12-10): what their training plan needs to know, asked by the bot in ordinary words."""
+        custom, obedience, kinks = runtime.custom_tasks, runtime.obedience, runtime.kinks
+        if custom is None or obedience is None or kinks is None:
+            return
+        from custom_tasks.training_interview import PROMPT, TrainingInterview
+        from kinks.service import get_kink_profile
+        from obedience.service import GYM
+        model, wearer, meaning = self._shared.model, runtime.wearer_user_id, None
+        if model is not None:
+            from conversation_engine.model_types import ModelGenerationRequest, ModelMessage, ModelMessageRole
+
+            def meaning(text: str) -> str | None:
+                return model.generate(request=ModelGenerationRequest(
+                    messages=(ModelMessage(role=ModelMessageRole.SYSTEM, content=PROMPT), ModelMessage(role=ModelMessageRole.USER, content=text)),
+                    max_output_characters=20, deterministic=True))
+
+        day.interview = TrainingInterview(core, user_id=wearer, gym=lambda: [obedience.gear_name(g) for g in sorted(obedience.owned_gear() & GYM)],
+                                          wanted=lambda: get_kink_profile(core, wearer).get("exercise") in ("love", "like"), has_plan=custom.has_plan,
+                                          meaning=meaning, tell_keyholder=self._teller(runtime.tenant_id))
+        runtime.extra_ticks.append(("training interview", day.interview.ask_tick))
 
     @staticmethod
     def _tell_seal_check(core: CoreDatabase, wearer: str, tenant, now) -> None:

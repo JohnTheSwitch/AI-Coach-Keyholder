@@ -44,3 +44,9 @@ Tables `wearer_limits` and `custom_tasks` (migration 093), written only here. Ev
 Their daily task also draws from the shared catalogue for the kink areas they love or like (`kinks/`); `erotic tasks on` waits until a
 task here is approved or a catalogue task fits. `tenants limits` shows their kink profile too, and works for a wearer who joined over Chaster.
 
+## The questions before a training plan (D170)
+
+`training_interview.py`: the bot asks what a plan needs (equipment, days and length, what they do now, what they want, what hurts), once by itself to a wearer who loves or likes
+exercise and has gym equipment on their list, and to anyone who says `workouts on` without a plan. `answer` takes their ordinary messages for 14 days: code finds the topics, the
+local model says whether the message answers the questions, and the reply names what is still missing. A message only about pain is left to the normal path. The answers stay in
+their own words in `training_interviews` (migration 124); `tenants limits` shows them to who writes the plan (`tenants training-propose`), and the keyholder is told that they came.

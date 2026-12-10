@@ -109,6 +109,7 @@ class Everyday:
         self.release_status: Callable[[str, str, datetime], object] | None = None
         self.meaning: Callable[[str], str | None] | None = None              # D164: text -> a label of system/wearer_intent.py; None: no model
         self.let_out: Callable[[datetime], object] | None = None             # D164: the ways to be let out, when they ask in unusual words
+        self.interview = None                    # D170: custom_tasks/training_interview.py TrainingInterview
         self.seal = None                         # D168: system/seal_check.py SealCheck
         self.gear = None                         # D165: system/gear_talk.py GearTalk, asks whether gear they mention goes on their list
         self._meant: tuple[str, str] | None = None   # (card, label): the question "is that what you mean?" that is open
@@ -132,6 +133,9 @@ class Everyday:
 
     def command(self, user_id: str, text: str, now: datetime) -> str | None:
         """The exact feature and schedule commands; erotic tasks start only after the answer about who sees the photos."""
+        if (user_id == self._user and self.interview is not None and " ".join((text or "").lower().split()) == "workouts on" and not self._on("workouts")
+                and (asked := self.interview.start(now)) is not None):
+            return asked
         if (user_id == self._user and self.set_tasks is not None and " ".join((text or "").lower().split()) == "erotic tasks on"
                 and not self._on("erotic_tasks") and self._why_no_tasks() is None):
             if not self.photos():
@@ -150,6 +154,8 @@ class Everyday:
         """The two buttons under that question (typed as 1 or 2 in Chaster), and under "is that what you mean?" (D164)."""
         if action in ("gear_yes", "gear_no") and self.gear is not None:
             return self.gear.press(user_id=user_id, row_id=row_id, action=action, now=now)
+        if user_id == self._user and action == "training_no" and self.interview is not None:
+            return self.interview.decline(now)
         if user_id == self._user and action.startswith("seal_") and self.seal is not None:
             return self.seal.press(row_id=row_id, action=action, now=now)
         if user_id == self._user and action in ("meant_yes", "meant_no"):
@@ -203,7 +209,8 @@ class Everyday:
             said = "meant_no" if _NO.fullmatch(folded) is not None else "meant_yes" if _YES.fullmatch(folded) is not None else None
             if said is not None:
                 return self.press(user_id=user_id, row_id=self._meant[0], action=said, now=now)
-        reply = self._handled(user_id, text, now)
+        told = self.interview.answer(user_id, text, now) if self.interview is not None and switch_request(text) is None else None
+        reply = told if told is not None else self._handled(user_id, text, now)
         if reply is None:
             self._asked_photos, self._meant = False, None
             reply = self._what_they_mean(text, now)
