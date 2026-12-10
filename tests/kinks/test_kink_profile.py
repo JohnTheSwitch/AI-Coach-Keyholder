@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+from obedience.service import without_photo
 from kinks.catalogue import AREAS, BY_KEY, CATALOGUE, GROUPS
 from kinks.service import ASK_TEXT, KinkProfile, get_kink_profile
 from obedience.service import GEAR, ROLE
@@ -93,8 +94,38 @@ class TestTheCatalogueKeepsTheRules:
                 assert "reach" in low or "in your hand" in low, t.key
             if t.area == "clips":
                 assert "never longer" in low and "3 minutes" in low, t.key
-            if t.area == "impact":
+            if t.area in ("impact", "cbt"):
                 assert "no marks" in low, t.key
+            if "naked" in low or "underwear" in low:                                        # D163: nobody sees them, on purpose or by accident
+                assert "curtains closed" in low or "mirror" in low or "collar" in low, t.key
+                assert "your folded clothes" in low or not any(w in low.split("photo:")[1] for w in ("naked", "body", "chest")), t.key
+            if t.area == "oral":
+                assert "nose free" in low or "before you gag" in low, t.key
+                assert "hold it yourself" in low, t.key
+            if "plug in" in low or t.area == "anal":
+                assert "lube" in low, t.key
+            assert len(without_photo(t.text)) <= 200, t.key                                # Chaster's limit for a task
+
+    def test_a_combination_needs_every_area(self, tmp_path) -> None:
+        k = profile(World(tmp_path), owned=frozenset({"collar", "butt_plug", "treadmill"}))
+        k.command(U, "kinks love nudity exercise", NOW)
+        keys = {t.key for t in k.fitting()}
+        assert {"kink:nudity:1", "kink:exercise:8", "kink:exercise:3", "kink:exercise:10"} <= keys
+        assert "kink:nudity:2" not in keys and "kink:exercise:9" not in keys                # the collar and the plug are not rated
+        k.command(U, "kinks like collar", NOW)
+        assert "kink:nudity:2" in {t.key for t in k.fitting()}
+        assert k.weight(BY_KEY["kink:exercise:8"]) == 4 and k.weight(BY_KEY["kink:nudity:2"]) == 3 and k.weight(BY_KEY["kink:collar:1"]) == 1
+
+    def test_what_they_love_and_have_no_gear_for(self, tmp_path) -> None:
+        k = profile(World(tmp_path), owned=frozenset())
+        k.command(U, "kinks love clips nudity", NOW)
+        assert k.wanting_gear() == {"clips": ["clothespins", "clamps"]}
+
+    def test_an_old_line_is_read_again_only_for_new_areas(self, tmp_path) -> None:
+        k = profile(World(tmp_path))
+        k.command(U, "kinks limit collar", NOW)
+        assert k.rate_new("Kinks love collars exhibitionism\nKinks like deepthroating", NOW) == ["nudity", "oral"]
+        assert k.levels() == {"collar": "limit", "nudity": "love", "oral": "like"}
 
     def test_it_names_no_owners_gear(self) -> None:
         brands = ("bijou", "satisfyer", "diver", "gildo", "rimfire", "realrock", "lovetoy", "airpods", "hidden desire", "crushious")

@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Callable
 
 from chaster.extension_config import LockConfiguration
-from chaster.extension_plan import ReviewPlan, plan_extension_policy
+from chaster.extension_plan import ReviewPlan, plan_extension_policy, plan_wearer_lock
 from chaster_execution.models import TransportOutcome
 from infrastructure.clock import Clock
 from infrastructure.database import Database as CoreDatabase
@@ -52,8 +52,10 @@ def _describe(plan: ReviewPlan) -> str:
 class ExtensionGuard:
     def __init__(self, db_path: str | Path | None = None, *, core: CoreDatabase | None = None, control, reader, transport, account_user_id: str,
                  list_lock_ids: Callable[[datetime], tuple[list[str], list[str]]], notify: Callable[[str, str, datetime], object] | None = None,
-                 owner_lock_id: Callable[[datetime], str | None] | None = None, hygiene_score: Callable[[], float | None] | None = None) -> None:
-        """`list_lock_ids(now)` -> (locked lock ids, problems). `notify(key, text, now)` queues a line for the keyholder, once per key."""
+                 owner_lock_id: Callable[[datetime], str | None] | None = None, hygiene_score: Callable[[], float | None] | None = None,
+                 wearer_photos: Callable[[], bool] | None = None) -> None:
+        """`wearer_photos` (D163): this guard keeps another wearer's paired lock (plan_wearer_lock) instead of the owner's REQUIRED_SETTINGS; whether
+        their tasks need a photo. `list_lock_ids(now)` -> (locked lock ids, problems). `notify(key, text, now)` queues a line for the keyholder, once per key."""
         self._core = core if core is not None else CoreDatabase(Path(db_path))
         self._control = control
         self._reader = reader
@@ -63,6 +65,7 @@ class ExtensionGuard:
         self._owner_lock_id = owner_lock_id          # owner, 2026-11-14: owner-only settings apply to this one lock only
         self._hygiene_score = hygiene_score          # ... and follow hygiene Trust (chaster/extension_plan.py owner_lock_settings)
         self._notify = notify
+        self._wearer_photos = wearer_photos
 
     def run(self, now: datetime) -> list[str]:
         """One pass. Returns the problems; one lock's problem never stops the next lock."""
@@ -138,6 +141,8 @@ class ExtensionGuard:
         return "applied" if not self._policy(report.configurations[0], now).has_changes else "unverified"
 
     def _policy(self, config: LockConfiguration, now: datetime) -> ReviewPlan:
+        if self._wearer_photos is not None:
+            return plan_wearer_lock(config, photos=self._wearer_photos())
         owner = self._is_owner_lock(config.lock_id, now)
         score = None
         if owner and self._hygiene_score is not None:

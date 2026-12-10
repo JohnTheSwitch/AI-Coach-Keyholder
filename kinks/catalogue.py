@@ -43,6 +43,8 @@ AREAS: dict[str, tuple[str, str]] = {
     "feminization": ("feminization", "feminization"),
     "cbt": ("cbt", "cock and ball torture"),
     "roleplay": ("roleplay", "scenes and roles"),
+    "nudity": ("nudity", "being ordered naked, or in underwear or only a collar, at home and alone"),          # D163
+    "oral": ("oral", "practice on your dildo with your mouth"),
 }
 
 GROUPS: dict[str, frozenset[str]] = {
@@ -57,6 +59,9 @@ GROUPS: dict[str, frozenset[str]] = {
     "clothespins": frozenset({"clothespins"}),
     "clamps": frozenset({"clamps"}),
     "pup_hood": frozenset({"pup_hood"}),
+    "vibrating_plug": frozenset({"deep_diver"}),                                                                  # D163
+    "treadmill": frozenset({"treadmill"}), "rower": frozenset({"rower"}), "weights": frozenset({"weights"}), "bands": frozenset({"bands"}),
+    "bike": frozenset({"exercise_bike"}),
 }
 
 ALONE = frozenset({"alone"})
@@ -69,10 +74,11 @@ class KinkTask:
     text: str                                # the Chaster task: what to do and exactly what the photo shows
     needs: frozenset = frozenset()           # GROUPS names
     modes: frozenset = ALONE
+    also: frozenset = frozenset()            # D163: other areas it touches; given only when they love or like every one of them
 
 
-def _t(area: str, n: int, text: str, *needs: str) -> KinkTask:
-    return KinkTask(f"kink:{area}:{n}", area, text, frozenset(needs))
+def _t(area: str, n: int, text: str, *needs: str, also: tuple = ()) -> KinkTask:
+    return KinkTask(f"kink:{area}:{n}", area, text, frozenset(needs), also=frozenset(also))
 
 
 CATALOGUE: tuple[KinkTask, ...] = (
@@ -113,11 +119,11 @@ CATALOGUE: tuple[KinkTask, ...] = (
     _t("collar", 2, "Kneel, put your collar on, and say out loud why you wear it. Take it off after 10 minutes. Photo: the collar "
                     "in your hands.", "collar"),
     # anal
-    _t("anal", 1, "Wear your plug for 30 minutes at home while you go about something ordinary. Photo: the plug before you put it "
+    _t("anal", 1, "Wear your plug, with plenty of lube, for 30 minutes at home while you go about something ordinary. Photo: the plug before you put it "
                   "in, beside your cage.", "plug"),
-    _t("anal", 2, "Kneel with your plug in for 15 minutes, hands behind your back. Photo: your kneeling legs from the side, nothing "
+    _t("anal", 2, "Kneel with your plug in, with plenty of lube, for 15 minutes, hands behind your back. Photo: your kneeling legs from the side, nothing "
                   "above the waist.", "plug"),
-    _t("anal", 3, "Use your dildo slowly for 10 minutes while locked; stop if you get close. Photo: the clean dildo afterwards.", "dildo"),
+    _t("anal", 3, "Use your dildo slowly, with plenty of lube, for 10 minutes while locked; stop if you get close. Photo: the clean dildo afterwards.", "dildo"),
     # vibration (on or around the cage; stop before the edge unless an edging task says otherwise)
     _t("vibration", 1, "Hold your vibrator against your cage for 5 minutes on a low setting; stop if you get close. Photo: the "
                        "vibrator beside your locked cage.", "vibrator"),
@@ -164,6 +170,71 @@ CATALOGUE: tuple[KinkTask, ...] = (
     _t("exercise", 1, "20 squats, 10 push-ups (knees allowed) and a 30-second plank, as an order. Photo: your feet on the floor "
                       "afterwards."),
     _t("exercise", 2, "Hold a wall sit for 3 times 30 seconds, kneeling for a minute between. Photo: your knees against the wall."),
+    # ---- D163 (2026-12-10). New tasks go at the end: `kink reject <number>` counts from the top.
+    # nudity: at home and alone, curtains closed, every camera off; the photo shows clothes, never them
+    _t("nudity", 1, "Strip completely and stay naked for 45 minutes while you do what you'd do anyway. Curtains closed, every camera off. Photo: "
+                    "your folded clothes."),
+    _t("nudity", 2, "Nothing on but your collar for 45 minutes of ordinary things. Curtains closed, every camera off. Photo: your folded clothes.",
+       "collar", also=("collar",)),
+    _t("nudity", 3, "Strip to your underwear and stay like that for 45 minutes. Curtains closed, every camera off. Photo: your folded clothes."),
+    _t("nudity", 4, "Stand naked in front of a mirror for 5 minutes, hands behind your head, and look at your locked cage the whole time. Photo: your "
+                    "folded clothes.", also=("chastity",)),
+    _t("nudity", 5, "Naked, on all fours: crawl from one end of your home to the other and back, three times, slowly. Curtains closed. Photo: your hands "
+                    "on the floor.", also=("pet_play",)),
+    _t("nudity", 6, "Kneel naked in your collar for 10 minutes, hands behind your back, and wait as if I could walk in. Photo: your folded clothes.",
+       "collar", also=("collar", "discipline")),
+    # oral: they hold it themselves, nose free, nothing that gags
+    _t("oral", 1, "On your knees: suck your dildo slowly for 5 minutes. Hold it yourself, keep your nose free, stop before you gag. Photo: the clean "
+                  "dildo afterwards.", "dildo"),
+    _t("oral", 2, "You don't get a say in this one: take your dildo in your mouth as deep as you comfortably can, 10 times, slowly. Hold it yourself and "
+                  "pull back before you gag. Photo: the clean dildo afterwards.", "dildo"),
+    _t("oral", 3, "Collar on, kneel, and keep the tip of your dildo in your mouth for 3 minutes. Hold it yourself, nose free. Photo: the collar and the "
+                  "clean dildo side by side.", "dildo", "collar", also=("collar",)),
+    # cbt: light and short, no marks, over in minutes
+    _t("cbt", 1, "Flick your balls 10 times with one finger, counting out loud. Light only, no marks; stop if it's more than a sting. Photo: your locked "
+                 "cage afterwards."),
+    _t("cbt", 2, "Tug your locked cage down gently 20 times, counting out loud. Gentle only, no marks; stop if anything pinches. Photo: your locked cage "
+                 "afterwards.", also=("chastity",)),
+    _t("cbt", 3, "Wrap an ice cube in a cloth and hold it against your balls 3 times for 20 seconds, with a minute between. Never bare ice, no marks. "
+                 "Photo: the cloth and the ice."),
+    # anal
+    _t("anal", 4, "Plug in, with plenty of lube, and work at your desk with it for 30 minutes. Sit down on it every time. Photo: the clean plug "
+                  "afterwards.", "plug"),
+    _t("anal", 5, "Ride your dildo slowly for 10 minutes with plenty of lube, cage on, hands off it. Stop if you get close. Photo: the clean dildo "
+                  "afterwards.", "dildo", also=("chastity",)),
+    _t("anal", 6, "Naked, plug in with plenty of lube, on all fours for 10 minutes. Curtains closed. Photo: the clean plug afterwards.", "plug",
+       also=("nudity",)),
+    # vibration
+    _t("vibration", 3, "Vibrating plug in, with plenty of lube, on a low setting: lie on your back for 15 minutes, hands off your cage. Photo: the clean "
+                       "plug afterwards.", "vibrating_plug", also=("anal",)),
+    _t("vibration", 4, "Cuff or strap your ankles together, key and buckle within reach, and hold the wand on your cage for 5 minutes on its lowest "
+                       "setting. Stop if you get close. Photo: the wand and the key.", "wand", "restraint", also=("bondage",)),
+    # edging
+    _t("edging", 3, "Wand on your cage: get close 5 times, with a minute of nothing between, then put it away. No finish. Photo: the wand, put away.",
+       "wand"),
+    _t("edging", 4, "Plug in, with plenty of lube, and the wand on your cage: get close 3 times, then stop for good. Photo: the clean plug beside the "
+                    "wand.", "plug", "wand", also=("anal", "vibration")),
+    _t("edging", 5, "Collar on, kneeling: get close 3 times, and each time you stop, say out loud who decides. Photo: the collar beside the vibrator.",
+       "vibrator", "collar", also=("collar",)),
+    # chastity
+    _t("chastity", 4, "Kneel and say out loud, ten times: \"My cage stays on until I'm allowed out.\" Mean it by the tenth. Photo: your knees on the floor."),
+    _t("chastity", 5, "Write five honest sentences about how being locked feels today. Photo: the page.", also=("writing",)),
+    # exercise, with what they have at home
+    _t("exercise", 3, "Treadmill: 20 minutes of brisk walking, as an order. Photo: the display.", "treadmill"),
+    _t("exercise", 4, "Rowing machine: 3 rounds of 5 minutes, a minute's rest between. Photo: the display.", "rower"),
+    _t("exercise", 5, "Weights: 3 sets of 12 goblet squats, 12 rows per arm and 12 shoulder presses. Photo: the weights on the floor.", "weights"),
+    _t("exercise", 6, "Bands: 3 sets of 15 rows, 15 chest presses and 15 side steps each way. Photo: the band.", "bands"),
+    _t("exercise", 7, "Exercise bike: 15 minutes at a pace you can just hold a sentence at. Photo: the display.", "bike"),
+    _t("exercise", 8, "Naked except for your shoes: 3 rounds of 15 squats, 10 push-ups (knees allowed) and a 30-second plank. Curtains closed. Photo: "
+                      "your shoes.", also=("nudity",)),
+    _t("exercise", 9, "Plug in, with plenty of lube: 2 rounds of 20 slow squats and a 30-second plank. Photo: the clean plug afterwards.", "plug",
+       also=("anal",)),
+    _t("exercise", 10, "Treadmill in your underwear: 15 minutes, as fast as you can walk, thinking about who sent you there. Curtains closed. Photo: the "
+                       "display.", "treadmill", also=("nudity",)),
+    # pet play and watersports
+    _t("pet_play", 4, "Be a pup for 20 minutes: collar on, all fours whenever you move, no words, only barks. Photo: your hands on the floor, no face.",
+       "collar", also=("collar", "roleplay")),
+    _t("watersports", 3, "In the shower, on all fours like a pup: lift a leg, pee, then wash everything. Photo: the wet shower floor.", also=("pet_play",)),
 )
 
 BY_KEY: dict[str, KinkTask] = {t.key: t for t in CATALOGUE}

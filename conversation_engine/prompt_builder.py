@@ -340,8 +340,17 @@ def _render_wearer_profile(data: object) -> str:
         lines.append(f"- Soft limits: {_quoted(data['soft'])}.")
     if data["words"]:
         lines.append(f"- In their own words: {_quoted(data['words'])}.")
+    if "humiliation" in data["care"]:                             # D163: how far teasing goes, from their own rating
+        lines.append("- Teasing: gentle and warm, at most one short line in a reply, about being locked or obeying. Never an insult, never about their body or worth, and "
+                     "none when they are tired, worried, hurt or talk about family or work.")
+    elif "humiliation" in (*data["loves"], *data["likes"]):
+        lines.append("- Teasing and light humiliation are welcome, in words only, one or two lines in a reply. Never about their body, family or work, and none when they "
+                     "are worried or hurt.")
+    lines.append("Answer what they actually wrote: pick up one concrete thing from it. No slogans such as \"stay focused\", \"keep it up\" or \"stay on track\".")
     lines.append("Tasks: only the system gives them; the user never sets, adds, writes or chooses them, so never tell them to. The daily task is "
                  + ("on: it appears in Chaster by itself." if data["tasks_on"] else "still switched off; the user starts it themselves when they want it."))
+    if data.get("photos") is False:
+        lines.append("No photo is ever asked of them and nothing they report is checked: never ask to be shown anything and never say you might check. They are believed.")
     if data.get("alone"):
         lines.append(f"Today the user is alone {data['alone']}. The daily task comes only in that time.")
     lines.append("The system saves what the user tells it and confirms that in its own message. Never claim that you saved, noted, set or added anything.")

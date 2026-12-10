@@ -125,7 +125,34 @@ class OwnWords:
         gear = [self._obedience.gear_name(g) for g in sorted(self._obedience.owned_gear())] if self._obedience is not None else []
         return {"loves": by["love"], "likes": by["like"], "care": by["maybe"], "never": by["limit"], "hard": limits["hard"], "soft": limits["soft"],
                 "words": limits["likes"], "gear": gear, "tasks_on": self._obedience is not None and not self._tasks_off(),
-                "alone": self.alone() if self.alone is not None else None}
+                "alone": self.alone() if self.alone is not None else None, "photos": self.photos()}
+
+    def read_again(self, texts: list[str], now: datetime) -> list[str]:
+        """D163, once: only areas that were never rated, from everything they wrote; a rating they already have is not touched. One line per finding."""
+        if self._kinks is None:
+            return []
+        before = self._kinks.levels()
+        for text in texts:
+            self._kinks.rate_new(text, now)
+            read = kinks_from_prose(text)
+            if read is not None:
+                self._kinks.rate({a: level for a, level in read.levels.items() if a not in before}, now)
+        levels = self._kinks.levels()
+        new = [a for a in AREAS if a in levels and a not in before]
+        if not new:
+            return []
+        line = f"- New in your profile: {', '.join(f'{AREAS[a][0]} ({levels[a]})' for a in new)}."
+        return [line + (" Nudity means at home, alone and with the curtains closed, never anything public." if "nudity" in new and levels["nudity"] != "limit" else "")]
+
+    def what_fits(self) -> list[str]:
+        """D163: how many tasks fit them now, how to strike one, and what they love that waits for gear."""
+        if self._kinks is None:
+            return []
+        out = [f"- {len(self._kinks.fitting())} tasks fit you now. `kink tasks` lists them, and `kink reject <number>` removes one for good."]
+        for area, groups in self._kinks.wanting_gear().items():
+            names = " or ".join(g.replace("_", " ") for g in groups if g not in ("clips",))
+            out.append(f"- You love {AREAS[area][0]}, but I know of no {names}. If you have some, say `gear add {groups[-1].replace('_', ' ')}`.")
+        return out
 
     # ------------------------------------------------------------------ once: what was missed before
 

@@ -4,6 +4,7 @@ their own. Every example here is invented. No network, no model."""
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from datetime import datetime, time, timedelta, timezone
 from types import SimpleNamespace
 
@@ -14,7 +15,8 @@ from chaster.models import ChasterProviderStatus
 from obedience.service import ASK_KEY, ObedienceTasks, Ports
 from schedule_settings.alone import AloneHours, AloneSettings, alone_hours_for, read_hours
 from system.wearer_everyday import ABOUT_PHOTOS, ASK_WHEN_ALONE, HOURS_FIXED_AT
-from system.wearer_requests import (says_done, alone_from_words, hours_alone, safeword, says_back, switch_request, wants_a_task, wants_to_stop, work_hours_from_words)
+from system.wearer_words import gym_from_words, kinks_from_prose
+from system.wearer_requests import (says_done, says_not_alone, alone_from_words, hours_alone, safeword, says_back, switch_request, wants_a_task, wants_to_stop, work_hours_from_words)
 from system.tenant_factory import TenantFactory
 from system.wearer_rules import rule_answer, rule_question
 from tests.system.test_chaster_wearer_e2e import E2E
@@ -107,6 +109,7 @@ class TestAloneHours:
     def test_covers(self) -> None:
         h = AloneHours({"3": (time(9), time(15))})
         assert h.covers(THURSDAY) and not h.covers(THURSDAY.replace(hour=15)) and not h.covers(THURSDAY + timedelta(days=1)) and not h.known(THURSDAY.date() + timedelta(days=1))
+        assert h.settled(THURSDAY.date() + timedelta(days=1)) and not AloneHours({"2026-10-15": (time(9), time(15))}).settled(THURSDAY.date() + timedelta(days=1))
 
 
 class Day:
@@ -251,6 +254,96 @@ class TestOnceForAnEarlierYes:
             rows = tx.fetch_all("SELECT text FROM notifications WHERE dedupe_key = 'settings:photos'")
         assert len(rows) == 1 and ABOUT_PHOTOS in rows[0]["text"] and not day.rt.features.is_on(day.user, "erotic_tasks")
         assert day.ask("Yes, that's fine").startswith("Good. Erotic tasks are on")
+
+
+class TestShapedAroundThem:
+    """D163 (owner, 2026-12-10: "From the messages he sent, personalise his lock and tasks")."""
+
+    def with_tasks(self, day):
+        gear = set()
+        day.rt.everyday.obedience = SimpleNamespace(
+            owned_gear=lambda: frozenset(gear), set_gear=lambda piece, owned, now, label=None: gear.add(piece), gear_name=lambda g: {"rower": "rowing machine"}.get(g, g),
+            has_task_now=lambda: True, not_alone=lambda now: "Then there's no task now.", open_task=lambda: None)
+        day.rt.own_words.attach(day.rt.everyday.obedience)
+        return gear
+
+    @pytest.mark.parametrize("text, pieces", [
+        ("I train in my home gym (treadmill, rowing machine and dumbbells) most days", ["treadmill", "rower", "weights"]),
+        ("At home I have resistance bands and an exercise bike", ["exercise_bike", "bands"]), ("I ran on the treadmill at the hotel", []),
+        ("I don't have a gym at home, no treadmill", []), ("My gym is closed today", [])])
+    def test_the_home_gym_in_a_message(self, text, pieces) -> None:
+        assert gym_from_words(text) == pieces
+
+    def test_it_is_kept_and_said_once(self, day) -> None:
+        gear = self.with_tasks(day)
+        line = day.svc.noticed(day.user, "Good morning! I'll be in my home gym later, treadmill and rowing machine.", NOW)
+        assert line == "(Saved: your home gym has treadmill and rowing machine. Exercise tasks can use it; `gear` changes it.)" and gear == {"treadmill", "rower"}
+        assert day.svc.noticed(day.user, "Back from my home gym, treadmill done", NOW) is None
+
+    @pytest.mark.parametrize("text", ["I'm not alone anymore", "My sister just got home", "Someone's here", "Sir, my roommate is back", "Somebody walked in"])
+    def test_somebody_is_home(self, text) -> None:
+        assert says_not_alone(text)
+
+    @pytest.mark.parametrize("text", ["My sister comes home at 5", "I'm alone until my wife is back", "Is somebody here?", "I'll tell you when my cousin is home", "My back hurts",
+                                      "I'm home alone", "My mate is usually around on Sundays"])
+    def test_that_is_not_now(self, text) -> None:
+        assert not says_not_alone(text)
+
+    def test_somebody_home_takes_the_task_off(self, day) -> None:
+        self.with_tasks(day)
+        assert day.ask("My sister just got home") is None                                  # they never said when they are alone: the buttons decide
+        day.rt.schedule.alone.command("weekdays 9:00-15:00".split(), NOW)
+        assert day.ask("My sister just got home").startswith("Then there's no task now. If you're alone again today")
+        assert day.rt.schedule.alone.hours.get(NOW.date()) is None and day.rt.schedule.alone.hours.known(NOW.date())
+
+    def test_everything_they_wrote_is_read_again(self, day) -> None:
+        gear = self.with_tasks(day)
+        day.rt.kinks.command(day.user, "kinks limit collar", NOW)
+        said = day.rt.everyday.read_again([(NOW, "Kinks love collars exhibitionism clips"), (NOW, "Yes Sir"), (NOW, "I use my home gym, treadmill mostly.")], NOW)
+        assert "New in your profile: clips (love), nudity (love)." in said and "never anything public" in said and "Your home gym counts now: treadmill." in said
+        assert "You love clips, but I know of no clothespins or clamps. If you have some, say `gear add clamps`." in said
+        assert day.rt.kinks.levels()["collar"] == "limit" and gear == {"treadmill"} and "tasks fit you now" in said
+        assert day.rt.everyday.read_again([(NOW, "Kinks love collars exhibitionism clips")], NOW) is None
+
+    def test_at_the_next_start_once(self, day, monkeypatch) -> None:
+        self.with_tasks(day)
+        tenant = day.e.reg.get(day.e.tenant_id)
+        db = SimpleNamespace(get_user_messages_between=lambda a, b: [(NOW, "Kinks love exhibitionism")])
+        for _ in range(2):
+            TenantFactory._read_again(day.rt, day.rt.core, db, tenant, NOW)
+        with day.rt.core.transaction() as tx:
+            rows = tx.fetch_all("SELECT text FROM notifications WHERE dedupe_key = 'settings:read_again'")
+        assert len(rows) == 1 and "nudity (love)" in rows[0]["text"]
+
+    def test_their_lock_is_set_up_by_a_tick_and_told(self, day, monkeypatch) -> None:
+        import system.composition as composition
+        built, ran = {}, []
+        monkeypatch.setattr(composition, "build_wearer_lock_guard", lambda cfg, core, **kw: built.update(kw) or SimpleNamespace(run=lambda at: ran.append(at) or []))
+        source = SimpleNamespace(held_lock_id=lambda now=None: "lock-1")
+        factory = day.e.supervisor._factory
+        factory._shared = replace(factory._shared, keyholder_token_manager=object(), lock_client=object())
+        day.rt.extra_ticks.clear()
+        factory._lock_setup(day.rt, day.rt.core, None, source, None, day.user)
+        [(name, tick)] = day.rt.extra_ticks
+        tick(NOW), tick(NOW + timedelta(minutes=5)), tick(NOW + timedelta(minutes=16))
+        assert name == "lock setup" and len(ran) == 2 and built["busy"]() is False and built["lock_of"]() == "lock-1"
+        built["notify"]("halted:x", "waiting", NOW), built["notify"]("applied:1", "x", NOW), built["notify"]("applied:2", "x", NOW)
+        with day.rt.core.transaction() as tx:
+            rows = tx.fetch_all("SELECT text FROM notifications WHERE dedupe_key LIKE 'lock_setup:%'")
+        assert [r["text"][:49] for r in rows] == ["Your lock is set up for you now: only I give task"]
+
+    def test_being_made_to_do_something_is_a_like(self) -> None:
+        read = kinks_from_prose("For my kinks: I really enjoy bondage. I don't really enjoy service, but I can enjoy being made to do things, like deep throat a toy.")
+        assert read.levels == {"bondage": "love", "service": "maybe", "oral": "like"}
+        read = kinks_from_prose("As for kinks, I love being ordered naked when I'm home alone. Anything public is off limits.")
+        assert read.levels == {"nudity": "love"} and read.hard
+
+    def test_how_far_teasing_goes_follows_their_rating(self, day) -> None:
+        from conversation_engine.prompt_builder import _render_wearer_profile
+        assert "Teasing" not in _render_wearer_profile(day.rt.own_words.facts())
+        day.rt.kinks.command(day.user, "kinks maybe humiliation", NOW)
+        text = _render_wearer_profile(day.rt.own_words.facts())
+        assert "Teasing: gentle and warm" in text and "Never an insult" in text and "No slogans" in text
 
 
 class TestMentioning:

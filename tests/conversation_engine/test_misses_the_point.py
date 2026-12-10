@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from conversation_engine.refusals import MISSED_RETRY, misses_the_point
+from conversation_engine.refusals import only_slogans, MISSED_RETRY, misses_the_point
 
 NO = "I can't unlock you early. Keep going and report back tonight."
 
@@ -43,3 +43,17 @@ def test_the_engine_writes_it_once_more(tmp_path) -> None:
     assert engine._on_the_point(NO, request, "I'm ready for something new", empty) == "Good. Your task comes today."
     assert any(m.content == MISSED_RETRY for m in asked[0].messages)
     assert engine._on_the_point("Well done.", request, "I did it", empty) == "Well done." and len(asked) == 1
+
+
+@pytest.mark.parametrize("reply, message", [
+    ("Got it. Stay focused on what works for you, and I'll keep pushing you forward.", "I really enjoy bondage and collars, but chores bore me"),
+    ("You've got this. Keep it up.", "I walked the dog and then cleaned the kitchen")])
+def test_a_reply_that_fits_any_message_is_written_again(reply, message) -> None:
+    assert only_slogans(reply, message)
+
+
+@pytest.mark.parametrize("reply, message", [
+    ("A clean kitchen before noon. Keep it up.", "I walked the dog and then cleaned the kitchen"), ("Stay focused.", "Yes Sir"), ("Good. Now rest.", "I walked the dog and cleaned"),
+    ("", "I walked the dog and cleaned")])
+def test_a_concrete_or_short_reply_stays(reply, message) -> None:
+    assert not only_slogans(reply, message)

@@ -278,13 +278,17 @@ class ConversationEngine:
     def _on_the_point(self, raw_text: str, request: ModelGenerationRequest, user_message: str, memory: WorkingMemorySnapshot) -> str:
         """D161 (live, 2026-12-10): a reply that repeats an earlier one, or refuses a release nobody asked for, is written once more. The second
         draft is used whatever it says; without one the first stays."""
-        from conversation_engine.refusals import MISSED_RETRY, is_model_refusal, misses_the_point
+        from conversation_engine.refusals import MISSED_RETRY, SLOGAN_RETRY, is_model_refusal, misses_the_point, only_slogans
         earlier = tuple((getattr(t.role, "value", str(t.role)), t.content) for t in memory.turns)
-        if not misses_the_point(raw_text, user_message, earlier):
+        if misses_the_point(raw_text, user_message, earlier):
+            again = MISSED_RETRY
+        elif only_slogans(raw_text, user_message):                      # D163: it would fit any message
+            again = SLOGAN_RETRY
+        else:
             return raw_text
-        logger.warning("The reply repeated itself or refused a release nobody asked for; written once more.", extra={"error_code": "missed_the_point"})
+        logger.warning("The reply missed the point (a repeat, a refusal nobody asked for, or only slogans); written once more.", extra={"error_code": "missed_the_point"})
         try:
-            retry = self._model.generate(request=ModelGenerationRequest(messages=self._with_tool_guidance(request.messages, MISSED_RETRY),
+            retry = self._model.generate(request=ModelGenerationRequest(messages=self._with_tool_guidance(request.messages, again),
                                                                         max_output_characters=request.max_output_characters))
         except LLMGenerationError:
             return raw_text

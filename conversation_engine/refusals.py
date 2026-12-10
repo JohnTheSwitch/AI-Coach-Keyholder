@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 
-__all__ = ["is_model_refusal", "REFUSAL_RETRY", "REFUSAL_FALLBACK", "claims_fabricated_record", "CONTRACT_TRUTH", "misses_the_point", "MISSED_RETRY"]
+__all__ = ["is_model_refusal", "REFUSAL_RETRY", "REFUSAL_FALLBACK", "claims_fabricated_record", "CONTRACT_TRUTH", "misses_the_point", "MISSED_RETRY", "only_slogans", "SLOGAN_RETRY"]
 
 _PATTERNS = re.compile(
     r"(i can(?:no|')t engage in this (?:conversation|discussion|topic)"
@@ -56,6 +56,32 @@ def misses_the_point(reply: str | None, user_message: str, earlier: tuple[tuple[
         return True
     asked = [user_message, *[text for role, text in recent[-2:] if role == "user"]]
     return _RELEASE_NO.search(reply.replace("’", "'")) is not None and not any(_RELEASE_TALK.search(t) for t in asked)
+
+
+# D163 (live, 2026-12-10): a wearer wrote half a page about what they enjoy and got "Stay focused on what works for you. Keep the balance right." Such a reply
+# fits any message, so it answers none. It is recognised when it has a slogan and picks up nothing the user wrote.
+_SLOGAN = re.compile(r"\b(?:stay (?:calm and |sharp and |strong and )?(?:focused|sharp|on track|on course|the course|calm|strong|disciplined|consistent|the path)"
+                     r"|keep (?:it up|going|moving(?: forward)?|pushing(?: forward)?|showing up|up the (?:good|great) work|that energy(?: flowing)?|your focus|the balance|(?:them|it) tight)"
+                     r"|you(?:'ve| have)? got this|no (?:shortcuts|excuses|overdoing it)|(?:you're|you are) on track|focus on (?:what comes next|what works|what's in front of you))\b",
+                     re.IGNORECASE)
+_EVERYDAY = frozenset("about after again also always because been before being could does doing down from going good have here into just know like little more morning much need only "
+                      "really should some sure thank thanks that them then there these they thing things think this time today very want well what when where which while will "
+                      "with would your yours coach mistress master right okay please".split())
+SLOGAN_RETRY = ("IMPORTANT: your last draft was empty encouragement that would fit any message. Read the user's latest message again, pick one concrete thing from it and react to "
+                "exactly that, in character, in one to three short sentences. No slogans: not \"stay focused\", \"keep it up\", \"you've got this\" or anything like them. "
+                "Invent no tasks and no rules.")
+
+
+def _content(text: str) -> set[str]:
+    return {w[:5] for w in re.findall(r"[a-z]{4,}", text.lower().replace("’", "'")) if w not in _EVERYDAY}
+
+
+def only_slogans(reply: str | None, user_message: str) -> bool:
+    """The reply has a slogan and not one word in common with a message that said something."""
+    said = _content(user_message or "")
+    if not reply or len(said) < 2 or _SLOGAN.search(reply.replace("’", "'")) is None:
+        return False
+    return not said & _content(_SLOGAN.sub(" ", reply.replace("’", "'")))
 
 
 def is_model_refusal(text: str | None) -> bool:

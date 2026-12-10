@@ -47,6 +47,7 @@ _SAME = {"collars": "collar", "furry": "pet_play", "pup": "pet_play", "puppy": "
          "spankings": "impact", "chores": "service", "rules": "discipline", "kneeling": "protocol", "vibrator": "vibration", "vibrators": "vibration",
          "plug": "anal", "plugs": "anal", "dildo": "anal", "denial": "edging", "blindfold": "sensory", "clamps": "clips", "clothespins": "clips",
          "piss": "watersports", "pee": "watersports", "workout": "exercise", "workouts": "exercise", "degradation": "humiliation",
+         "exhibitionism": "nudity", "naked": "nudity", "nude": "nudity", "deepthroat": "oral", "deepthroating": "oral", "blowjob": "oral",
          "sissy": "feminization", "ballbusting": "cbt", "role play": "roleplay", "roleplaying": "roleplay", "lines": "writing"}
 _DECIDE = re.compile(r"^kinks?\s+(reject|allow)\s+(\d+)$", re.IGNORECASE)
 
@@ -106,8 +107,34 @@ class KinkProfile:
         """The catalogue tasks they may be given now: an area they love or like, gear for every group, not rejected, suiting `mode`."""
         levels, rejected = self.levels(), self.rejected()
         have = self._owned() if owned is None else owned
-        return [t for t in CATALOGUE if levels.get(t.area) in GIVES_TASKS and t.key not in rejected and mode in t.modes
+        return [t for t in CATALOGUE if all(levels.get(a) in GIVES_TASKS for a in (t.area, *t.also)) and t.key not in rejected and mode in t.modes
                 and all(GROUPS[g] & have for g in t.needs)]
+
+    def wanting_gear(self) -> dict[str, list[str]]:
+        """D163: areas they love that give no task only because no piece for it is known -> the gear groups that would open it."""
+        levels, fits = self.levels(), {t.area for t in self.fitting()}
+        out: dict[str, list[str]] = {}
+        for t in CATALOGUE:
+            if levels.get(t.area) == "love" and t.area not in fits and t.needs:
+                out.setdefault(t.area, []).extend(g for g in sorted(t.needs) if g not in out.get(t.area, []))
+        return out
+
+    def weight(self, task: KinkTask) -> int:
+        """D163: how often a task comes compared with others: what they love most, then combinations of what they love, then what they like."""
+        levels = self.levels()
+        return (3 if levels.get(task.area) == "love" else 1) + sum(1 for a in task.also if levels.get(a) == "love")
+
+    def rate_new(self, text: str, now: datetime) -> list[str]:
+        """D163: from a message with `kinks <level> ...` lines they sent earlier, only the areas they have not rated at all (a word that meant no
+        area then may mean one now). Returns the areas set."""
+        said, new, have = " ".join((text or "").split()), [], self.levels()
+        clauses = list(_CLAUSE.finditer(said))
+        for i, m in enumerate(clauses):
+            level = _LEVEL.get(m.group(1).lower(), m.group(1).lower())
+            areas = [a for a in _areas_from(said[m.end():(clauses[i + 1].start() if i + 1 < len(clauses) else None)])[0] if a not in have]
+            if areas and self._set(areas, level, now):
+                new += areas
+        return new
 
     def gear_for(self, task: KinkTask, owned: frozenset) -> frozenset:
         """The pieces of theirs a task uses (one of each group), for the daily task's `needs`."""

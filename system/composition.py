@@ -230,6 +230,27 @@ def _owner_lock_resolver(config, core, *, kh_tokens, lock_client, notifications,
                              lock_client=lock_client, clock=source, notify=notify, single_account=single)
 
 
+def build_wearer_lock_guard(cfg, core, *, token_manager, lock_client, lock_of, photos, busy, notify, halt_source=None, clock: Clock | None = None):
+    """D163: keeps THIS wearer's confirmed paired lock set up for them (chaster/extension_plan.py plan_wearer_lock), with every guarantee of the
+    extension guard: their own execution halt and the platform halt hold it, the attempt is recorded first, and only a fresh read counts as done.
+    `photos()`: whether their tasks need a photo; `busy()`: an opening is running, whose own settings are put back later. None without a keyholder."""
+    from chaster.extension_config import LockConfigurationReader
+
+    account = getattr(cfg, "chaster_execution_keyholder_user_id", None)
+    if not account or token_manager is None or lock_client is None:
+        return None
+
+    def ids(now):
+        lock_id = None if busy() else lock_of()
+        return ([lock_id] if lock_id else []), []
+
+    return ExtensionGuard(cfg.db_path, core=core, control=_WithGlobalHalt(ExecutionControl(cfg.db_path, core=core), halt_source),
+                          reader=LockConfigurationReader(token_manager=token_manager, lock_client=lock_client),
+                          transport=ChasterHttpTransport(token_manager=token_manager, keyholder_user_id=account, clock=clock or SystemClock(),
+                                                         journal=_extension_journal(core)),
+                          account_user_id=account, list_lock_ids=ids, notify=notify, wearer_photos=photos)
+
+
 def build_exemption_opening(config, core, *, token_manager, lock_client, halt_source=None, clock: Clock | None = None, owner_lock=None):
     """What opens the lock for an approved exemption, or None when no lock is configured. Reached through this wiring layer only."""
     from chaster._http import send_with_ordered_headers

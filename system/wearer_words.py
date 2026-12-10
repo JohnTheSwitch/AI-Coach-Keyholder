@@ -21,7 +21,7 @@ from infrastructure.text import plain_text
 from kinks.catalogue import AREAS
 from obedience.service import GEAR, GEAR_ALIASES, ROLE
 
-__all__ = ["gear_from_words", "kinks_from_prose", "asks_who_sets_tasks", "KinkWords"]
+__all__ = ["gear_from_words", "kinks_from_prose", "asks_who_sets_tasks", "gym_from_words", "KinkWords"]
 
 # ---------------------------------------------------------------- gear
 
@@ -81,7 +81,9 @@ def gear_from_words(text: str) -> tuple[list[tuple[str, str | None]], list[str]]
 # Only words that mean the area itself. Gear words ("a dildo") never rate a kink, and an everyday word does not either.
 _AREA_WORDS = {**{words: area for area, (words, _about) in AREAS.items()}, "collars": "collar", "petplay": "pet_play", "pup play": "pet_play", "puppy play": "pet_play",
                "spanking": "impact", "denial": "edging", "role play": "roleplay", "degradation": "humiliation", "teasing": "humiliation",
-               "bullying": "humiliation", "chores": "service", "writing lines": "writing", "ballbusting": "cbt", "cock and ball torture": "cbt"}
+               "bullying": "humiliation", "chores": "service", "writing lines": "writing", "ballbusting": "cbt", "cock and ball torture": "cbt",
+               "naked": "nudity", "nude": "nudity", "exhibitionism": "nudity", "deep throat": "oral", "deepthroat": "oral", "deepthroating": "oral",   # D163
+               "deep throating": "oral", "blowjobs": "oral"}
 _AREA = re.compile(r"\b(" + "|".join(sorted((re.escape(w) for w in _AREA_WORDS), key=len, reverse=True)) + r")\b")
 _NEVER = re.compile(r"\b(off[- ]limits?|hard limits?|absolutely not|hard no|is a no|are a no|never (want|do|touch|ask)|don't (ever )?want|do not want|hate)\b")
 _NO_OPINION = re.compile(r"\bno (real |strong |particular )?(thoughts?|opinions?|preferences?|feelings?|idea|experience)\b|\b(neutral|indifferent|not sure|don't know|haven't tried|never tried)\b")
@@ -139,6 +141,9 @@ def kinks_from_prose(text: str) -> KinkWords | None:
                 rated += len(areas)
             elif _CAN.search(low) is not None:
                 found.notes.append(own)
+                for area in areas:                                # D163: "can enjoy being made to ...": sometimes, so a like
+                    if area not in found.levels:
+                        found.levels[area] = "like"
             elif _POSITIVE.search(low) is not None:
                 level = "like" if _SOMEWHAT.search(low) is not None or _STRONG.search(low) is None else "love"
                 for area in areas:
@@ -152,6 +157,21 @@ def kinks_from_prose(text: str) -> KinkWords | None:
             previous = areas or previous
     about_kinks = re.search(r"\bkinks?\b", plain_text(text)) is not None
     return found if rated >= (1 if about_kinks else 3) else None
+
+
+# ---------------------------------------------------------------- what they train with at home (D163)
+
+_GYM = re.compile(r"\b(?:my|a|the|our|i have|i've got|i own|i've) (?:small |little |own )?(?:home |garage |basement )?(?:gym|weights room)\b|\bhome gym\b|\bat home i(?:'ve| have)\b")
+_GYM_PIECES = (("treadmill", r"\btreadmills?\b"), ("rower", r"\brow(?:ing machine|er)s?\b"), ("exercise_bike", r"\b(?:exercise|stationary|spin|air) bikes?\b"),
+               ("weights", r"\b(?:free ?weights?|dumb ?bells?|kettle ?bells?)\b"), ("bands", r"\b(?:exercise|resistance|elastic|fitness) bands?\b"))
+
+
+def gym_from_words(text: str) -> list[str]:
+    """The pieces of their home gym named in the same message ("in my home gym (treadmill, dumbbells)"); [] for anything else."""
+    low = plain_text(text) if isinstance(text, str) and len(text) <= 2500 else ""
+    if _GYM.search(low) is None or re.search(r"\b(?:don't|do not|no longer|never|wish|want to buy|sold)\b[^.!?]{0,40}\b(?:gym|treadmill|weights)\b", low):
+        return []
+    return [piece for piece, pattern in _GYM_PIECES if re.search(pattern, low)]
 
 
 # ---------------------------------------------------------------- who sets the tasks

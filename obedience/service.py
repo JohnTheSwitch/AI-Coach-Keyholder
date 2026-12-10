@@ -177,7 +177,14 @@ GEAR: dict[str, str] = {
     "pup_hood": "pup hood",
     "butt_plug": "butt plug",
     "dildo": "dildo",
+    # D163: what another wearer trains with at home, for exercise tasks (kinks/); never shown to the owner, whose gym has its own plan.
+    "treadmill": "treadmill",
+    "rower": "rowing machine",
+    "weights": "free weights",
+    "bands": "exercise bands",
+    "exercise_bike": "exercise bike",
 }
+GYM = frozenset({"treadmill", "rower", "weights", "bands", "exercise_bike"})
 DEFAULT_OWNED = frozenset({"airpods", "deep_diver", "bijou_large", "rimfire_s", "dildo_purple", "dildo_big", "rope_cotton", "rope_hemp", "toy_cuffs",
                            "gag"})
 ALL_GEAR = frozenset(GEAR)
@@ -199,6 +206,7 @@ ROLE: dict[str, str] = {
     "bondage_harness": "bondage harness (collar, waist strap, velcro cuffs)", "airpods": "noise-cancelling earphones", "leash": "leash",
     "wand": "wand vibrator", "clothespins": "clothespins", "straps": "bondage straps", "handcuffs": "handcuffs", "sleeve": "vibrating sleeve",
     "pup_hood": "pup hood", "butt_plug": "butt plug", "dildo": "dildo",
+    "treadmill": "treadmill", "rower": "rowing machine", "weights": "free weights", "bands": "exercise bands", "exercise_bike": "exercise bike",
 }
 NAME_VARIANTS: dict[str, tuple[str, ...]] = {
     "deep_diver": ("gray Satisfyer Deep Diver (vibrating plug)", "gray Satisfyer Deep Diver", "gray Deep Diver", "Satisfyer Deep Diver", "Deep Diver"),
@@ -216,6 +224,8 @@ GEAR_ALIASES.update({"bondage_harness": "bondage_harness", "earphones": "airpods
 GEAR_ALIASES.update({"magic_wand": "wand", "wand_vibrator": "wand", "clothes_pins": "clothespins", "pegs": "clothespins", "strap": "straps",
                      "short_straps": "straps", "handcuff": "handcuffs", "metal_handcuffs": "handcuffs", "sleeve_vibrator": "sleeve",
                      "hood": "pup_hood", "buttplug": "butt_plug", "plug": "butt_plug", "lovense": "deep_diver", "anal_vibrator": "deep_diver",
+                     "dumbbells": "weights", "dumbbell": "weights", "kettlebell": "weights", "kettlebells": "weights", "free_weight": "weights",
+                     "resistance_bands": "bands", "elastic_bands": "bands", "band": "bands", "stationary_bike": "exercise_bike", "spin_bike": "exercise_bike",
                      "vibrating_plug": "deep_diver"})      # D152: the generic words another wearer uses
 
 IMPLIED = {"bondage_harness": frozenset({"collar"})}          # the harness has a collar: collar tasks work with it
@@ -258,6 +268,10 @@ POSES: tuple[tuple[str, str, int], ...] = (                # (key, words, max mi
     ("corner", "kneeling in a corner, hands behind your back", 25),
     ("facedown", "lying face down, legs apart", 30),
 )
+# D163: a wearer's task ends while they are still alone, with time to dress and put everything away before anyone is home.
+CLEAR_UP = timedelta(minutes=10)
+LEAST_ROOM = 25                          # minutes: with less time alone than this, no task starts any more
+ASK_AGAIN = timedelta(minutes=90)        # "not alone" now: asked again this much later at the earliest, the same day, while the hours last
 DISCREET_MINUTES = 15
 DEAF_MINUTES = 15                      # B5: sensory deprivation 15 minutes at most
 CLAMP_MINUTES = 10
@@ -635,6 +649,8 @@ class Ports:
     feature_on: Callable[[str], bool] = lambda feature: True   # owner, 2026-11-16 (features/): "workouts", "erotic_tasks"
     midnight: Callable[[date], datetime] | None = None     # the end of a local day (owner, 2026-11-23: a toy pause moves a deadline up to it)
     task_time: Callable[[datetime], bool] | None = None    # D161: when the daily task may come (the hours a wearer is alone); None: free_time
+    alone_until: Callable[[datetime], datetime | None] = lambda at: None   # D163: the end of the hours they are alone, while they are; else None
+    only_alone: Callable[[datetime], bool] = lambda at: False     # D163: tasks only while alone, so "not alone" means no task instead of a discreet one
     window_started: Callable[[], datetime | None] = lambda: None   # the running Penalty Window's start (owner, 2026-12-02: no extra task in its first day)
 
 
@@ -1068,8 +1084,8 @@ class ObedienceTasks:
         """Read-only: today's task row, or None."""
         return self._row_for(self._ports.today(now))
 
-    def _pick(self, day: date, mode: str = ALONE, owned: frozenset | None = None, *, erotic_only: bool = False) -> Task:
-        task = self._pick_raw(day, mode, owned, erotic_only=erotic_only)
+    def _pick(self, day: date, mode: str = ALONE, owned: frozenset | None = None, *, erotic_only: bool = False, room: int | None = None) -> Task:
+        task = self._pick_raw(day, mode, owned, erotic_only=erotic_only, room=room)
         return _replace(task, text=self.personalize(task.text)) if task is not None else task
 
     def labels(self) -> dict[str, str]:
@@ -1099,13 +1115,13 @@ class ObedienceTasks:
         name = (labels or {}).get(gear)
         return name or (ROLE[gear] if self.generic_names else GEAR[gear])
 
-    def _pick_raw(self, day: date, mode: str = ALONE, owned: frozenset | None = None, *, erotic_only: bool = False) -> Task:
+    def _pick_raw(self, day: date, mode: str = ALONE, owned: frozenset | None = None, *, erotic_only: bool = False, room: int | None = None) -> Task:
         """Workout about one day in four; otherwise the plug ladder (never two days running: a rest day between plug sessions), a composed
         pose task, or one of the extras. Nothing used in the last REPEAT_DAYS days, never yesterday's main gear, only gear he owns, and only
         tasks that suit `mode` (alone: the full versions; discreet: quiet and short)."""
         owned = effective(self.owned_gear() if owned is None else owned)
         if self.custom is not None:
-            return self._pick_custom(day, mode, owned)
+            return self._pick_custom(day, mode, owned, room)
         carried = self._carried(day, mode)
         if carried is not None:
             return carried
@@ -1155,9 +1171,10 @@ class ObedienceTasks:
         return (compose(self._rng, banned, yesterday_gear, owned, mode) or compose(self._rng, set(), set(), owned, mode)
                 or (self._rng.choice(extras) if erotic_only and extras else self._rng.choice(workouts)))
 
-    def _pick_custom(self, day: date, mode: str, owned: frozenset) -> Task:
+    def _pick_custom(self, day: date, mode: str, owned: frozenset, room: int | None = None) -> Task:
         """Another wearer (owner, 2026-11-17): only their approved tasks that suit the mode and their gear, not one used in the last
-        REPEAT_DAYS days when another is left, never yesterday's. With none (all rejected later, or the gear for them removed): CUSTOM_FALLBACK,
+        REPEAT_DAYS days when another is left, never yesterday's. D163: what they love comes most, not two days from the same area when another is
+        left, and only what fits into `room`, the minutes they are still alone. With none (all rejected later, or the gear for them removed): CUSTOM_FALLBACK,
         which needs nothing and shows only what their spot checks already show."""
         since = (day - timedelta(days=REPEAT_DAYS)).isoformat()
         with self._core.transaction() as tx:
@@ -1167,15 +1184,23 @@ class ObedienceTasks:
         yesterday = {r["catalog_key"] for r in rows if r["local_date"] == (day - timedelta(days=1)).isoformat()}
         fits = [Task(t.key, t.text, "erotic", t.needs, t.modes) for t in self.custom.approved()
                 if mode in t.modes and t.needs <= owned and t.key not in yesterday]
+        weights = {t.key: 4 for t in fits}        # written for them and approved by them
         if self.kinks is not None:                # D152: the shared catalogue, only areas they love or like, their gear, never a rejected one
             try:
-                fits += [Task(k.key, k.text, "erotic", self.kinks.gear_for(k, owned), k.modes) for k in self.kinks.fitting(owned, mode)
-                         if k.key not in yesterday]
+                for k in self.kinks.fitting(owned, mode):
+                    if k.key not in yesterday:
+                        fits.append(Task(k.key, k.text, "erotic", self.kinks.gear_for(k, owned), k.modes))
+                        weights[k.key] = self.kinks.weight(k)
             except Exception:
                 logger.exception("The kink catalogue could not be read; their own tasks only.")
+        if room is not None:
+            fits = [t for t in fits if task_minutes(t.text) + 5 + CLEAR_UP.total_seconds() / 60 <= room]
         if not fits:
             return CUSTOM_FALLBACK
-        return self._rng.choice([t for t in fits if t.key not in recent] or fits)
+        fresh = [t for t in fits if t.key not in recent] or fits
+        areas = {k.rsplit(":", 1)[0] for k in yesterday if k.startswith("kink:")}
+        fresh = [t for t in fresh if t.key.rsplit(":", 1)[0] not in areas] or fresh
+        return self._rng.choices(fresh, [weights.get(t.key, 1) for t in fresh])[0]
 
     def _avoided(self, day: date) -> tuple[set[str], frozenset]:
         """(task keys, their parts) he avoided in the AVOID_DAYS before `day`: postponed ("someone's around") or failed. Never the health or
@@ -1313,7 +1338,7 @@ class ObedienceTasks:
         one of them goes in his ass. Once per task; a training session gets none. Never a consequence."""
         import json
         with self._core.transaction() as tx:
-            rows = [dict(r) for r in tx.fetch_all("SELECT id, local_date, slot FROM obedience_tasks WHERE user_id = ? AND status = 'planned' AND catalog_key = ? "
+            rows = [dict(r) for r in tx.fetch_all("SELECT id, local_date, slot, planned_at FROM obedience_tasks WHERE user_id = ? AND status = 'planned' AND catalog_key = ? "
                                                   "AND prepared IS NULL AND planned_at <= ? AND planned_at > ?",
                                                   (self.user_id, ASK_KEY, _iso(now + PREP_AHEAD), _iso(now)))]
         # Bug fix 2026-11-18 (live): the heads-up went out with no lock (the day after a release), for a task that could never be put in Chaster.
@@ -1322,8 +1347,14 @@ class ObedienceTasks:
             return
         for row in rows:
             day = date.fromisoformat(row["local_date"])
-            picks = {m: (self._pick(day, m, erotic_only=True) if row.get("slot") in (1, OPTIONAL_SLOT) else self._pick(day, m)) for m in (ALONE, DISCREET)}
+            at = max(now, _parse_iso(row["planned_at"]))
+            room, only_alone = self._room(at), self._ports.only_alone(at)
+            fit = {} if room is None else {"room": room}
+            picks = {m: (self._pick(day, m, erotic_only=True, **fit) if row.get("slot") in (1, OPTIONAL_SLOT) else self._pick(day, m, **fit))
+                     for m in (ALONE, DISCREET)}
             anal = [m for m, t in picks.items() if uses_anal(t.text)]
+            if only_alone and ALONE in anal:
+                anal = [ALONE, DISCREET]                                # there is no other version: it does use one
             stored = json.dumps({m: {"key": t.key, "text": t.text, "note": t.dm_note} for m, t in picks.items()})
 
             def write(tx: Transaction, _s: object, r=row) -> None:
@@ -1394,9 +1425,16 @@ class ObedienceTasks:
                 return False
             if mode is None:
                 return False                                            # waits for his answer (no timer since 2026-11-16)
-            prepared = self._prepared(row, mode)
-            task = prepared or (self._pick(self._ports.today(now), mode, erotic_only=True) if row.get("slot") in (1, OPTIONAL_SLOT)
-                                else self._pick(self._ports.today(now), mode))
+            prepared, room = self._prepared(row, mode), self._room(now) if mode == ALONE else None
+            if room is not None and room < LEAST_ROOM:                  # answered at the very end of their time alone
+                if self._close(row, "skipped", "no_free_slot", now, text="There's too little time left while you're alone, so there's no task today."):
+                    decision("obedience", "The alone question was answered too late for a task; no consequence.", minutes_left=room)
+                return False
+            if prepared is not None and room is not None and task_minutes(prepared.text) + 5 + CLEAR_UP.total_seconds() / 60 > room:
+                prepared = None
+            fit = {} if room is None else {"room": room}
+            task = prepared or (self._pick(self._ports.today(now), mode, erotic_only=True, **fit) if row.get("slot") in (1, OPTIONAL_SLOT)
+                                else self._pick(self._ports.today(now), mode, **fit))
             key, text, note = task.key, task.text, task.dm_note
         photos = self.photos()
         if not photos:
@@ -1413,6 +1451,9 @@ class ObedienceTasks:
                 while self._ports.today(later).isoformat() == row["local_date"]:
                     at, later = (later if self._ports.free_time(later) else at), later + PLAN_STEP
             deadline = at
+        alone_until = self._ports.alone_until(now) if mode == ALONE and not row.get("details") else None
+        if alone_until is not None:
+            deadline = min(deadline, alone_until - CLEAR_UP)
         full = False
         if row.get("details"):
             how = f"When you're done, in Chaster: {text}" if photos else "When you're done, say so here or mark it as done in Chaster."
@@ -1420,7 +1461,7 @@ class ObedienceTasks:
                        f"{STOP_LINE}")
             actions = ()        # owner, 2026-11-29: no health button on the card ("I just don't need to be tempted"); see HEALTH_AFTERWARDS
         else:
-            version = {ALONE: "the full version, you're alone", DISCREET: "a discreet version"}.get(mode, "")
+            version = "" if self._ports.only_alone(now) else {ALONE: "the full version, you're alone", DISCREET: "a discreet version"}.get(mode, "")
             what = "Your board task" if row.get("slot") == 2 else "Your task for today"
             head = f"{what} is in Chaster now ({version}):" if version else f"{what} is in Chaster now:"
             erotic = not key.startswith(("workout_", "board:")) or key.startswith("board:e:")
@@ -1434,8 +1475,9 @@ class ObedienceTasks:
             message = (f"{head}\n{text}\n" + (f"Only between us: {note}\n" if note else "")
                        + due + (f" {DISCRETION} {SAFETY}" if full else "")
                        + (f" {STOP_LINE}" if key.startswith("workout_") else "")
-                       + (f" {extra}" if extra else ""))
-            actions = (ActionSpec(action_id=f"obedience:later:{row['id']}", label="Someone's around (+2 h, once)"),)
+                       + (f" {extra}" if extra else "")
+                       + (f" Be dressed and have everything put away by {self._ports.local_clock(alone_until - CLEAR_UP)}." if alone_until is not None else ""))
+            actions = (ActionSpec(action_id=f"obedience:later:{row['id']}", label="Someone's around" if self._ports.only_alone(now) else "Someone's around (+2 h, once)"),)
             if self.toy is not None and uses_toy(text):            # owner, 2026-11-17: the bot runs the Deep Diver once he says it's in
                 message += f" {TOY_OFFER}"
                 actions = (ActionSpec(action_id=f"obedience:toy:{row['id']}", label="It's in: run it"),) + actions
@@ -1480,12 +1522,59 @@ class ObedienceTasks:
             return None
         return Task(got["key"], got["text"], "erotic", dm_note=got.get("note") or "") if got else None
 
+    def _room(self, at: datetime) -> int | None:
+        """D163: the minutes they are still alone at `at`; None when that isn't known (then nothing is limited)."""
+        end = self._ports.alone_until(at)
+        return None if end is None else int((end - at).total_seconds() // 60)
+
+    def has_task_now(self) -> bool:
+        """Read-only (D163): a task is asked about or out."""
+        with self._core.transaction() as tx:
+            return tx.fetch_one("SELECT 1 FROM obedience_tasks WHERE user_id = ? AND status IN ('asking', 'assigned')", (self.user_id,)) is not None
+
+    def not_alone(self, now: datetime) -> str | None:
+        """D163: they say in words that somebody is home: the task that is asked about or out comes off. None when nothing is open."""
+        with self._core.transaction() as tx:
+            rows = [dict(r) for r in tx.fetch_all("SELECT * FROM obedience_tasks WHERE user_id = ? AND status IN ('asking', 'assigned') AND local_date = ? "
+                                                  "AND details IS NULL ORDER BY slot", (self.user_id, self._ports.today(now).isoformat()))]
+        said = [self._not_now(row, now) for row in rows]
+        return said[0] if said else None
+
+    def _not_now(self, row: dict, now: datetime) -> str:
+        """D163: a wearer whose tasks come only while they are alone isn't. Nothing erotic is ever asked of them with somebody home, so the task
+        comes off with no consequence; it is asked again later that day only while their hours alone last."""
+        if row["deadline"] and now > _parse_iso(row["deadline"]) + CLOCK_SKEW:
+            return "The deadline has passed, so this goes the usual way. Tell me what happened when I ask."
+        if row["status"] == "assigned":
+            self._take_back(row)
+        moments = [m for m in self._moments(now, self._ports.task_time or self._ports.free_time) if m >= now + ASK_AGAIN]
+        if not moments or row.get("slot"):
+            if self._close(row, "skipped", "not_alone", now):
+                decision("obedience", "The wearer isn't alone, so the task came off; no consequence.", task=row["catalog_key"])
+            return "Then there's no task now, and it doesn't count against you."
+        at = self._rng.choice(moments)
+
+        def write(tx: Transaction, _s: object) -> bool:
+            done = tx.execute("UPDATE obedience_tasks SET status = 'planned', planned_at = ?, catalog_key = ?, text = '', mode = NULL, task_id = NULL, "
+                              "deadline = NULL, prepared = NULL WHERE id = ? AND status IN ('asking', 'assigned')", (_iso(at), ASK_KEY, row["id"])).rowcount
+            if done:
+                write_event(tx, DomainEvent(event_type="obedience.task_moved", source_module="obedience", occurred_at=now,
+                                            payload={"obedience_task_id": row["id"], "was": row["planned_at"], "planned_at": _iso(at)}))
+            return bool(done)
+
+        apply_transition(self._core, write=write)
+        decision("obedience", "The wearer isn't alone now; the task is asked about again later today.", planned_at=_iso(at))
+        return "Then not now, and it doesn't count against you. I'll ask again later, while you're alone."
+
     def _ask(self, row: dict, now: datetime) -> None:
         """Owner, 2026-11-15: before the task, "Are you alone right now?". Alone = the full version, not alone = a discreet one; both mandatory."""
         text = (f"Your task for today is ready. Are you alone right now? Alone gets the full version, not alone a discreet one; both are "
                 f"mandatory. Answer when you can, even in quiet hours; unanswered at midnight counts as a missed task.")
         actions = (ActionSpec(action_id=f"obedience:alone:{row['id']}", label="I'm alone"),
                    ActionSpec(action_id=f"obedience:discreet:{row['id']}", label="Not alone"))
+        if self._ports.only_alone(now):
+            text = ("Your task for today is ready. Are you alone right now? It's only for when you are; if you aren't, I'll ask another time. "
+                    "Unanswered at midnight counts as a missed task.")
         if row.get("slot") == OPTIONAL_SLOT:
             text, actions = OPTIONAL_ASK, actions + (ActionSpec(action_id=f"obedience:skip:{row['id']}", label="Skip"),)
 
@@ -1495,7 +1584,7 @@ class ObedienceTasks:
             if done:
                 write_event(tx, DomainEvent(event_type="obedience.alone_asked", source_module="obedience", occurred_at=now,
                                             payload={"obedience_task_id": row["id"]}))
-                enqueue_in_transaction(tx, user_id=self.user_id, kind="obedience_task", dedupe_key=f"obedience:ask:{row['id']}", now=now, immediate=True,
+                enqueue_in_transaction(tx, user_id=self.user_id, kind="obedience_task", dedupe_key=f"obedience:ask:{row['id']}" + (f":{row['planned_at']}" if row.get("asked_at") else ""), now=now, immediate=True,
                                        text=text, actions=actions)
             return bool(done)
 
@@ -1509,6 +1598,8 @@ class ObedienceTasks:
             return "That question was withdrawn: today's task is your workout."     # D130: Claude's `training-today` replaced it
         if row["status"] != "asking" or row.get("mode"):
             return "Already answered."
+        if mode == DISCREET and self._ports.only_alone(now):
+            return self._not_now(row, now)
 
         def write(tx: Transaction, _s: object) -> bool:
             done = tx.execute("UPDATE obedience_tasks SET mode = ? WHERE id = ? AND status = 'asking' AND mode IS NULL", (mode, row["id"])).rowcount
@@ -1525,6 +1616,10 @@ class ObedienceTasks:
             started = self._start(self._row(row["id"]), now)
         except Exception:
             logger.exception("The obedience task could not start after the answer; it is retried.")
+        if not started and (self._row(row["id"]) or {}).get("status") == "skipped":
+            return "Noted."                                              # the reason is in its own message
+        if self._ports.only_alone(now):
+            return "It's in Chaster now." if started else "It comes as soon as Chaster's task slot is free."
         head = "Alone: the full version." if mode == ALONE else "Not alone: a discreet version."
         return f"{head} It's in Chaster now." if started else f"{head} It comes as soon as Chaster's task slot is free."
 
@@ -1693,7 +1788,7 @@ class ObedienceTasks:
             name = name[: -len(reason) - 1]
         gear = name if name in GEAR else GEAR_ALIASES.get(name)
         if gear is None:
-            return f"I don't know that piece. Pieces: {', '.join(sorted(ROLE.values() if self.generic_names else GEAR))}."
+            return f"I don't know that piece. Pieces: {', '.join(sorted(ROLE.values() if self.generic_names else set(GEAR) - GYM))}."
         owned = 1 if words[1] == "add" else 0
         if owned and self.add_hook is not None:
             try:
@@ -1730,7 +1825,7 @@ class ObedienceTasks:
     def _gear_list(self) -> str:
         owned, labels = self.owned_gear(), self.labels()
         have = ", ".join(self._gear_name(g, labels) for g in GEAR if g in owned) or "nothing"
-        missing = ", ".join(self._gear_name(g) for g in GEAR if g not in owned) or "nothing"
+        missing = ", ".join(self._gear_name(g) for g in GEAR if g not in owned and (self.generic_names or g not in GYM)) or "nothing"
         how = "Change it with `gear add <piece>` or `gear remove <piece>`."
         if self.generic_names:
             how = "Change it with `gear add <piece>` (or `gear add <piece> as <your name for it>`) or `gear remove <piece>`."
@@ -2142,6 +2237,8 @@ class ObedienceTasks:
 
     def _postpone(self, row: dict, now: datetime) -> str:
         """Once per task: the photo deadline moves to POSTPONE from now. A second press, or one after a photo was sent, changes nothing."""
+        if self._ports.only_alone(now) and row["status"] == "assigned":
+            return self._not_now(row, now)
         if row["postponed_at"]:
             return "You already postponed this one. Do it now, or it counts as missed."
         if row["status"] != "assigned" or not row["deadline"]:

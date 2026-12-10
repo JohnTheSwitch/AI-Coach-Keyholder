@@ -203,10 +203,10 @@ class TestItNeverOversteps:
         assert "Private task text" not in str(w.notices) and "Private task text" not in str(w.audit())
 
     def test_it_can_reach_only_the_policy_plan(self) -> None:
-        """The community review plans stay out of reach: their forward write is CLI-only. The guard is excepted from that isolation test for this one plan and nothing else."""
+        """The community review plans stay out of reach: their forward write is CLI-only. The guard is excepted from that isolation test for its two plans (D163: another wearer's lock) and nothing else."""
         tree = ast.parse((ROOT / "chaster_execution" / "extension_guard.py").read_text(encoding="utf-8"))
         imported = {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module == "chaster.extension_plan" for a in n.names}
-        assert imported == {"ReviewPlan", "plan_extension_policy"}
+        assert imported == {"ReviewPlan", "plan_extension_policy", "plan_wearer_lock"}
         assert not any(isinstance(n, ast.ImportFrom) and (n.module or "").endswith("extension_review") for n in ast.walk(tree))
 
     def test_it_can_reach_only_set_extensions(self) -> None:

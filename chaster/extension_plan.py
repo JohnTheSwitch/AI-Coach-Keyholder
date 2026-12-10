@@ -121,37 +121,61 @@ def plan_review_revert(config: LockConfiguration) -> ReviewPlan:
     Every other extension (`pillory`, `link`, ...) and every other field is sent back exactly as read; nothing is added. A lock that never
     had `verification-picture` is fine (the revert does not require it)."""
 
-    def revert(ext, cfg: dict) -> list[FieldChange]:
-        changes: list[FieldChange] = []
-        for flag in PICTURE_DEPENDENT_FLAGS.get(ext.slug, ()):
-            if cfg.get(flag) is True:
-                cfg[flag] = False
-                changes.append(FieldChange(slug=ext.slug, field=flag, before="on", after="off"))
-        if ext.slug != "tasks":
-            return changes
-        pv = cfg.get("peerVerification")
-        if isinstance(pv, dict):
-            pv = dict(pv)
-            if pv.get("enabled") is True:
-                pv["enabled"] = False
-                changes.append(FieldChange(slug="tasks", field="peerVerification.enabled", before="on", after="off"))
-            if pv.get("visibility") is not None and pv.get("visibility") != PRIVATE_VISIBILITY:
-                changes.append(FieldChange(slug="tasks", field="peerVerification.visibility", before=str(pv["visibility"]),
-                                           after=PRIVATE_VISIBILITY))
-                pv["visibility"] = PRIVATE_VISIBILITY
-            cfg["peerVerification"] = pv
-        if isinstance(cfg.get("tasks"), list):
-            items = cfg["tasks"]
-            for flag in ("verificationRequired", "codeRequired"):
-                on = sum(1 for t in items if isinstance(t, dict) and t.get(flag) is True)
-                if on:
-                    changes.append(FieldChange(slug="tasks", field=f"tasks[].{flag}", before=f"on for {on} of {len(items)} tasks",
-                                               after="off"))
-            cfg["tasks"] = [({**t, **{f: False for f in ("verificationRequired", "codeRequired") if t.get(f) is True}}
-                             if isinstance(t, dict) else t) for t in items]
+    return _plan(config, _no_photos, remove=(PICTURE_EXTENSION,), require_review_extensions=False)
+
+
+def _no_photos(ext, cfg: dict) -> list[FieldChange]:
+    """The changes of `plan_review_revert` on one extension."""
+    changes: list[FieldChange] = []
+    for flag in PICTURE_DEPENDENT_FLAGS.get(ext.slug, ()):
+        if cfg.get(flag) is True:
+            cfg[flag] = False
+            changes.append(FieldChange(slug=ext.slug, field=flag, before="on", after="off"))
+    if ext.slug != "tasks":
+        return changes
+    pv = cfg.get("peerVerification")
+    if isinstance(pv, dict):
+        pv = dict(pv)
+        if pv.get("enabled") is True:
+            pv["enabled"] = False
+            changes.append(FieldChange(slug="tasks", field="peerVerification.enabled", before="on", after="off"))
+        if pv.get("visibility") is not None and pv.get("visibility") != PRIVATE_VISIBILITY:
+            changes.append(FieldChange(slug="tasks", field="peerVerification.visibility", before=str(pv["visibility"]),
+                                       after=PRIVATE_VISIBILITY))
+            pv["visibility"] = PRIVATE_VISIBILITY
+        cfg["peerVerification"] = pv
+    if isinstance(cfg.get("tasks"), list):
+        items = cfg["tasks"]
+        for flag in ("verificationRequired", "codeRequired"):
+            on = sum(1 for t in items if isinstance(t, dict) and t.get(flag) is True)
+            if on:
+                changes.append(FieldChange(slug="tasks", field=f"tasks[].{flag}", before=f"on for {on} of {len(items)} tasks",
+                                           after="off"))
+        cfg["tasks"] = [({**t, **{f: False for f in ("verificationRequired", "codeRequired") if t.get(f) is True}}
+                         if isinstance(t, dict) else t) for t in items]
+    return changes
+
+
+# D163 (owner, 2026-12-10: "personalise his lock and tasks"): on another wearer's paired lock only the keyholder gives tasks. Chaster holds one task at
+# a time, so one they assign themselves would keep the day's task out.
+WEARER_TASK_SETTINGS = {"allowWearerToEditTasks": False, "allowWearerToConfigureTasks": False, "preventWearerFromAssigningTasks": True,
+                        "allowWearerToChooseTasks": False}
+
+
+def plan_wearer_lock(config: LockConfiguration, *, photos: bool) -> ReviewPlan:
+    """Another wearer's paired lock as it must be: WEARER_TASK_SETTINGS on the tasks extension and, when the owner switched their photos off (D162),
+    no verification pictures and no community vote, exactly as `plan_review_revert`. Everything else is sent back as read."""
+
+    def settings(ext, cfg: dict) -> list[FieldChange]:
+        changes = [] if photos else _no_photos(ext, cfg)
+        if ext.slug == TASKS_SLUG:
+            for name, required in WEARER_TASK_SETTINGS.items():
+                if cfg.get(name) != required:
+                    changes.append(FieldChange(slug=ext.slug, field=name, before=str(cfg.get(name)), after=str(required)))
+                    cfg[name] = required
         return changes
 
-    return _plan(config, revert, remove=(PICTURE_EXTENSION,), require_review_extensions=False)
+    return _plan(config, settings, remove=() if photos else (PICTURE_EXTENSION,), require_review_extensions=False)
 
 
 # What must hold on Chaster, by the owner's decision (docs/architecture/chaster_capability_map.md 6). chaster_execution/extension_guard.py keeps it true.

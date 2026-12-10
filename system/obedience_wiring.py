@@ -73,9 +73,15 @@ def build_obedience(config, core, *, proof_checks, signals, window_cfg, notes: l
         return kind is WindowKind.DISCRETIONARY or (alone is not None and kind is not WindowKind.QUIET and alone.covers(window_cfg.local(at)))
 
     def task_time(at: datetime) -> bool:
-        if not alone.known(window_cfg.local(at).date()):
+        if not alone.settled(window_cfg.local(at).date()):
             return classify(window_cfg, at) is WindowKind.DISCRETIONARY
         return classify(window_cfg, at) is not WindowKind.QUIET and alone.covers(window_cfg.local(at))
+
+    def alone_until(at: datetime) -> datetime | None:
+        local = window_cfg.local(at)
+        if not alone.covers(local):
+            return None
+        return at + (datetime.combine(local.date(), alone.get(local.date())[1]) - local.replace(tzinfo=None))
 
     def raise_failure(row: dict, reason: str, now: datetime) -> None:
         why = _REASONS.get(reason, reason)
@@ -93,6 +99,8 @@ def build_obedience(config, core, *, proof_checks, signals, window_cfg, notes: l
     tasks = ObedienceTasks(core, user_id=user_id, chaster=proof_checks.chaster,
                            ports=Ports(lock_id=p.lock_id, halted=p.halted, paused=p.paused, free_time=free_time, today=p.today,
                                        task_time=None if alone is None else task_time,
+                                       alone_until=(lambda at: None) if alone is None else alone_until,
+                                       only_alone=lambda at: alone is not None and alone.settled(window_cfg.local(at).date()),
                                        local_clock=p.local_clock, slot_taken=lambda: proof_checks.get_open_check() is not None,
                                        raise_failure=raise_failure,
                                        in_exemption=(lambda: False) if exemptions is None else (lambda: exemptions.wear_exemption_in_force(user_id)),

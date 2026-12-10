@@ -23,7 +23,7 @@ from infrastructure.text import plain_text
 from schedule_settings.alone import CLOCK, DAY_NAMES, Hours, read_hours
 
 __all__ = ["switch_request", "wants_a_task", "wants_to_stop", "says_back", "safeword", "alone_from_words", "work_hours_from_words", "hours_alone",
-           "says_done", "AloneWords"]
+           "says_done", "says_not_alone", "AloneWords"]
 
 _POLITE = (r"(?:yes|yeah|yep|ok|okay|sure|alright|of course|please|pls|sir|mistress|miss|madam|ma'?am|master|coach|hi|hello|hey|thank you|thanks|and|so|then|"
            r"well|now|good (?:morning|afternoon|evening)|for me|if i may|if you (?:don't|do not) mind|i think)")
@@ -59,6 +59,21 @@ _DONE = re.compile(rf"(?:all |it's |it is |i'm |i am |that's |that is )?(?:all )
 def says_done(text: str) -> bool:
     """The whole message says that the task is done ("Done, Sir", "I've finished my task"). Only meant while a task is out."""
     return _whole(_DONE, text)
+
+
+# ---------------------------------------------------------------- somebody is home (D163)
+
+_COMPANY = re.compile(r"\bi(?:'m| am) (?:not|no longer) alone\b|\b(?:someone|somebody|(?:my|our) (?:\w+ )?\w+)(?:'s| is| has| just| are| have)?(?: just| already| now)* "
+                      r"(?:home|back|here|around|arrived|came (?:home|back|over)|come (?:home|back)|got (?:home|back|here)|walked in)\b")
+_NOT_NOW = re.compile(r"\b(?:at \d|around \d|until|till|when|if|later|tomorrow|tonight|soon|yesterday|usually|always|on (?:mon|tues|wednes|thurs|fri|satur|sun)days?|wish)\b")
+
+
+def says_not_alone(text: str) -> bool:
+    """A short message that somebody is home now ("My sister just got home", "I'm not alone anymore"). Only meant while a task is asked or out."""
+    if not isinstance(text, str) or len(text) > 160 or text.rstrip().endswith("?"):
+        return False
+    low = plain_text(text)
+    return _COMPANY.search(low) is not None and _NOT_NOW.search(low) is None
 
 
 # ---------------------------------------------------------------- a feature on or off

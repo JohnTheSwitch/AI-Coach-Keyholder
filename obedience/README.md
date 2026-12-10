@@ -223,6 +223,16 @@ the lube line, and a verified board task was announced twice. Now the weekly ful
 (an erotic board task is `board:e:...`; a chore or workout never uses it up), training cards and workouts keep only the stop line
 (`STOP_LINE`), a board task is called "Your board task", and a verified board task is announced once, by the board.
 
+## While they are alone, and not a minute longer (D163)
+
+For a wearer who said when they are alone (`Ports.only_alone`, `Ports.alone_until`):
+
+- a weekly pattern settles every day: on a weekday they did not name, no daily task comes;
+- the task must fit: its own minutes, 5 to start and `CLEAR_UP` (10) to dress and put everything away before the hours end. The deadline never lies later, and
+  the card says by when to be dressed. Answered with less than `LEAST_ROOM` (25) minutes left, there is no task and no consequence;
+- "Not alone", "Someone's around" or words such as "my sister just got home" take the task off with no consequence, also when it is out already. It is asked again
+  at least `ASK_AGAIN` (90 minutes) later, only while the hours last. Nothing erotic is ever asked with somebody home.
+
 ## Without photos (D162)
 
 Table `task_photos` (migration 122, written by `set_task_photos`): no row or 1 = a photo and the community vote, 0 = neither. `ObedienceTasks.photos`

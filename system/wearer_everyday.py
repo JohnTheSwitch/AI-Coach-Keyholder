@@ -26,7 +26,8 @@ from infrastructure.decision_log import decision
 from infrastructure.text import plain_text
 from schedule_settings.alone import DAY_NAMES
 from system.wearer_rules import rule_answer, rule_question
-from system.wearer_requests import (AloneWords, alone_from_words, hours_alone, safeword, says_back, says_done, switch_request, wants_a_task, wants_to_stop,
+from system.wearer_words import gym_from_words
+from system.wearer_requests import (AloneWords, alone_from_words, hours_alone, safeword, says_back, says_done, says_not_alone, switch_request, wants_a_task, wants_to_stop,
                                     work_hours_from_words)
 
 logger = logging.getLogger("ai_coach_keyholder.system.wearer_everyday")
@@ -72,6 +73,10 @@ NO_PHOTOS_ON = "Good. Erotic tasks are on: one a day, shown in Chaster. No photo
 # The owner switched the photos off for them (D162): said once, at the next start.
 NO_PHOTOS_NOW = ("A change to your tasks: no photos any more, and nobody votes on them. When you've done a task, say so here or mark it as done in Chaster. "
                  "I take your word for it, so be honest with me.")
+
+
+def _listed(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}" if names else ""
 
 
 class Everyday:
@@ -180,10 +185,22 @@ class Everyday:
             return self._a_task(user_id, now)
         if self.obedience is not None and not self.photos() and says_done(text) and (task := self.obedience.open_task()) is not None:
             return self.obedience.press(user_id=user_id, row_id=task["id"], action="done", now=now)
+        if self.obedience is not None and says_not_alone(text) and self._alone.hours.settled(self._local(now).date()):
+            off = self._company(now)
+            if off is not None:
+                return off
         answered = self._answer_to_the_question(text, now) or self._about_the_rules(user_id, text, now)
         if answered is not None:
             return answered
         return self._own.command(user_id, text, now) if self._own is not None else None
+
+    def _company(self, now: datetime) -> str | None:
+        """D163: somebody is home. The rest of today counts as not alone, and the task that is asked about or out comes off. None when none is."""
+        if not self.obedience.has_task_now():
+            return None
+        self._alone.set({self._local(now).date().isoformat(): None}, now)
+        said = self.obedience.not_alone(now)
+        return None if said is None else f"{said} If you're alone again today, tell me until when."
 
     def _about_the_rules(self, user_id: str, text: str, now: datetime) -> str | None:
         topic = rule_question(text) if self.rules is not None else None
@@ -229,6 +246,21 @@ class Everyday:
         """One line for what was saved from this message; None when there was nothing. `at`: when they wrote it, for an older message."""
         if user_id != self._user:
             return None
+        gym = self.take_gym(text, now) if self._own is not None else []
+        lines = [self._hours_notice(user_id, text, now, at=at), f"(Saved: your home gym has {_listed(gym)}. Exercise tasks can use it; `gear` changes it.)" if gym else None]
+        return "\n".join(line for line in lines if line) or None
+
+    def take_gym(self, text: str, now: datetime) -> list[str]:
+        """D163: the gym pieces named in a message that aren't known yet, saved; their names."""
+        if self.obedience is None:
+            return []
+        owned = self.obedience.owned_gear()
+        new = [piece for piece in gym_from_words(text) if piece not in owned]
+        for piece in new:
+            self.obedience.set_gear(piece, 1, now)
+        return [self.obedience.gear_name(piece) for piece in new]
+
+    def _hours_notice(self, user_id: str, text: str, now: datetime, *, at: datetime | None = None) -> str | None:
         here, out = self._local(at or now), []
         found = alone_from_words(text, here, day_start=self._day_start)
         if found is not None:
@@ -246,9 +278,27 @@ class Everyday:
             return None
         return f"(Saved: {'; '.join(out)}. `schedule` shows and changes it.)"
 
+    def read_again(self, messages: list[tuple[datetime, str]], now: datetime) -> str | None:
+        """D163, once: everything they wrote, read again for what an older version had no place for (new areas, their home gym). Saves it and gives
+        the text that tells them how their tasks are shaped now; None when nothing is new."""
+        if self._own is None or self.obedience is None:
+            return None
+        new = self._own.read_again([text for _at, text in messages], now)
+        gym = list(dict.fromkeys(name for _at, text in messages for name in self.take_gym(text, now)))
+        if not new and not gym:
+            return None
+        out = ["I went through everything you told me once more and shaped your tasks around it.", *new]
+        if gym:
+            out.append(f"- Your home gym counts now: {_listed(gym)}. Exercise tasks use it.")
+        out.append("- What you love comes most often, what you like now and then, and what you ruled out never.")
+        if self._alone.hours.settled(self._local(now).date()):
+            out.append("- A task always ends while you're still alone, with time to dress and put everything away. If somebody comes home, say so or press the button: "
+                       "the task comes off, and it doesn't count against you.")
+        return "\n".join([*out, *self._own.what_fits()])
+
     def recover(self, messages: list[tuple[datetime, str]], now: datetime) -> str | None:
         """Once: what they had mentioned before this was read. The text that tells them, or None."""
-        lines = [line for at, text in messages if (line := self.notice(self._user, text, now, at=at)) is not None]
+        lines = [line for at, text in messages if (line := self._hours_notice(self._user, text, now, at=at)) is not None]
         if not lines:
             return None
         out = ["You mentioned your hours earlier and I didn't keep them. I have now:", *(f"- {line[8:].split('. `schedule`')[0]}." for line in lines)]

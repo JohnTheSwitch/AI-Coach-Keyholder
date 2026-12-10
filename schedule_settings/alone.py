@@ -100,6 +100,11 @@ class AloneHours:
         rows = self.all()
         return day.isoformat() in rows or str(day.weekday()) in rows
 
+    def settled(self, day: date) -> bool:
+        """D163: whether this day's hours decide when a task may come. With a weekly pattern every day is settled: a weekday they did not name is one
+        on which they are not alone ("I'm alone on Wednesdays from 9 to 3" never meant a task on Monday evening)."""
+        return self.known(day) or bool(self.weekly())
+
     def get(self, day: date) -> Hours | None:
         rows = self.all()
         return rows[day.isoformat()] if day.isoformat() in rows else rows.get(str(day.weekday()))

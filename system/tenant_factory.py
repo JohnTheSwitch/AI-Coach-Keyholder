@@ -463,6 +463,8 @@ class TenantFactory:
         self._recover_own_words(runtime, core, db, tenant, now)
         self._ask_about_photos(runtime, core, tenant, now)
         self._recover_hours(runtime, core, db, tenant, now)
+        self._read_again(runtime, core, db, tenant, now)
+        self._lock_setup(runtime, core, cfg, source, exemptions, wearer.id)
         if getattr(wiring, "daily", None) is not None and tenant.accepted_at is not None:
             wiring.daily.first_day = window.local(tenant.accepted_at).date()         # D157: never a day before they joined
         logger.info("Tenant %s is ready (%d note(s)).", tenant.id, len(runtime.notes))
@@ -626,6 +628,67 @@ class TenantFactory:
                                                                               actions=card.actions, now=now + timedelta(seconds=1)))
         except Exception:
             logger.exception("The question about the task photos could not be asked; erotic tasks stay off until it is.")
+
+    @staticmethod
+    def _read_again(runtime, core: CoreDatabase, db, tenant, now) -> None:
+        """D163 (owner, 2026-12-10: "From the messages he sent, personalise his lock and tasks"), once: what they wrote before this version, read for
+        the new areas and their home gym, and told. Never raises."""
+        from system.wearer_own_words import LOOK_BACK
+        day = getattr(runtime, "everyday", None)
+        from system.wearer_everyday import HOURS_FIXED_AT
+        if day is None or tenant.accepted_at is None or tenant.accepted_at >= HOURS_FIXED_AT or now >= HOURS_FIXED_AT + LOOK_BACK:
+            return
+        try:
+            from datetime import timedelta
+            from infrastructure.database import apply_transition
+            from notifications.queue import enqueue_in_transaction
+            key = "settings:read_again"
+            with core.transaction() as tx:
+                if tx.fetch_one("SELECT 1 FROM notifications WHERE dedupe_key = ?", (key,)) is not None:
+                    return
+            text = day.read_again(db.get_user_messages_between(tenant.accepted_at, min(now, HOURS_FIXED_AT)), now)
+            if text is not None:
+                apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=runtime.wearer_user_id, kind="settings", dedupe_key=key,
+                                                                                  text=text, now=now + timedelta(seconds=2)))
+        except Exception:
+            logger.exception("What the wearer had written could not be read again; their tasks stay as they were.")
+
+    LOCK_SETUP_EVERY_SECONDS = 900
+
+    def _lock_setup(self, runtime, core: CoreDatabase, cfg, source, exemptions, wearer: str) -> None:
+        """D163: keeps their paired lock set up for them: only the keyholder gives tasks and, without photos (D162), no verification pictures and no
+        community vote. Told to them once per lock, after Chaster shows it."""
+        s = self._shared
+        if source is None or s.keyholder_token_manager is None or s.lock_client is None:
+            return
+        from notifications.queue import enqueue_in_transaction
+        from infrastructure.database import apply_transition
+        from system.composition import build_wearer_lock_guard
+        photos = runtime.proof_checks.photos if runtime.proof_checks is not None else (lambda: True)
+
+        def notify(key: str, _text: str, at) -> None:
+            if not key.startswith("applied:"):
+                return
+            said = "Your lock is set up for you now: only I give tasks" + ("." if photos() else ", there are no verification pictures, and nothing on it is shown to other "
+                                                                          "Chaster users for a vote.")
+            apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=wearer, kind="settings", text=said, now=at,
+                                                                              dedupe_key=f"lock_setup:{source.held_lock_id()}:{int(photos())}"))
+
+        guard = build_wearer_lock_guard(cfg, core, token_manager=s.keyholder_token_manager, lock_client=s.lock_client, lock_of=source.held_lock_id, photos=photos,
+                                        busy=lambda: exemptions is not None and exemptions.in_force(wearer) is not None, notify=notify,
+                                        halt_source=s.platform_halt, clock=s.clock)
+        if guard is None:
+            return
+        last: list = [None]
+
+        def tick(at) -> None:
+            if last[0] is not None and (at - last[0]).total_seconds() < self.LOCK_SETUP_EVERY_SECONDS:
+                return
+            last[0] = at
+            for problem in guard.run(at):
+                logger.warning("Their lock could not be set up for them yet: %s", problem)
+
+        runtime.extra_ticks.append(("lock setup", tick))
 
     @staticmethod
     def _recover_hours(runtime, core: CoreDatabase, db, tenant, now) -> None:

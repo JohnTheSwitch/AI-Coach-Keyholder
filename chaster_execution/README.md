@@ -200,3 +200,10 @@ test-lock check also changes the hygiene opening's length and back with a read-b
 `extension_journal.py`: every extension edit any path sends goes through `ChasterHttpTransport.set_extensions`, which records it in
 `bot_extension_writes` (and `chaster_execution.extension_write_recorded`) BEFORE the call; if that fails, nothing is sent. Read API
 `get_bot_extension_writes(core, since)`, for the self-edit watch (infractions/README.md).
+
+## Another wearer's lock (D163)
+
+`system/composition.py build_wearer_lock_guard` runs an `ExtensionGuard` on a wearer's confirmed paired lock (a tick of their runtime, every 15 minutes, never during an
+opening). What must hold is `chaster/extension_plan.py plan_wearer_lock`: only the keyholder assigns and edits tasks and, when the owner switched their photos off
+(D162), no `verification-picture` extension, no picture requirement and no community vote. Their own execution halt holds it like every action on their lock, and they are
+told once, after a fresh read shows it.

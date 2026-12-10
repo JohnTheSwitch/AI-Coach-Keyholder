@@ -738,3 +738,8 @@ D132 (live, 2026-12-06): guardrail 8, "PRIVATE, ALWAYS": the device and everythi
 
 `refusals.misses_the_point`: the same words as one of the last three replies, or a "no" to a release that neither this message nor the one before it asked
 for. The engine asks for one more draft with `MISSED_RETRY` and uses it. Two certain cases only; a similar reply is left alone.
+
+## Only slogans (D163)
+
+`refusals.only_slogans`: a reply with a slogan ("stay focused", "keep it up") that picks up no word of a message that said something is written once more with
+`SLOGAN_RETRY`, like a reply that misses the point (D161). Another wearer's profile also says how far teasing goes, from their rating of humiliation.
