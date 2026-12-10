@@ -26,6 +26,9 @@ class Client:
     def list_conversations(self, *, access_token, status):
         return [c for c in self.conversations if c["status"] == status]
 
+    def list_messages(self, *, access_token, conversation_id, limit=50):
+        return [c["lastMessage"] for c in self.conversations if c["_id"] == conversation_id]
+
 
 def conversation(cid, sender, text, mid):
     return {"_id": cid, "status": "pending", "users": [{"_id": sender, "username": "HyperDash"}],

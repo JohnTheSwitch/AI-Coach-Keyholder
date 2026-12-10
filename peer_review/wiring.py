@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Callable
 
-from chaster.lock_directory import LockDirectory
+from chaster.lock_directory import LockDirectory, own_locked_ids
 from chaster.peer_reviews import PeerReviewReader
 from infrastructure.clock import Clock
 from infrastructure.database import Database as CoreDatabase
@@ -91,8 +91,7 @@ def build_peer_review_watch(config, core: CoreDatabase, *, token_manager, lock_c
 
     def list_lock_ids(now: datetime) -> tuple[list[str], list[str]]:
         listing = directory.list_account_locks(user_id=account, now=now)
-        ids = [l.lock_id for l in listing.wearer_locks + listing.keyholder_locks if l.status == "locked"]
-        return list(dict.fromkeys(ids)), list(listing.problems)
+        return own_locked_ids(listing, getattr(config, "owner_chaster_account_id", None)), list(listing.problems)
 
     out.watch = PeerReviewWatch(
         config.db_path, core=core, reader=PeerReviewReader(token_manager=token_manager, lock_client=lock_client), account_user_id=account,

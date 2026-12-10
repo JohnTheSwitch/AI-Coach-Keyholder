@@ -40,7 +40,14 @@ LEVELS = ("love", "like", "maybe", "limit")
 GIVES_TASKS = ("love", "like")
 _WORDS = {words: area for area, (words, _about) in AREAS.items()}
 _NUMBER = {t.key: i + 1 for i, t in enumerate(CATALOGUE)}
-_SET = re.compile(r"^kinks?\s+(love|loves|like|likes|maybe|limit|limits|no)\s+(.+)$", re.IGNORECASE)
+_CLAUSE = re.compile(r"(?:^|\s)`?kinks?\s+(loves?|likes?|maybe|limits?|no)[\s:]+", re.IGNORECASE)
+_LEVEL = {"loves": "love", "likes": "like", "limits": "limit", "no": "limit"}
+# D157 (live, 2026-12-10: such words were refused): other words for an area. Only where the area says the same thing.
+_SAME = {"collars": "collar", "furry": "pet_play", "pup": "pet_play", "puppy": "pet_play", "petplay": "pet_play", "spanking": "impact",
+         "spankings": "impact", "chores": "service", "rules": "discipline", "kneeling": "protocol", "vibrator": "vibration", "vibrators": "vibration",
+         "plug": "anal", "plugs": "anal", "dildo": "anal", "denial": "edging", "blindfold": "sensory", "clamps": "clips", "clothespins": "clips",
+         "piss": "watersports", "pee": "watersports", "workout": "exercise", "workouts": "exercise", "degradation": "humiliation",
+         "sissy": "feminization", "ballbusting": "cbt", "role play": "roleplay", "roleplaying": "roleplay", "lines": "writing"}
 _DECIDE = re.compile(r"^kinks?\s+(reject|allow)\s+(\d+)$", re.IGNORECASE)
 
 ASK_TEXT = ("To shape your tasks around you, rate these areas. Answer with lines like:\n"
@@ -66,8 +73,10 @@ def _areas_from(text: str) -> tuple[list[str], list[str]]:
             found.append(area)
             low = low.replace(f" {words} ", " ")
     unknown: list[str] = []
-    for word in low.split():
-        area = _WORDS.get(word) or (word if word in AREAS else None)
+    for word in (w.strip(".!;:`'\"()") for w in low.split()):
+        if not word:
+            continue
+        area = _WORDS.get(word) or (word if word in AREAS else None) or _SAME.get(word)
         if area is None:
             unknown.append(word)
         elif area not in found:
@@ -81,6 +90,8 @@ class KinkProfile:
         self._core = core
         self.user_id = user_id
         self._owned = owned
+        # D157: (words, now) -> bool, keeps a limit that is no area among the hard limits their keyholder reads (custom_tasks). Set in the wiring.
+        self.keep_limit: Callable[[str, datetime], bool] | None = None
 
     # ------------------------------------------------------------------ reads
 
@@ -123,18 +134,46 @@ class KinkProfile:
             return self._tasks()
         if (m := _DECIDE.match(low)) is not None:
             return self._decide(m.group(1) == "reject", int(m.group(2)), now)
-        if (m := _SET.match(said)) is not None:
-            level = {"loves": "love", "likes": "like", "limits": "limit", "no": "limit"}.get(m.group(1).lower(), m.group(1).lower())
-            areas, unknown = _areas_from(m.group(2))
-            if unknown:
-                return f"I don't know \"{' '.join(unknown)}\". Areas: {', '.join(w for w, _a in AREAS.values())}."
-            if not areas:
-                return "Name at least one area, for example `kinks like protocol`."
-            changed = self._set(areas, level, now)
-            return ("Done." if changed else "That's already set.") + "\n" + self._show()
+        clauses = list(_CLAUSE.finditer(said))
+        if clauses and clauses[0].start() == 0:
+            return self._rate([(_LEVEL.get(m.group(1).lower(), m.group(1).lower()), said[m.end():(clauses[i + 1].start() if i + 1 < len(clauses) else None)])
+                               for i, m in enumerate(clauses)], now)
         return None
 
+    def _rate(self, clauses: list[tuple[str, str]], now: datetime) -> str:
+        """One or several `kinks <level> ...` clauses of one message (D157: the questionnaire's own four-line example was refused when sent at
+        once). What is known is set, what is not is named, and an unknown LIMIT is kept in their own words: a limit is never lost."""
+        known = changed = False
+        kept, unknown = [], []
+        for level, words in clauses:
+            areas, rest = _areas_from(words)
+            known = known or bool(areas)
+            if areas:
+                changed = self._set(areas, level, now) or changed
+            if rest:
+                (kept if level == "limit" and self._keep(" ".join(rest), now) else unknown).append(" ".join(rest))
+        notes = []
+        if kept:
+            notes.append(f"Kept as hard limits, in your own words: {', '.join(kept)}. `limits` shows them.")
+        if unknown:
+            notes.append(f"I don't know \"{', '.join(unknown)}\", so nothing is saved for it. Areas: {', '.join(w for w, _a in AREAS.values())}.")
+        if not known:
+            return "\n".join(notes) or "Name at least one area, for example `kinks like protocol`."
+        return "\n".join([("Done." if changed else "That's already set."), *notes, *self._profile(), "`kinks` shows how to change it."])
+
+    def _keep(self, words: str, now: datetime) -> bool:
+        if self.keep_limit is None:
+            return False
+        try:
+            return bool(self.keep_limit(words, now))
+        except Exception:
+            logger.exception("A limit in the wearer's own words could not be kept; they are told it wasn't.")
+            return False
+
     def _show(self) -> str:
+        return "\n".join([*self._profile(), "", ASK_TEXT])
+
+    def _profile(self) -> list[str]:
         levels = self.levels()
         lines = []
         for level in LEVELS:
@@ -145,7 +184,7 @@ class KinkProfile:
         if unrated:
             lines.append(f"Not rated yet: {', '.join(unrated)}.")
         head = "Your kink profile:" if levels else "You haven't rated any kink areas yet."
-        return "\n".join([head, *lines, "", ASK_TEXT])
+        return [head, *lines]
 
     def _tasks(self) -> str:
         fits, rejected = self.fitting(), self.rejected()

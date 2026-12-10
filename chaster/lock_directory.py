@@ -28,7 +28,7 @@ from chaster.token_manager import (
 
 logger = logging.getLogger("ai_coach_keyholder.chaster.lock_directory")
 
-__all__ = ["LockDirectory", "LockListing", "WEARER_SCOPE", "KEYHOLDER_SCOPE"]
+__all__ = ["LockDirectory", "LockListing", "WEARER_SCOPE", "KEYHOLDER_SCOPE", "own_locked_ids"]
 
 WEARER_SCOPE = "locks"
 KEYHOLDER_SCOPE = "keyholder"
@@ -39,6 +39,20 @@ class LockListing:
     wearer_locks: tuple[ManagedLock, ...] = ()
     keyholder_locks: tuple[ManagedLock, ...] = ()
     problems: list[str] = field(default_factory=list)       # e.g. "keyholder: missing_scope:keyholder"
+
+
+def own_locked_ids(listing: LockListing, owner_account: str | None) -> list[str]:
+    """The locked locks the OWNER wears: those the connected account wears itself, and of those it holds the keys of only the ones his own
+    Chaster account (OWNER_CHASTER_ACCOUNT_ID) wears. Bug fix 2026-12-10 (D156): an invited person locked in, and the owner's photo check-ins,
+    review watch and extension guard took every held lock for his. Without a configured account the held locks count only while one single
+    person wears them all: with two, nobody can tell whose is whose."""
+    held = [lock for lock in listing.keyholder_locks if lock.status == "locked"]
+    owner = (owner_account or "").strip()
+    if owner:
+        held = [lock for lock in held if lock.wearer_chaster_id == owner]
+    elif len({lock.wearer_chaster_id for lock in held}) > 1:
+        held = []
+    return list(dict.fromkeys([lock.lock_id for lock in listing.wearer_locks if lock.status == "locked"] + [lock.lock_id for lock in held]))
 
 
 class LockDirectory:

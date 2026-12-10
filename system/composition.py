@@ -174,14 +174,14 @@ def build_extension_guard(config, core, *, notifications, token_manager, lock_cl
     if not getattr(config, "enable_extension_guard", True) or not account or token_manager is None or lock_client is None or connections is None:
         return None
     from chaster.extension_config import LockConfigurationReader
-    from chaster.lock_directory import LockDirectory
+    from chaster.lock_directory import LockDirectory, own_locked_ids
 
     source = clock or SystemClock()
     directory = LockDirectory(token_manager=token_manager, lock_client=lock_client, connections=connections)
 
     def list_lock_ids(now):
         listing = directory.list_account_locks(user_id=account, now=now)
-        return list(dict.fromkeys(l.lock_id for l in listing.wearer_locks + listing.keyholder_locks if l.status == "locked")), list(listing.problems)
+        return own_locked_ids(listing, getattr(config, "owner_chaster_account_id", None)), list(listing.problems)
 
     def notify(key, text, now):
         if owner:

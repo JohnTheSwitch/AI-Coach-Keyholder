@@ -918,6 +918,8 @@ def main() -> None:
         keyholder_token_manager=essential_tokens,
         halt_source=platform.halt if platform is not None else None, notifications=notification_queue,
     )
+    if platform is not None and getattr(wiring, "owner_lock", None) is not None:
+        wiring.owner_lock.wearer_of = platform.registry.find_by_chaster_account      # D156: whose lock it is, when it isn't the owner's
     if wiring.release_engine is not None:
         # The only release datum the model ever sees: a coarse enum (never a time).
         context_providers = context_providers + (ReleasePhaseContextProvider(get_phase=wiring.release_phase),)
@@ -1269,11 +1271,16 @@ def main() -> None:
             def _on_invited(account: str, conversation_id: str, text: str, _gw=bot.gateway, _a=chaster_adapter):
                 future = asyncio.run_coroutine_threadsafe(_gw.chaster_invited(account, text), bot.loop)
                 reply = future.result(timeout=120)
-                if reply:
-                    _a.send_now(conversation_id, reply)
+                if reply and not _a.send_now(conversation_id, reply):
+                    logger.warning("The answer to an invited person could not be sent over Chaster.")
 
             inbox.tenant_status = _tenant_status
+            def _invited_since(account: str, _reg=platform.registry):
+                tenant = _reg.find_by_chaster_account(account)
+                return tenant.invited_at if tenant is not None else None
+
             inbox.on_invited = _on_invited
+            inbox.invited_since = _invited_since
             inbox.join = JoinRequests(
                 core, owner_user_id=config.owner_user_id, resolve_user=_join_resolver(core),
                 invite=lambda account, name, now, _reg=platform.registry: _reg.invite_chaster(
@@ -1575,15 +1582,15 @@ def main() -> None:
     photo_account = config.chaster_execution_keyholder_user_id
     photo_tokens = background_tokens or chaster_token_manager
     if wiring.check_ins is not None and photo_account and photo_tokens is not None and chaster_connections is not None:
-        from chaster.lock_directory import LockDirectory
+        from chaster.lock_directory import LockDirectory, own_locked_ids
         from chaster.peer_reviews import PeerReviewReader
         from supervision.photo_check_ins import PhotoCheckInSwitch
+        photo_owner = getattr(config, "owner_chaster_account_id", None)
         photo_directory = LockDirectory(token_manager=photo_tokens, lock_client=chaster_lock_client, connections=chaster_connections)
         photo_reader = PeerReviewReader(token_manager=photo_tokens, lock_client=chaster_lock_client)
 
-        def photo_times(now, directory=photo_directory, reader=photo_reader, account=photo_account):
-            listing = directory.list_account_locks(user_id=account, now=now)
-            ids = [l.lock_id for l in listing.wearer_locks + listing.keyholder_locks if l.status == "locked"]
+        def photo_times(now, directory=photo_directory, reader=photo_reader, account=photo_account, owner=photo_owner):
+            ids = own_locked_ids(directory.list_account_locks(user_id=account, now=now), owner)      # never another wearer's picture (D156)
             return reader.picture_times(user_id=account, lock_ids=ids, now=now) if ids else None
 
         wiring.check_ins.photo_times = photo_times

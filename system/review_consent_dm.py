@@ -132,7 +132,7 @@ def build_review_consent_dm(config, core, *, token_manager, lock_client, connect
                             clock) -> ReviewConsentDm | None:
     """The real wiring (the bot calls only this). None when the account or the owner is not configured."""
     from chaster.extension_config import LockConfigurationReader
-    from chaster.lock_directory import LockDirectory
+    from chaster.lock_directory import LockDirectory, own_locked_ids
     from chaster_execution.control import ExecutionControl
     from chaster_execution.extension_journal import ExtensionJournal
     from chaster_execution.transport import ChasterHttpTransport
@@ -151,7 +151,7 @@ def build_review_consent_dm(config, core, *, token_manager, lock_client, connect
 
     def locked_lock_ids(now: datetime) -> list[str]:
         listing = directory.list_account_locks(user_id=account, now=now)
-        return list(dict.fromkeys(l.lock_id for l in listing.wearer_locks + listing.keyholder_locks if l.status == "locked"))
+        return own_locked_ids(listing, getattr(config, "owner_chaster_account_id", None))
 
     return ReviewConsentDm(service, ledger, owner_user_id=owner, owner_discord_id=owner_discord_id, list_lock_ids=locked_lock_ids,
                            now=clock.now)

@@ -206,6 +206,7 @@ class ApplicationService:
         self.protocol_gate = None                # protocol.service.ProtocolLadder.gate: fixed replies before the model (owner, 2026-11-16)
         self.features_command = None             # features.service.Features.command: `features`, `<feature> off|on` (owner, 2026-11-16)
         self.gear_command = None                 # obedience.service.ObedienceTasks.gear_command: `gear`, `gear add <piece>` (owner, 2026-11-15)
+        self.next_steps = None                  # D157 (system.wearer_next_steps): (text | None) -> the set-up steps still open for another wearer
         self.custom_tasks_command = None         # custom_tasks.service.CustomTasks.command: `limits ...`, `tasks`, `task approve <n>` (another wearer, 2026-11-17)
         # (user_id, text, now) -> OutgoingMessage | None: the wearer's reason for an exemption, when one was asked for (exemptions/service.py).
         self.exemption_reason = None
@@ -293,6 +294,13 @@ class ApplicationService:
             logger.exception("ApplicationService.handle_message failed for channel=%r", incoming.channel)
             return OutgoingMessage(text="Something went wrong on my side. Please try again in a moment.")
 
+    def _open_steps(self, text: str | None = None) -> str | None:
+        try:
+            return self.next_steps(text)
+        except Exception:
+            logger.exception("The open set-up steps could not be read; the message is handled without them.")
+            return None
+
     def _handle_for(self, user, incoming: IncomingMessage) -> OutgoingMessage:
         try:
             from application.secret_text import SECRET_REPLY, looks_like_secret
@@ -312,7 +320,12 @@ class ApplicationService:
 
             if not self.onboarding_service.is_complete(preferences):
                 result = self.onboarding_service.process_message(preferences, incoming.text, now=incoming.received_at)
-                return result.reply
+                steps = self._open_steps() if self.next_steps is not None and self.onboarding_service.is_complete(
+                    self.onboarding_service.get_or_create_preferences(user.id, now=incoming.received_at)[0]) else None
+                return replace(result.reply, text=f"{result.reply.text}\n\n{steps}") if steps else result.reply
+            # Live, 2026-12-10: a new wearer's question about the next step got a deep breath from the model.
+            if self.next_steps is not None and not incoming.images and (steps := self._open_steps(incoming.text or "")) is not None:
+                return OutgoingMessage(text=steps)
 
             context = RequestContext(user=user, now=incoming.received_at, external_message_id=incoming.external_message_id)
             if incoming.images and self.sleep_photo is not None:

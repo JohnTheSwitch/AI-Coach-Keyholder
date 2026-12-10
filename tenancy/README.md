@@ -167,3 +167,24 @@ Discord never redelivers a DM sent while the bot was offline. With multi-wearer 
 message handled in their own database, at the time it was sent (at most 3 days back, 30 messages). A picture without text counts as a message.
 Someone only invited has no database yet, so an `accept` sent on Discord while the bot was off must be sent again. Chaster messages are polled
 and don't need this.
+
+## Whose lock is it (D156, 2026-12-10)
+
+The keyholder account holds the locks of every wearer. The owner's own services (photo check-ins, community review watch, extension guard, review
+consent) use `chaster.lock_directory.own_locked_ids`: only the locks he wears, by `OWNER_CHASTER_ACCOUNT_ID`. An additional wearer's lock is read and
+acted on only through their own runtime, after they accepted and confirmed the pairing. `system/owner_lock.py` tells the owner once about a held
+lock that isn't his: an invited person needs to accept, a wearer needs the pairing, and only a person nobody invited is to be released.
+
+## A wearer's first messages (D157, live 2026-12-10)
+
+- **Settings in plain words, several at once** (`system/wearer_settings_text.py`): `Timezone eastern USA. Public holidays US`, `kinks ...` and
+  `limits ...` lines are found in any message, on Discord and Chaster, also before onboarding is done. Kinks and limits count only at the start
+  of a line, a zone or a country only when it is understood for certain. The rest of the message goes on to be answered: it may hold a health need.
+- **Settings dropped before** (`system/wearer_settings.py`): while nothing of theirs is set yet, the build of their runtime looks for settings in
+  their own stored messages of the last 7 days, saves them once and tells them what was saved and what was not understood.
+- **The next step** (`system/wearer_next_steps.py`): what is still open (time zone, holidays, hard limits, kinks, gear, the lock) is listed at the
+  end of onboarding and when they ask what is next. With nothing open the conversation answers.
+- **A stop asked for by their own message** (`tenant_loops.stop_tenant`): a new time zone or `leave confirm` over Chaster stops the runtime from
+  inside its own loop. That loop now answers the messages it already took and then ends by itself; nothing else of it runs.
+- **Their first day** is the one they accepted on (`DailyEvaluationTask.first_day`). The day before was once evaluated as clean and fully caged
+  for the first wearer (a small head start in their pool); it was left as it is.

@@ -45,6 +45,10 @@ anyone but the owner (`OWNER_CHASTER_ACCOUNT_ID`) and the account itself to the 
 (the owner's choice): nothing is ever sent from the account. The first successful pass is the baseline. State: `keyholder_inbox_seen`
 (migration 059), conversation id and last message id only. Active when Chaster chat is ready and OWNER_USER_ID is set.
 
+**An invited person (D156, 2026-12-10).** The watch reads only each conversation's newest message, so `accept` followed by a second message within
+the same minute, or by one written from the keyholder account, was lost without a trace. For an invited person the conversation's messages are read
+(`GET /conversations/{id}/messages`): their newest `accept` or `decline` written after the invitation counts. Read when the conversation changed and
+once after every start; a failed read is tried again on the next pass. `invitation_answer` is the one place that says what counts as an answer.
 
 ## The Chaster channel in full (owner, 2026-11-28)
 

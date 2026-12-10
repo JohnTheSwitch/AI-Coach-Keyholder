@@ -50,6 +50,8 @@ class TenantLoopSupervisor:
         self.runtimes: dict[str, TenantRuntime] = {}
         self._retry_at: dict[str, float] = {}
         self._build_locks: dict[str, asyncio.Lock] = {}
+        self._answering: set[str] = set()            # tenants whose own Chaster message is being answered right now
+        self._ending: set[asyncio.Task] = set()      # loops that end by themselves after that message (D157)
         self._archiver = archiver          # tenancy.archive.TenantArchiver (Phase E6)
 
     async def run(self) -> None:
@@ -110,12 +112,25 @@ class TenantLoopSupervisor:
             return runtime
 
     async def stop_tenant(self, tenant_id: str) -> None:
-        """Stops a tenant's loop and drops its runtime at once (used when the wearer leaves)."""
+        """Stops a tenant's loop and drops its runtime at once (used when the wearer leaves or changes their time zone). Asked for by their own
+        Chaster message, the loop is the very task that still has to send the answer: cancelled, the answer and every later message of that
+        poll were lost (found 2026-12-10, D157). It then ends by itself once the messages it already took are answered; nothing else runs."""
+        task = self._tasks.get(tenant_id)
+        if tenant_id in self._answering and task is not None:
+            self._tasks.pop(tenant_id, None)
+            self.runtimes.pop(tenant_id, None)
+            self._ending.add(task)
+            task.add_done_callback(self._ending.discard)
+            return
         await self._stop(tenant_id)
 
     async def stop_all(self) -> None:
         for tenant_id in list(self._tasks):
             await self._stop(tenant_id)
+        for task in list(self._ending):
+            task.cancel()
+        if self._ending:
+            await asyncio.gather(*self._ending, return_exceptions=True)
 
     @property
     def running(self) -> list[str]:
@@ -140,6 +155,8 @@ class TenantLoopSupervisor:
             except Exception:
                 logger.exception("A cycle of tenant %s failed; will retry next interval.", runtime.tenant_id)
             await self._poll_chat(runtime)
+            if asyncio.current_task() in self._ending:
+                return
             await self._deliver_notifications(runtime)
             await asyncio.sleep(self._interval)
 
@@ -151,10 +168,15 @@ class TenantLoopSupervisor:
             return
         try:
             for message in await asyncio.to_thread(poller.poll_once):
+                if not self._registry.is_managed(runtime.tenant_id):           # they left with an earlier message of this poll
+                    return
+                self._answering.add(runtime.tenant_id)
                 try:
                     await adapter.handle_incoming_message(message)
                 except Exception:
                     logger.exception("Handling a Chaster chat message of tenant %s failed.", runtime.tenant_id)
+                finally:
+                    self._answering.discard(runtime.tenant_id)
         except asyncio.CancelledError:
             raise
         except Exception:

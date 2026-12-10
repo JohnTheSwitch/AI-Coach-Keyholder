@@ -132,6 +132,9 @@ class DailyEvaluationTask:
         # Owner, 2026-12-06 ("I will always eventually get released even if I missed all the workouts, but it will take significantly
         # longer"; chose "1 clean day"): an unexplained missed full workout also takes one clean day's progress off the pool. His install only.
         self.training_miss_cost = False
+        # D157 (live, 2026-12-10): the day before the first invited wearer joined was evaluated as a clean, fully caged day (pool, streak and
+        # Trust). An additional wearer's first day is the one they accepted on; None: no bound (the owner). Set by the wiring.
+        self.first_day: date | None = None
 
     def run(self, now: datetime) -> list[str]:
         """Evaluates every finished local day that has not been evaluated yet; returns the dates done."""
@@ -148,7 +151,7 @@ class DailyEvaluationTask:
         with self._core.transaction() as tx:
             row = tx.fetch_one("SELECT MAX(local_date) AS d FROM daily_evaluations WHERE user_id = ?", (self._user,))
         first = today - timedelta(days=1) if row["d"] is None else date.fromisoformat(row["d"]) + timedelta(days=1)
-        first = max(first, today - timedelta(days=MAX_CATCH_UP_DAYS))
+        first = max(first, today - timedelta(days=MAX_CATCH_UP_DAYS), self.first_day or date.min)
         return [first + timedelta(days=i) for i in range((today - first).days)]
 
     def _bounds(self, day: date) -> tuple[datetime, datetime]:

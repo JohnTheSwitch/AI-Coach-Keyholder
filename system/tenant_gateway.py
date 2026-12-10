@@ -34,6 +34,7 @@ from typing import Awaitable, Callable
 from application.models import EmbedSpec, IncomingMessage, OutgoingMessage
 from behavioral_telemetry.store import TELEMETRY_DISCLOSURE
 from iron_contract.guard import IRON_CONTRACT_DISCLOSURE
+from messaging.keyholder_inbox import invitation_answer
 from chaster_execution.control import ExecutionControl
 from database.database import Database
 from database.models import ConsentAction, ConsentRecord, ConsentTargetType
@@ -41,6 +42,8 @@ from infrastructure.clock import Clock
 from infrastructure.database import Database as CoreDatabase
 from system.tenant_loops import TenantLoopSupervisor
 from system.wearer_locale import WearerLocaleStore, normalize_country, valid_timezone
+from system.wearer_settings import apply_settings
+from system.wearer_settings_text import split_settings
 from tenancy.admin import AdminOutcome, TenantAdmin
 from tenancy.models import WEARER_HALT_REASON, Tenant
 from tenancy.registry import TenantRegistry, resolve_db_path
@@ -193,6 +196,13 @@ class TenantGateway:
             return GatewayReply(experience, log_db=log_db)
         if not tenant.is_tenant_zero and command in ("lock", "confirm lock", "reject lock"):
             return GatewayReply(await asyncio.to_thread(self._lock_command, tenant, command), log_db=log_db)
+        done = await self._settings(tenant, incoming.text or "")
+        if done is not None:
+            said, rest = done
+            if not rest and not incoming.images:
+                return GatewayReply(said, log_db=log_db)
+            answer = await self._to_runtime(tenant, replace(incoming, text=rest), log_db)
+            return replace(answer, text=f"{said}\n\n{answer.text}")
 
         if tenant.is_tenant_zero:
             owner = self._owner_command(incoming.text or "")
@@ -200,7 +210,9 @@ class TenantGateway:
                 return GatewayReply(owner, log_db=log_db)
             outgoing = await asyncio.to_thread(self._zero_handler, incoming)
             return _reply(outgoing, log_db)
+        return await self._to_runtime(tenant, incoming, log_db)
 
+    async def _to_runtime(self, tenant: Tenant, incoming: IncomingMessage, log_db) -> GatewayReply:
         runtime = await self._supervisor.get_or_build(tenant.id)
         if runtime is None:
             return GatewayReply(TEXTS["unavailable"], log_db=log_db)
@@ -229,16 +241,17 @@ class TenantGateway:
             return GatewayReply(TEXTS["declined"])
         return GatewayReply(invitation_text(tenant.display_name))
 
-    async def chaster_command(self, tenant_id: str, text: str) -> str | None:
+    async def chaster_command(self, tenant_id: str, text: str) -> str | tuple[str, str] | None:
         """Owner, 2026-11-28: a wearer on Chaster has the same gateway commands as on Discord: `halt`, `resume`, `leave`, `timezone`,
-        `holidays`, `lock` / `confirm lock` / `reject lock` and `experience`. None when the message is none of them (their runtime answers it)."""
+        `holidays`, `lock` / `confirm lock` / `reject lock` and `experience`. None when the message is none of them (their runtime answers it); (answer, rest)
+        when only a part of it was (D157): the runtime answers the rest."""
         tenant = self._registry.get(tenant_id)
         if tenant is None or tenant.is_tenant_zero:
             return None
         with about_wearer(tenant_id):
             return await self._chaster_command(tenant, text)
 
-    async def _chaster_command(self, tenant: Tenant, text: str) -> str | None:
+    async def _chaster_command(self, tenant: Tenant, text: str) -> str | tuple[str, str] | None:
         command = (text or "").strip().lower()
         safety = await self._safety_command(tenant, command)
         if safety is not None:
@@ -250,7 +263,31 @@ class TenantGateway:
             return locale
         if command in ("lock", "confirm lock", "reject lock"):
             return await asyncio.to_thread(self._lock_command, tenant, command)
-        return await self._experience_command(tenant, command)
+        experience = await self._experience_command(tenant, command)
+        if experience is not None:
+            return experience
+        done = await self._settings(tenant, text or "")
+        return done if done is None or done[1] else done[0]
+
+    async def _settings(self, tenant: Tenant, text: str) -> tuple[str, str] | None:
+        """D157 (live, 2026-12-10): a wearer's settings in plain words and several at once, also before onboarding is done (it took the whole
+        message for an answer and dropped the limits in it). (what was saved, the rest of the message), or None when there are none."""
+        if tenant.is_tenant_zero:
+            return None
+        found, rest = split_settings(text)
+        if not found:
+            return None
+        runtime = await self._supervisor.get_or_build(tenant.id)
+        if runtime is None or runtime.tenant_id != tenant.id:
+            return TEXTS["unavailable"], ""
+        replies, left = await asyncio.to_thread(apply_settings, runtime.core, runtime.wearer_user_id, found, self._clock.now(),
+                                                custom=getattr(runtime, "custom_tasks", None), kinks=getattr(runtime, "kinks", None))
+        if not replies:
+            return None
+        rest = "\n".join([rest, *left]).strip()
+        if any(f.kind in ("timezone", "holidays") for f in found):
+            await self._supervisor.stop_tenant(tenant.id)
+        return "\n\n".join(replies), rest
 
     async def _experience_command(self, tenant: Tenant, command: str) -> str | None:
         """The experience level at onboarding (owner 2026-11-28: the beginner profile decided by Claude). Within the first week only."""
@@ -278,10 +315,10 @@ class TenantGateway:
         tenant = self._registry.find_by_chaster_account(account)
         if tenant is None or tenant.status.value != "invited":
             return ""
-        command = (text or "").strip().lower().strip("`.! ")
+        command = invitation_answer(text)
         # D155: what they wrote is not kept before they accept, only what it was taken for.
         decision("join", "An invited person answered over Chaster.", tenant=tenant.id, name=tenant.display_name,
-                 taken_as=command if command in ("accept", "decline") else "something else: the invitation is sent again")
+                 taken_as=command or "something else: the invitation is sent again")
         now = self._clock.now()
         if command == "accept":
             accepted = self._registry.accept_chaster(chaster_account_id=account, now=now)
@@ -424,6 +461,7 @@ class TenantGateway:
                 return TEXTS["holidays_invalid"]
             await asyncio.to_thread(store.set_holiday_country, value, now=now)
             reply = TEXTS["holidays_set"].format(value or "none")
+        decision("settings", "The wearer changed their own settings.", **{kind: value})
         await self._supervisor.stop_tenant(tenant.id)          # the next reconcile rebuilds it with the new setting
         return reply
 

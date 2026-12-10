@@ -21,7 +21,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
@@ -271,6 +271,8 @@ class TenantFactory:
         # 2b. Owner, 2026-11-13: the Trust domains this tenant's configuration names, created once with consent: the accepted invitation names
         # the wearer's trust records. Without them the daily evaluation, the check-in level and supervision never ran for an additional wearer.
         from system.tenant_gateway import invitation_text           # lazy: the gateway imports this module
+        from system.wearer_settings import recover_dropped
+        recovered = recover_dropped(core, wearer.id, now)          # D157: before the time zone below is read
         locale = WearerLocaleStore(core).get()
         cfg = tenant_config(s.config, db_path=path, wearer_user_id=wearer.id, locale=locale)
         created = ensure_domains_with_consent(core, named_trust_domains(cfg),
@@ -426,8 +428,24 @@ class TenantFactory:
             chat[3]["service"] = service
             chat[3]["runtime"] = runtime
             runtime.chat_adapter, runtime.chat_poller = chat[1], chat[2]
+        from system.wearer_next_steps import WearerNextSteps
+        service.next_steps = WearerNextSteps(runtime, self._registry)                # D157: what is still open, said by code
+        if recovered is not None:
+            self._tell_recovered(core, wearer.id, recovered, service.next_steps() or "", now)
+        if getattr(wiring, "daily", None) is not None and tenant.accepted_at is not None:
+            wiring.daily.first_day = window.local(tenant.accepted_at).date()         # D157: never a day before they joined
         logger.info("Tenant %s is ready (%d note(s)).", tenant.id, len(runtime.notes))
         return runtime
+
+    @staticmethod
+    def _tell_recovered(core: CoreDatabase, user_id: str, text: str, steps: str, now) -> None:
+        from infrastructure.database import apply_transition
+        from notifications.queue import enqueue_in_transaction
+        try:
+            apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=user_id, kind="settings", dedupe_key="settings:recovered",
+                                                                              text=f"{text}\n\n{steps}".strip(), now=now))
+        except Exception:
+            logger.exception("The wearer could not be told which settings were recovered.")
 
     # ------------------------------------------------------------------ D151: the owner's answers and passes, for every wearer
 
@@ -652,6 +670,7 @@ class TenantFactory:
             return effective(rt.obedience.owned_gear()) if rt.obedience is not None else frozenset()
 
         kinks = KinkProfile(core, user_id=runtime.wearer_user_id, owned=owned_gear)
+        kinks.keep_limit = custom.add_hard_limit          # D157: a limit that is no area is kept in their own words
         runtime.kinks = kinks
         service.custom_tasks_command = lambda user_id, text, now, c=custom.command, k=kinks.command: c(user_id, text, now) or k(user_id, text, now)
 
@@ -1084,7 +1103,7 @@ class TenantFactory:
         def _turn(user_id: str, text: str, message_id: str | None):
             # The Chaster channel in full (owner, 2026-11-28): as for the owner, a typed answer presses the option in THIS tenant's runtime,
             # anything else is handled like a Discord DM, and buttons in the reply become numbered options.
-            now = s.clock.now()
+            now, done = s.clock.now(), None
             runtime = holder.get("runtime")
             pre = s.chaster_pre.get("fn")
             if pre is not None:
@@ -1093,7 +1112,9 @@ class TenantFactory:
                 except Exception:
                     logger.exception("Tenant %s: a gateway command over Chaster failed.", tenant_id)
                     said = None
-                if said:
+                if isinstance(said, tuple):                        # D157: settings in a part of the message; the rest is answered below
+                    done, text = said
+                elif said:
                     return said
             picked = typed.match(user_id, text, now)
             if picked is not None and runtime is not None:
@@ -1103,6 +1124,8 @@ class TenantFactory:
             # D117: the follow-ups and their buttons in the same message, the cards (charts, task cards) as pictures.
             from messaging.chaster_reply import chaster_reply
             from visuals.cards import render
+            if done is not None:
+                out = replace(out, text=f"{done}\n\n{out.text}") if out is not None else OutgoingMessage(text=done)
             return chaster_reply(out, typed=typed, user_id=user_id, now=now, picture_for=render)
 
         async def handler(unified):

@@ -8,6 +8,8 @@ every task by hand (`custom_tasks/`) does not scale past a couple of wearers.
 - **Profile, in the wearer's DM or Chaster messages:** 20 areas (`catalogue.py` `AREAS`), each `love`, `like`, `maybe` or `limit`:
   `kinks love bondage discipline`, `kinks limit feminization`; `kinks` shows it. The questionnaire is sent once while the profile is empty
   (an extra tick of their runtime, queued, so quiet hours hold it).
+- **Several lines in one message** work (D157: the questionnaire's own example was refused), and so do common other words ("plugs",
+  "pup", "chores"). An unknown word is named; an unknown LIMIT is kept among their hard limits (`custom_tasks`, `limits`), never lost.
 - **Catalogue:** generic tasks tagged by area and gear group (`GROUPS`: a task fits when they own one piece of each group). Their daily
   erotic task (`ObedienceTasks._pick_custom`) draws from their approved custom tasks plus the catalogue tasks of areas they love or like,
   their gear and "alone" only, never one they rejected. `kink tasks` lists what fits; `kink reject <n>` / `kink allow <n>`.

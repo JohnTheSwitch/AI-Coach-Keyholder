@@ -11,6 +11,10 @@ Only each conversation's `lastMessage` is read: several messages between two pas
 conversation. The first pass ever is the baseline: what is already there is recorded and not forwarded. State lives in `keyholder_inbox_seen`
 (migration 059): one row per conversation with the last message id handled. Message text is not stored there; the forwarded excerpt goes
 through the notification queue like every other notice.
+
+An INVITED person (D156, 2026-12-10): their conversation's messages are read too, because `accept` followed by a second message within the same
+minute, or by one written from the keyholder account, was never the last message and was lost without a trace. Their newest `accept` or `decline`
+since the invitation counts (it ends the "invited" state, so it is taken once); checked when the conversation changed and once after every start.
 """
 
 from __future__ import annotations
@@ -21,16 +25,22 @@ from datetime import datetime
 from typing import Callable
 
 from infrastructure.database import Database as CoreDatabase
-from infrastructure.time_format import iso as _iso
+from infrastructure.time_format import iso as _iso, parse_iso as _parse_iso
 
 logger = logging.getLogger("ai_coach_keyholder.messaging.keyholder_inbox")
 
-__all__ = ["KeyholderInboxWatch", "keyholder_inbox_loop", "INBOX_POLL_SECONDS", "EXCERPT"]
+__all__ = ["KeyholderInboxWatch", "keyholder_inbox_loop", "INBOX_POLL_SECONDS", "EXCERPT", "invitation_answer"]
 
 INBOX_POLL_SECONDS = 300          # every five minutes
 EXCERPT = 300                     # characters of a message in the notice
 _STATUSES = ("pending", "approved")
 _BASELINE = "__baseline__"
+
+
+def invitation_answer(text: str) -> str | None:
+    """'accept' or 'decline' when the message is exactly that (any case, quotes or a full stop around it), else None."""
+    command = (text or "").strip().lower().strip("`'\"\u201c\u201d\u2018\u2019.! \n")
+    return command if command in ("accept", "decline") else None
 
 
 def _username(users: object, user_id: str | None) -> str:
@@ -47,6 +57,7 @@ class KeyholderInboxWatch:
     # `join` (messaging.join_requests.JoinRequests) turns a stranger's message into a request with Approve / Ignore.
     tenant_status: Callable[[str], str | None] | None = None
     on_invited: Callable[[str, str, str], None] | None = None
+    invited_since: Callable[[str], datetime | None] | None = None
     join = None
 
     def __init__(self, core: CoreDatabase, *, tokens, client, keyholder_user_id: str, own_account_id: Callable[[], str | None],
@@ -60,6 +71,7 @@ class KeyholderInboxWatch:
         self._own = own_account_id
         self._owner = owner_account_id
         self._notify = notify
+        self._looked_back: set[str] = set()       # invited people's conversations read once since this start
 
     def run(self, now: datetime) -> int:
         """One pass; returns how many messages were forwarded. Raises on a failed read (the loop logs it and tries again later)."""
@@ -90,7 +102,13 @@ class KeyholderInboxWatch:
                 continue
             with self._core.transaction() as tx:
                 row = tx.fetch_one("SELECT last_message_id FROM keyholder_inbox_seen WHERE conversation_id = ?", (conversation_id,))
-            if row is not None and row["last_message_id"] == last["_id"]:
+            unchanged = row is not None and row["last_message_id"] == last["_id"]
+            invited = None if baseline else self._invited_in(conversation, own)
+            if invited is not None and (not unchanged or conversation_id not in self._looked_back):
+                if not self._answer_invited(invited, conversation_id, None if unchanged else last, now):
+                    continue                      # not read or not answered: the same message is tried again on the next pass
+                self._looked_back.add(conversation_id)
+            if unchanged:
                 continue
             sender = last.get("user")
             worth = not baseline and sender not in (own, self._owner) and sender is not None
@@ -102,13 +120,8 @@ class KeyholderInboxWatch:
                     logger.exception("The tenant lookup failed; the message is forwarded as a stranger's.")
             if worth and status in ("active", "suspended"):
                 worth = False                     # a wearer's own chat: their runtime answers it, never forwarded to the owner
-            elif worth and status == "invited":
-                worth = False
-                if self.on_invited is not None:
-                    try:
-                        self.on_invited(sender, conversation_id, last.get("message") if isinstance(last.get("message"), str) else "")
-                    except Exception:
-                        logger.exception("Answering an invited wearer over Chaster failed.")
+            elif worth and (status == "invited" or sender == invited):
+                worth = False                     # answered above (`accept` may have made them a wearer by now)
             if worth and self.join is not None:
                 text = last.get("message") if isinstance(last.get("message"), str) else ""
                 excerpt = text[:EXCERPT] + ("..." if len(text) > EXCERPT else "")
@@ -137,6 +150,57 @@ class KeyholderInboxWatch:
             with self._core.transaction() as tx:
                 tx.execute("INSERT OR IGNORE INTO keyholder_inbox_seen (conversation_id, last_message_id, seen_at) VALUES (?, '-', ?)", (_BASELINE, _iso(now)))
         return forwarded
+
+
+    # ------------------------------------------------------------------ an invited person (D156)
+
+    def _invited_in(self, conversation: dict, own: str | None) -> str | None:
+        """The invited person this conversation is with, whoever wrote last; None when there is none."""
+        if self.tenant_status is None or self.on_invited is None:
+            return None
+        users = conversation.get("users") if isinstance(conversation.get("users"), list) else []
+        ids = [u.get("_id") for u in users if isinstance(u, dict)] + [conversation["lastMessage"].get("user")]
+        for account in dict.fromkeys(i for i in ids if isinstance(i, str) and i not in (own, self._owner)):
+            try:
+                if self.tenant_status(account) == "invited":
+                    return account
+            except Exception:
+                logger.exception("The tenant lookup failed; the message is forwarded as a stranger's.")
+        return None
+
+    def _answer_invited(self, account: str, conversation_id: str, last: dict | None, now: datetime) -> bool:
+        """Hands on their newest `accept` or `decline` since the invitation, else their new message (`last`). False: try again next pass."""
+        try:
+            since = self.invited_since(account) if self.invited_since is not None else None
+            messages = self._tokens.call_with_token(self._kh_user, now=now, operation=lambda token: self._client.list_messages(
+                access_token=token, conversation_id=conversation_id))
+        except Exception as exc:
+            logger.warning("An invited person's messages could not be read (%s, status %s); will retry next interval.", type(exc).__name__,
+                           getattr(exc, "status_code", None))
+            return False
+        answers = []
+        for message in messages if since is not None else ():
+            text = message.get("message")
+            if message.get("user") != account or not isinstance(text, str) or invitation_answer(text) is None:
+                continue
+            try:
+                written = _parse_iso(str(message["createdAt"]))
+            except (KeyError, ValueError, TypeError):
+                continue
+            if written > since:
+                answers.append((written, text))
+        if answers:
+            text = max(answers, key=lambda a: a[0])[1]
+        elif last is not None and last.get("user") == account:
+            text = last.get("message") if isinstance(last.get("message"), str) else ""
+        else:
+            return True                           # nothing of theirs to answer
+        try:
+            self.on_invited(account, conversation_id, text)
+        except Exception:
+            logger.exception("Answering an invited wearer over Chaster failed.")
+            return not answers                    # an `accept` that failed is tried again; a repeated invitation is not
+        return True
 
 
 async def keyholder_inbox_loop(watch: KeyholderInboxWatch, clock, *, interval_seconds: float = INBOX_POLL_SECONDS,

@@ -8,7 +8,9 @@ PENALTY_FREEZE_LOCK_ID, EXEMPTION_LOCK_ID), the system finds that lock by itself
 
 - it lists the locks the connected keyholder account holds (`POST /keyholder/locks/search`, status locked, read-only);
 - it takes the ones worn by the owner's own Chaster account (OWNER_CHASTER_ACCOUNT_ID) that are not test locks, and of those the newest;
-- a lock worn by ANYONE ELSE is never acted on: the owner is told once per lock (someone joined the shared lock; release them in Chaster);
+- a lock worn by ANYONE ELSE is never acted on: the owner is told once per lock. D156 (2026-12-10): `wearer_of(account)` says who it is, so an
+  invited person or a wearer gets the next step (accept, pair) and only a person nobody invited gets "release them". Before, the bot told
+  him to release the wearer he had just invited;
 - several of the owner's locks: the newest is used and the owner is told once; none: nothing acts (every consumer already refuses to act
   without a lock), and the decision log says so.
 
@@ -53,6 +55,9 @@ def _started(raw: dict) -> str:
 
 
 class OwnerLockResolver:
+    # D156: `wearer_of(chaster_account)` -> the tenant (tenancy.models.Tenant) or None, set in the wiring when multi-wearer is on.
+    wearer_of: Callable[[str], object | None] | None = None
+
     def __init__(self, core: CoreDatabase, *, owner_chaster_id: str, keyholder_user_id: str, keyholder_tokens, lock_client,
                  clock, notify: Callable[[str, str], None] | None = None, single_account: bool = False) -> None:
         """`notify(key, text)` tells the owner (deduplicated by key by the caller's queue)."""
@@ -127,14 +132,33 @@ class OwnerLockResolver:
             if lock is None:
                 continue
             if lock.wearer_chaster_id != self._owner:
-                self._tell(f"owner_lock:foreign:{lock.lock_id}",
-                           f"Someone else ({lock.wearer_username or 'unknown account'}) is locked in a lock your keyholder account holds. The system "
-                           "never acts on it. Please release them in Chaster.")
+                self._someone_else(lock)
                 continue
             if lock.is_test_lock is True:
                 continue
             mine.append((_started(raw), lock.lock_id))
         self._choose(mine)
+
+    def _someone_else(self, lock) -> None:
+        tenant = None
+        if self.wearer_of is not None and lock.wearer_chaster_id:
+            try:
+                tenant = self.wearer_of(lock.wearer_chaster_id)
+            except Exception:
+                logger.warning("Whose lock %s is could not be looked up; nothing is said about it on this pass.", lock.lock_id, exc_info=True)
+                return
+        if tenant is None:
+            self._tell(f"owner_lock:foreign:{lock.lock_id}",
+                       f"Someone you haven't invited ({lock.wearer_username or 'unknown account'}) is locked in a lock your keyholder account "
+                       "holds. The system never acts on it. Release them in Chaster, or, if you know them, invite them.")
+        elif tenant.status.value == "invited":
+            self._tell(f"owner_lock:invited:{lock.lock_id}",
+                       f"{tenant.display_name} is locked in a lock your keyholder account holds, but hasn't accepted the invitation yet, so "
+                       "nothing acts on that lock. They need to reply `accept` to the invitation; then the lock can be paired.")
+        elif tenant.lock_id != lock.lock_id:
+            self._tell(f"owner_lock:unpaired:{lock.lock_id}",
+                       f"{tenant.display_name} is locked in a lock your keyholder account holds that isn't paired with them, so nothing acts on it. "
+                       f"Pair it with `py -m cli tenants pair {tenant.id} {lock.lock_id}`; they confirm it with `confirm lock`.")
 
     def _choose(self, mine: list[tuple[str, str]]) -> None:
         if not mine:

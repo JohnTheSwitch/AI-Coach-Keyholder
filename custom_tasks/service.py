@@ -263,6 +263,21 @@ class CustomTasks:
         apply_transition(self._core, write=write)
         return f"Saved. {LIMIT_FIELDS[field]}: {value[:MAX_TEXT]}"
 
+    def add_hard_limit(self, words: str, now: datetime) -> bool:
+        """D157 (2026-12-10): adds to the hard limits instead of replacing them (a limit given with `kinks limit` that is no kink area).
+        False when there is no room: a limit is never cut off silently."""
+        words = " ".join((words or "").split())
+        old = self.limits()["hard"] or ""
+        if not words:
+            return False
+        if words.lower() in old.lower():
+            return True
+        value = f"{old}, {words}" if old else words
+        if len(value) > MAX_TEXT:
+            return False
+        self._set_limit("hard", value, now)
+        return True
+
     def _list(self) -> str:
         tasks = self.tasks()
         waiting = [t for t in tasks if t.status == "proposed"]
