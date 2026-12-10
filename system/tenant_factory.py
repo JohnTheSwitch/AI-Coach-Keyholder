@@ -90,6 +90,8 @@ class SharedServices:
     # Owner, 2026-11-28: a wearer on Chaster has the gateway's commands too (halt, resume, leave, timezone, holidays, lock, experience).
     # Filled by the wiring once the gateway exists: {"fn": (tenant_id, text) -> reply | None}.
     chaster_pre: dict = field(default_factory=dict)
+    # D159: `(key, text)` -> the owner's own notification queue, for what only the person with the keyholder account can do by hand.
+    notify_owner: Callable[[str, str], None] | None = None
 
 
 @dataclass
@@ -110,6 +112,7 @@ class TenantRuntime:
     proof_checks: object | None = None                # proof_checks.service.ProofChecks for THIS wearer (slice 8, work queue Q9)
     proof_tick: int = 0
     detectors: object | None = None                   # infractions.wiring.DetectorWiring for THIS wearer (parity 6, work queue Q6)
+    own_words: object | None = None                   # system.wearer_own_words.OwnWords for THIS wearer (D160)
     exemptions: object | None = None                  # exemptions.service.ExemptionService for THIS wearer (parity 5, work queue Q5)
     opt_outs: object | None = None                    # opt_outs.service.OptOuts for THIS wearer (parity 10, owner 2026-11-16)
     features: object | None = None                    # features.service.Features for THIS wearer (parity 10)
@@ -324,6 +327,7 @@ class TenantFactory:
             clock=s.clock, check_in_sender=sender, check_in_complete=s.check_in_complete,
             keyholder_connections=s.keyholder_connections, keyholder_token_manager=s.keyholder_token_manager, halt_source=s.platform_halt,
             observation_source=source, telemetry_consent_target=TENANT_CONSENT_TARGET, telemetry_tenant_id=tenant.id, notifications=queue)
+        wiring.wearer_unlocked = source.known_unlocked              # D159: no check-ins, and a paused day, while they wear no lock
         if wiring.release_engine is not None:
             providers = providers + (ReleasePhaseContextProvider(get_phase=wiring.release_phase),)
         providers = providers + (IronContractContextProvider(is_locked=wiring.iron_contract.locked_for_context),)
@@ -339,6 +343,10 @@ class TenantFactory:
             return get_obedience_today(core, user_id, c.local(at).date().isoformat())
 
         providers = providers + (HeldLockContextProvider(get_latest=source.get_latest), ObedienceTodayContextProvider(read=todays_tasks))
+        # D160: what they told the system about themselves and who gives the tasks (filled once the runtime below exists).
+        from conversation_engine.context_providers.wearer_profile_provider import WearerProfileContextProvider
+        about: dict = {}
+        providers = providers + (WearerProfileContextProvider(read=lambda: about["words"].facts() if about.get("words") is not None else None),)
 
         process_id = str(uuid.uuid4())
         on_system_startup(core, process_id, s.clock, wiring.rules_engine, wiring.supervision, release_task=wiring.release_task)
@@ -359,7 +367,8 @@ class TenantFactory:
                                     queue=SubjectConversationQueue(), providers=providers, tool_executor=tool_executor,
                                     structured_output=s.config.conversation_structured_output, structured_sink=memory_sink,
                                     runtime_sink=wiring.telemetry_buffer.record)
-        exemptions, exemption_reply = self._exemptions(tenant.id, path, core, cfg, db, wearer.id)
+        exemptions, exemption_reply = self._exemptions(tenant, path, core, cfg, db, wearer.id, source)
+        self._release_by_opening(exemptions, wiring, core, wearer.id)                # D159: before anything below reads the release
         service = ApplicationService(
             path, core=core, conversation_engine=engine, lock_state=lock_state, task_runtime=task_runtime, task_catalog=task_catalog,
             chaster_connections=connections, chaster_oauth_client=s.oauth_client, chaster_token_manager=tokens,
@@ -379,6 +388,15 @@ class TenantFactory:
             if exemptions is not None:
                 from infractions.wiring import overrun_signal
                 exemptions.set_overrun_signal(overrun_signal(detectors.signals, trust_domain=cfg.hygiene_trust_domain or "hygiene"))
+
+                def record_override(tx, row, now, signals=detectors.signals):       # D159: "Take it anyway" after a used appeal, as the owner's
+                    domain = ((cfg.hygiene_trust_domain or "hygiene") if row.get("kind") == "hygiene"
+                              else (getattr(cfg, "check_in_trust_domain", None) or "routine"))
+                    return signals.record_override_in_transaction(
+                        tx, user_id=row["user_id"], subject_id=row["id"], trust_domain=domain, now=now,
+                        facts=f"Declined {row.get('kind') or 'exemption'} ({row.get('category') or 'extra hygiene'}) taken anyway at {now.isoformat()}.")
+
+                exemptions.set_override_signal(record_override)
             runtime.notes.extend(detectors.notes)
             if detectors.hygiene is not None:
                 from system.dm_actions import HygieneDm
@@ -389,7 +407,7 @@ class TenantFactory:
 
             def _released_now(now, rt=runtime, user=wearer.id):
                 ex = getattr(rt, "exemptions", None)
-                return ex is not None and ex.in_force(user) is not None
+                return (ex is not None and ex.in_force(user) is not None) or rt.wiring.known_unlocked(now)
 
             offer_self_report, confession_check = make_self_reports(
                 detectors.signals, hygiene_domain=cfg.hygiene_trust_domain or "hygiene",
@@ -431,8 +449,12 @@ class TenantFactory:
         from system.wearer_next_steps import WearerNextSteps
         service.next_steps = WearerNextSteps(runtime, self._registry)                # D157: what is still open, said by code
         runtime.extra_ticks.append(("lock pairing", self._pairing_notice(tenant.id, wearer.id, core)))
+        if exemptions is not None and exemptions.opens_locks:
+            runtime.extra_ticks.append(("ways out", self._ways_out_notice(tenant.id, wearer.id, core, exemptions)))
+        about["words"] = runtime.own_words
         if recovered is not None:
             self._tell_recovered(core, wearer.id, recovered, service.next_steps() or "", now)
+        self._recover_own_words(runtime, core, db, tenant, now)
         if getattr(wiring, "daily", None) is not None and tenant.accepted_at is not None:
             wiring.daily.first_day = window.local(tenant.accepted_at).date()         # D157: never a day before they joined
         logger.info("Tenant %s is ready (%d note(s)).", tenant.id, len(runtime.notes))
@@ -458,6 +480,84 @@ class TenantFactory:
                      "`halt` stops every lock action at once, `reject lock` disconnects the lock, and Chaster's own emergency unlock always stays yours.")))
 
         return tick
+
+    def _ways_out_notice(self, tenant_id: str, user_id: str, core: CoreDatabase, exemptions):
+        """D159: once per wearer, when their lock is connected and may be acted on: how it opens, in one list."""
+        done = [False]
+
+        def tick(now) -> bool:
+            if done[0]:
+                return False
+            tenant = self._registry.get(tenant_id)
+            from chaster_execution.control import ExecutionControl
+            if tenant is None or not tenant.lock_ready or ExecutionControl(core.db_path, core=core).is_halted():
+                return False                                                        # while halted nothing opens: told once it can
+            done[0] = True
+            from infrastructure.database import apply_transition
+            from notifications.queue import enqueue_in_transaction
+            text = self._ways_out(core, user_id, exemptions)
+            return bool(apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(
+                tx, user_id=user_id, kind="ways_out", dedupe_key=f"ways_out:{user_id}", now=now, text=text)))
+
+        return tick
+
+    @staticmethod
+    def _ways_out(core: CoreDatabase, user_id: str, exemptions) -> str:
+        from exemptions.service import get_partner_weekend
+        from features.service import get_feature_on
+        from system.wearer_ways_out import ways_out
+        return ways_out(allowance=exemptions.get_allowance(), partner=exemptions.partner_possible, free_weekend=get_partner_weekend(core, user_id),
+                        relock_rule=get_feature_on(core, user_id, "release_relock"))
+
+    @staticmethod
+    def _release_by_opening(exemptions, wiring, core: CoreDatabase, wearer_id: str) -> None:
+        """D159 (owner, 2026-12-10): another wearer is let out "through using hygiene opening in chaster, not unlocking the whole lock of course -
+        same as wear exemption". Their earned release opens the lock through the exemption service; the freeze and the lock stay, and the same
+        relock check follows. Every gate of the release and the executor applies as before; only the last call differs."""
+        task = wiring.release_task
+        if exemptions is None or not exemptions.opens_locks or wiring.executor is None or task is None or task.user_id != wearer_id:
+            return
+        from chaster_execution.models import TransportOutcome, TransportResult
+        from exemptions.service import RELEASE_HOURS
+        from features.service import get_feature_on
+        from system.release_notice import OPENING_PROMPT
+        results = {"opened": TransportOutcome.OK, "halted": TransportOutcome.NOT_SENT, "unavailable": TransportOutcome.NOT_ELIGIBLE}
+
+        def relock_rule() -> bool:
+            return get_feature_on(core, wearer_id, "release_relock")
+
+        def opener(release_id: str, now) -> TransportResult:
+            outcome = exemptions.open_release(wearer_id, release_id, now, hours=RELEASE_HOURS if relock_rule() else 24)
+            return TransportResult(outcome=results.get(outcome, TransportOutcome.UNKNOWN))
+
+        wiring.executor.release_opener = opener
+        exemptions.release_relock = relock_rule
+        task.release_busy = lambda now: exemptions.in_force(wearer_id) is not None or not wiring.executor.release_allowed(now)
+        task.release_outcome = exemptions.release_outcome
+        if task.notifier is not None:
+            task.notifier.check_in_prompt = OPENING_PROMPT
+
+    @staticmethod
+    def _recover_own_words(runtime, core: CoreDatabase, db, tenant, now) -> None:
+        """D160, once: what an older version missed (a gear list, kinks in sentences, "who sets the tasks?") is saved and told. Never raises."""
+        from system.wearer_own_words import FIXED_AT, LOOK_BACK
+        if runtime.own_words is None or tenant.accepted_at is None or tenant.accepted_at >= FIXED_AT or now >= FIXED_AT + LOOK_BACK:
+            return
+        try:
+            from infrastructure.database import apply_transition
+            from notifications.queue import enqueue_in_transaction
+            from system.wearer_settings_text import split_settings
+            key = "settings:own_words"
+            with core.transaction() as tx:
+                if tx.fetch_one("SELECT 1 FROM notifications WHERE dedupe_key = ?", (key,)) is not None:
+                    return
+            missed = [(at, text) for at, text in db.get_user_messages_between(tenant.accepted_at, min(now, FIXED_AT)) if not split_settings(text)[0]]
+            text = runtime.own_words.recover(missed, now)
+            if text is not None:
+                apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=runtime.wearer_user_id, kind="settings", dedupe_key=key,
+                                                                                  text=text, now=now))
+        except Exception:
+            logger.exception("What the wearer had said about themselves could not be recovered; they can say it again.")
 
     @staticmethod
     def _tell_recovered(core: CoreDatabase, user_id: str, text: str, steps: str, now) -> None:
@@ -646,7 +746,7 @@ class TenantFactory:
             runtime.exemptions.relock_pictures = pictures
             runtime.exemptions.picture_required = lambda _at: (lambda score: score is not None and score < HYGIENE_PICTURE_BELOW)(hygiene_score())
             runtime.exemptions.raise_missing_picture = raise_missing_picture
-        if release_task is not None:
+        if release_task is not None and getattr(wiring.executor, "release_opener", None) is None:    # D159: else the opening's own relock check
             from features.service import get_feature_on
             from release_earning.window import ReleaseWindow
             window = window_config_from(cfg)
@@ -694,7 +794,13 @@ class TenantFactory:
         kinks = KinkProfile(core, user_id=runtime.wearer_user_id, owned=owned_gear)
         kinks.keep_limit = custom.add_hard_limit          # D157: a limit that is no area is kept in their own words
         runtime.kinks = kinks
-        service.custom_tasks_command = lambda user_id, text, now, c=custom.command, k=kinks.command: c(user_id, text, now) or k(user_id, text, now)
+        from system.wearer_own_words import OwnWords
+        own = runtime.own_words = OwnWords(user_id=runtime.wearer_user_id, obedience=None, kinks=kinks, custom=custom, features=runtime.features)
+
+        def settings_and_words(user_id, text, now):         # D160: the commands first, then the same things said in ordinary sentences
+            return custom.command(user_id, text, now) or kinks.command(user_id, text, now) or own.command(user_id, text, now)
+
+        service.custom_tasks_command = settings_and_words
 
         def erotic_not_yet(user_id=None, c=custom, k=kinks):
             if c.not_yet(user_id) is None or k.not_ready() is None:
@@ -725,7 +831,9 @@ class TenantFactory:
         runtime.obedience = obedience
         from system.plans_wiring import wire_plans        # owner, 2026-11-29: "I have plans" for every wearer
         wire_plans(obedience, core, service, getattr(getattr(runtime, "wiring", None), "daily", None))
-        service.gear_command = obedience.gear_command
+        own.attach(obedience)
+        service.gear_command = lambda user_id, text, now: ((own.command(user_id, text, now) if own.is_gear_list(user_id, text) else None)
+                                                           or obedience.gear_command(user_id, text, now))
         service.extra_task_command = obedience.extra_task_command
         runtime.dm_actions["obedience"] = ObedienceDm(obedience, resolve_user=discord_user_resolver(core), now=self._shared.clock.now)
         # Owner, 2026-11-17: their own training plan once they approve it: `log`, `extra training` and the Monday buttons, as the owner's.
@@ -904,9 +1012,8 @@ class TenantFactory:
         s = self._shared
 
         class _TenantLock:
-            def current(self, now=None, tid=tenant_id, registry=self._registry):
-                tenant = registry.get(tid)
-                return tenant.lock_id if tenant is not None and tenant.lock_ready else None
+            def current(self, now=None, source=runtime.lock_source):
+                return source.held_lock_id(now)               # D159: None once the lock is known to have ended
 
         notes: list[str] = []
         checks = build_proof_checks(dataclasses.replace(cfg, release_lock_id="auto"), core, coach_dm=coach_dm, signals=detectors.signals,
@@ -970,7 +1077,7 @@ class TenantFactory:
 
     # ------------------------------------------------------------------ parity 5: exemptions and hygiene openings (work queue Q5)
 
-    def _exemptions(self, tenant_id: str, path: Path, core: CoreDatabase, cfg, db, wearer_id: str):
+    def _exemptions(self, tenant, path: Path, core: CoreDatabase, cfg, db, wearer_id: str, source):
         """Same rules as the owner's, in THIS wearer's database: the judge decides requests (no keyholder button), hygiene openings follow the
         wearer's own hygiene Trust, and an opening acts only on the tenant's CONFIRMED paired lock after the owner cleared this tenant's execution
         halt. The relock picture, lines and recovery tasks have their own wiring (recovery tasks for other wearers since 2026-11-17). (None, None) when exemptions are off."""
@@ -980,17 +1087,14 @@ class TenantFactory:
         from datetime import timedelta
         from conversation_engine.model_types import ModelGenerationRequest, ModelMessage, ModelMessageRole
         from exemptions.judge import ExemptionJudge
-        from exemptions.service import ExemptionService, is_exemption_request, is_hygiene_request, is_partner_request
+        from exemptions.let_out import EXEMPTION, HYGIENE, PARTNER, WAYS, let_out_request
+        from exemptions.service import ExemptionService, gives_own_reason, is_exemption_request, is_hygiene_request, is_partner_request
         from infractions.hygiene import policy_for
         from system.composition import build_tenant_exemption_opening
         from system.penalty_policy import make_penalty_engine
         from trust_manager.repository import TrustManager
 
-        def lock_of(tid=tenant_id):
-            tenant = self._registry.get(tid)
-            return tenant.lock_id if tenant is not None and tenant.lock_ready else None
-
-        opening = build_tenant_exemption_opening(cfg, core, token_manager=s.keyholder_token_manager, lock_client=s.lock_client, lock_of=lock_of,
+        opening = build_tenant_exemption_opening(cfg, core, token_manager=s.keyholder_token_manager, lock_client=s.lock_client, lock_of=source.held_lock_id,
                                                  halt_source=s.platform_halt, clock=s.clock)
         domain = cfg.hygiene_trust_domain or "hygiene"
 
@@ -1001,6 +1105,8 @@ class TenantFactory:
 
         service = ExemptionService(path, core=core, owner_user_id=None, penalties=make_penalty_engine(core), opening=opening, hygiene_allowance=allowance)
         service.hygiene_trust_domain = domain
+        if s.notify_owner is not None:             # D159: "your keyholder has been told" was said to them, and nobody was told
+            service.tell_owner = lambda key, text: s.notify_owner(f"{tenant.id}:{key}", f"{tenant.display_name}: {text}")
         from zoneinfo import ZoneInfo
         service.local_zone = ZoneInfo(cfg.app_timezone)                 # D108: the wearer's own evening
         from schedule_settings.service import week_days_for
@@ -1017,14 +1123,19 @@ class TenantFactory:
         def reply(user_id, text, now):
             if user_id != wearer_id:
                 return None
-            if is_hygiene_request(text):
+            asked = (HYGIENE if is_hygiene_request(text) else PARTNER if is_partner_request(text) else EXEMPTION if is_exemption_request(text)
+                     else let_out_request(text))           # D159: "can you unlock me to clean?", in their own words
+            if asked == HYGIENE:
                 return service.start_hygiene(user_id, now)
-            if is_partner_request(text):                # owner, 2026-11-29: a release with a partner, every wearer
+            if asked == PARTNER:                # owner, 2026-11-29: a release with a partner, every wearer
                 return service.start_partner(user_id, now)
-            if not is_exemption_request(text):
+            if asked == WAYS and service.opens_locks:
+                from application.models import OutgoingMessage
+                return OutgoingMessage(text=self._ways_out(core, user_id, service))
+            if asked != EXEMPTION:
                 return None
-            try:
-                earlier = [t for t in db.get_user_texts_since(now - timedelta(minutes=15)) if t != text][-3:]
+            try:                                # D159: the owner's fix of 2026-12-01: a reason in this message is the reason, not what came before it
+                earlier = [] if gives_own_reason(text) else [t for t in db.get_user_texts_since(now - timedelta(minutes=15)) if t != text][-3:]
             except Exception:
                 log_fallback(logger, "What they wrote just before could not be read; only this message counts as the reason.")
                 earlier = []

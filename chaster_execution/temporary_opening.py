@@ -12,7 +12,8 @@ opening is sent; `regularity` goes back. `openingTime` goes back when the exempt
 
 - **Never an unlock.** The only path here is `temporary-opening/{id}/open`. The lock session continues, and no duration is touched.
 - **The combination is never read.** Chaster shows it to the wearer. It does not pass through this bot.
-- **At most once.** The caller claims the attempt before `open_for`. An ambiguous result is reported and never retried; only a provable refusal can be tried again.
+- **At most once.** The caller claims the attempt before `open_for`. An ambiguous result is read once (open now = this call opened it), else reported and never retried; only a
+  provable refusal can be tried again.
 - **Never past the halt.** `HALTED` means nothing was sent; the caller tries again later.
 """
 
@@ -83,6 +84,8 @@ class ExemptionOpening:
     def open_for(self, hours: float) -> OpeningResult:
         if self._control.is_halted():
             return OpeningResult(outcome=OpeningOutcome.HALTED)
+        if self._resolver is not None and not self.lock_id:
+            return OpeningResult(outcome=OpeningOutcome.UNAVAILABLE, detail="no_lock")       # nothing to open: not a lock that can't be reached
         config = self._read_config()
         if config is None:
             return OpeningResult(outcome=OpeningOutcome.UNAVAILABLE, detail="read_failed")
@@ -106,7 +109,7 @@ class ExemptionOpening:
             response = self._tokens.call_with_token(self._account, now=self._clock.now(), operation=self._post_open)
         except Exception:
             logger.exception("The opening call raised; its outcome is ambiguous.")
-            return OpeningResult(outcome=OpeningOutcome.AMBIGUOUS, saved=saved, detail="raised")
+            return self._unclear(saved, "raised")
         if response.status_code in (200, 201, 204):
             self._restore_regularity(saved)
             return OpeningResult(outcome=OpeningOutcome.OPENED, saved=saved)
@@ -116,7 +119,14 @@ class ExemptionOpening:
             if self._already_open():                       # opened meanwhile (or the read before missed it): it is open, not refused
                 return OpeningResult(outcome=OpeningOutcome.OPENED, saved=None if restored else saved, detail="already_open")
             return OpeningResult(outcome=OpeningOutcome.UNAVAILABLE, detail=f"http_{response.status_code}")
-        return OpeningResult(outcome=OpeningOutcome.AMBIGUOUS, saved=saved, detail=f"http_{response.status_code}")
+        return self._unclear(saved, f"http_{response.status_code}")
+
+    def _unclear(self, saved: dict, detail: str) -> OpeningResult:
+        """D159: an unclear answer is never retried, but it can be read: it was not open just before the call, so open now means this call did it."""
+        if self._already_open():
+            self._restore_regularity(saved)
+            return OpeningResult(outcome=OpeningOutcome.OPENED, saved=saved, detail=f"{detail}:open")
+        return OpeningResult(outcome=OpeningOutcome.AMBIGUOUS, saved=saved, detail=detail)
 
     def _already_open(self) -> bool:
         """True only when Chaster says the temporary opening is open now (`openedAt` set); an unread state is never open."""

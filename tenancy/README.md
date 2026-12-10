@@ -200,3 +200,20 @@ or the owner unpaired (the audit in `tenant_events` names it), and never instead
 
 A wearer who joined over Chaster keeps their account when a pairing is removed (before, `reject lock` made them a stranger), and `tenants pair`
 refuses a lock worn by somebody else's account.
+
+## Being let out and locking again (D159, owner 2026-12-10)
+
+- **Out.** Hygiene openings, exemptions, partner releases and earned releases all use Chaster's hygiene opening on the paired lock; nothing unlocks it
+  (`exemptions/README.md`). They are told once how (`ways_out`), when the lock is connected and their execution is cleared.
+- **Relocked.** The same lock goes on: still paired, still frozen. `tests/system/test_let_out_and_relock.py` runs it three times over.
+- **The lock ended** (Chaster's emergency unlock, or the owner released them). `ManagedLockObservationSource.known_unlocked`: no check-ins, a paused
+  day, no spot check or task on the old lock, and the gates treat them as unlocked, as for the owner since 2026-11-18. Never read is never
+  "unlocked".
+- **A new lock** is paired by itself (D158), frozen at the first sighting, and works the same way.
+- **Leaving or `reject lock`.** A lock the bot froze can't be opened by the wearer, so they are told that and the owner is asked to unlock it in Chaster.
+
+## In their own sentences (D160)
+
+Gear lists, kinks in full sentences and "should I add tasks?" are read by `system/wearer_words.py` after the commands and before the model, and
+saved through the modules that own them. The reply lists what is stored. A sentence can set or add a limit, never lift one. Gear words never rate a
+kink. The model gets the saved profile read-only (`wearer_profile`) with who gives the tasks, and may not claim to have saved anything.

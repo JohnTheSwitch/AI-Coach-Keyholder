@@ -1006,6 +1006,10 @@ class ObedienceTasks:
                 text = text.replace(variant, label)
         return text
 
+    def gear_name(self, gear: str) -> str:
+        """Read-only (D160): how this wearer sees a piece (their own name, else its role or the owner's item)."""
+        return self._gear_name(gear, self.labels())
+
     def _gear_name(self, gear: str, labels: dict[str, str] | None = None) -> str:
         name = (labels or {}).get(gear)
         return name or (ROLE[gear] if self.generic_names else GEAR[gear])

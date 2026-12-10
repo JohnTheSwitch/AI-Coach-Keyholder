@@ -75,6 +75,8 @@ KIND_STYLE: dict[str, Style] = {
     # rewards and release
     "token": Style("green", "\U0001FA99", "Token"),
     "release": Style("green", "\U0001F511", "Release"),
+    "release_opening": Style("green", "\U0001F511", "Release"),
+    "ways_out": Style("grey", "\U0001F513", "How your lock opens"),
     "release_window": Style("green", "\U0001F511", "Release window"),
     "graduation": Style("green", "\U0001F393", "Supervision"),
     "proof_check": Style("lilac", "\U0001F4F7", "Spot check"),

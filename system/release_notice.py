@@ -28,10 +28,11 @@ from supervision.checkins import CheckInService, SendOutcome
 
 logger = logging.getLogger("ai_coach_keyholder.system.release_notice")
 
-__all__ = ["ReleaseNotifier", "ELIGIBLE_NOW", "CHECK_IN_PROMPT", "AFTER_CHECK_IN", "WINDOW_CLOSED"]
+__all__ = ["ReleaseNotifier", "ELIGIBLE_NOW", "CHECK_IN_PROMPT", "OPENING_PROMPT", "AFTER_CHECK_IN", "WINDOW_CLOSED"]
 
 ELIGIBLE_NOW = "You're eligible for release today! Releasing you now."
 CHECK_IN_PROMPT = "You're eligible for release today! Please complete your quick daily check-in first to execute the unfreeze. Just reply here: how did today go?"
+OPENING_PROMPT = "You're eligible for release today! Please complete your quick daily check-in first, then I open your lock. Just reply here: how did today go?"
 AFTER_CHECK_IN = "Thanks, check-in received. Releasing you now."
 WINDOW_CLOSED = "Today's release window has closed, so your release moves to the next open window. Nothing else is needed from you."
 
@@ -44,6 +45,7 @@ class ReleaseNotifier:
         self._send = send
         self._today = today
         self._check_ins = check_ins
+        self.check_in_prompt = CHECK_IN_PROMPT        # D159: another wearer's release opens the lock instead of unfreezing it (OPENING_PROMPT)
 
     def clear_to_release(self, now: datetime) -> bool:
         """Called when every release condition is met, BEFORE the token is spent. True means go ahead, False means wait for the check-in."""
@@ -60,7 +62,7 @@ class ReleaseNotifier:
             return True
         if row is not None and row["prompted_at"] is not None:
             return False                                 # already asked today: the prompt is open
-        outcome = gate.open_release_check_in(CHECK_IN_PROMPT, now)
+        outcome = gate.open_release_check_in(self.check_in_prompt, now)
         if outcome is SendOutcome.UNDELIVERABLE:
             logger.warning("The release prompt could not be delivered; releasing anyway, a hold nobody can be told about is a silent block.")
             self._mark(day, now, "eligible_at")

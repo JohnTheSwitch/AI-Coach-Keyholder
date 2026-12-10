@@ -54,7 +54,7 @@ from penalty_engine.models import FreezeReason
 logger = logging.getLogger("ai_coach_keyholder.exemptions")
 
 __all__ = ["ExemptionService", "ExemptionDecision", "is_exemption_request", "is_hygiene_request", "is_partner_request", "PARTNER_HOURS",
-           "get_partner_releases", "get_partner_weekend", "set_partner_weekend", "in_partner_weekend", "HEALTH_MINUTES", "CATEGORIES", "get_declined_requests", "DURATIONS", "SAFETY_LINE", "get_exemption_openings", "get_uncaged_spans"]
+           "get_partner_releases", "get_partner_weekend", "set_partner_weekend", "in_partner_weekend", "HEALTH_MINUTES", "CATEGORIES", "get_declined_requests", "DURATIONS", "SAFETY_LINE", "get_exemption_openings", "get_uncaged_spans", "RELEASE", "RELEASE_HOURS"]
 
 CATEGORIES = {"family": "Family event", "social": "Social occasion", "work_school": "Work or school", "health": "Health", "travel": "Travel", "other": "Something else"}
 # Hours; a longer absence is what a vacation is for. 3 and 12: live, 2026-11-13, "till evening" had to be 24. 8, 10, 48 and 120: owner,
@@ -72,6 +72,11 @@ SAFETY_LINE = "If this is an urgent health or safety matter, you don't need this
 
 _REQUEST = re.compile(r"\b(exemption|exempt me|v[yý]jimk[auy]|v[yý]jimku)\b", re.IGNORECASE)
 _HYGIENE = re.compile(r"\bhygiene (opening|break|release|unlock|time)\b|\bhygienick\w* (otevren\w*|prestavk\w*)\b|\botevr\w* .*\bhygien")
+RELEASE = "release"                         # D159: `decided_by` of an authorised release that goes through the hygiene opening
+RELEASE_HOURS = 2                           # owner, 2026-11-15/16: "2 hours to relock" after a release
+UNCLEAR = "unclear:"                         # D159: `opening_outcome` prefix of an answer that may have opened the lock: looked up by reading
+LOST_AFTER = timedelta(minutes=2)           # a claim without any outcome this old was cut off (the bot stopped mid-call): looked up as well
+NOT_SENT = ("halted", "read_failed")        # `opening_outcome` when nothing was sent to Chaster at all: tried again every pass
 SAID_MIN_WORDS = 8                          # owner, 2026-11-15: a request this long (with what came just before) already holds its reason
 HEALTH_AUTO_HOURS = 24                      # owner, 2026-11-15: code approves a health exemption for at most this; longer or a renewal goes to the judge
 HEALTH_MINUTES = 60                         # how long a health opening runs on Chaster's clock; nothing is judged against it
@@ -302,6 +307,9 @@ class ExemptionService:
         self.relock_pictures = None
         self.picture_required = None
         self.raise_missing_picture = None
+        # D159: without an owner in this database (another wearer's), `tell_owner(key, text)` reaches the person who holds the keyholder account.
+        self.tell_owner: Callable[[str, str], None] | None = None
+        self.release_relock: Callable[[], bool] | None = None          # D159: the wearer's "release relock" switch (features/), for open_release
         self.lines_open = None                      # (user_id) -> lines still owed (lines/service.py, owner 2026-11-14): planned hygiene waits for them
         # Owner, 2026-11-13: the hygiene Trust domain. A planned opening relocked on time then emits `hygiene_opening.relocked_on_time`, which earns
         # hygiene Trust (it had no way up at all). None: no event.
@@ -316,6 +324,23 @@ class ExemptionService:
     def set_override_signal(self, record_override: Callable[[Transaction, dict, datetime], bool]) -> None:
         """Owner, 2026-11-13: after a declined appeal the wearer may take it anyway, as an incident they disclose themselves. Built after this service."""
         self._record_override = record_override
+
+    @property
+    def opens_locks(self) -> bool:
+        """False when no lock can be opened here at all: an exemption then only pauses a window."""
+        return self._opening is not None
+
+    @property
+    def partner_possible(self) -> bool:
+        return getattr(self, "partner_spend", None) is not None
+
+    def get_allowance(self) -> tuple[int, int] | None:
+        """Read-only (D159): (planned hygiene openings a week, minutes each) at their hygiene Trust now, or None when unknown."""
+        try:
+            return self._allowance() if self._allowance is not None else None
+        except Exception:
+            logger.exception("The hygiene allowance could not be read; it is left out.")
+            return None
 
     def set_judge(self, judge) -> None:
         """Owner, 2026-11-13: the wearer is also the account that got the keyholder's button. The judge is built after this service."""
@@ -979,12 +1004,16 @@ class ExemptionService:
         for row in rows:
             try:
                 expired = parse_iso(row["expires_at"]) <= now
+                if self._opening is not None and self._is_unclear(row, now) and self._read_unclear(row, now):
+                    continue                        # the next pass sees the opened row
                 if self._opening is not None and row["opened_at"] is None and not expired:
                     self._open(row, now)
                 if expired and row["opened_at"] is not None:
                     self._after_time(row, now)
                 elif expired:
                     self._end(row, now, "expired")
+                    if row["opening_saved_json"] and self._opening is not None and not self._opening.restore(json.loads(row["opening_saved_json"])):
+                        self._queue_restore(row, now)       # it never opened, but the opening's length had been set for it
                 else:
                     self._apply(row, now)
             except Exception:
@@ -1113,9 +1142,11 @@ class ExemptionService:
         if row["opening_claimed_at"] is not None:
             return
 
+        lock_id = self._opening.lock_id                 # before the transaction: finding the lock may read this database itself (D159)
+
         def claim(tx: Transaction, _s: object) -> bool:
             return tx.execute("UPDATE wear_exemptions SET opening_claimed_at = ?, opening_lock_id = ? WHERE id = ? AND status = 'approved' AND opening_claimed_at IS NULL",
-                              (_iso(now), self._opening.lock_id, row["id"])).rowcount == 1
+                              (_iso(now), lock_id, row["id"])).rowcount == 1
 
         if not apply_transition(self._core, write=claim):
             return
@@ -1125,17 +1156,36 @@ class ExemptionService:
             hours = max(min(hours, (parse_iso(row["expires_at"]) - now).total_seconds() / 3600), 0.25)
         result = self._opening.open_for(hours)
         opened = result.outcome.value == "opened"
-        retry = result.outcome.value == "halted"
+        release = row["decided_by"] == RELEASE
+        # A halt, or a lock that could not even be read: nothing was sent, so it is tried again on every pass (D159: before, one unreachable moment
+        # ended an approved opening). A release gives its token back instead and comes again by itself.
+        retry = not release and (result.outcome.value == "halted" or (result.outcome.value == "unavailable" and result.detail == "read_failed"))
+        waited = row["opening_outcome"] in NOT_SENT
+        outcome = f"{UNCLEAR}{result.detail}" if result.outcome.value == "ambiguous" else result.detail or result.outcome.value
+        never = release and result.outcome.value in ("halted", "unavailable")
         decision("exemptions", f"Chaster opening: {result.outcome.value}.", exemption_id=row["id"], kind=row["kind"], detail=result.detail,
-                 lock_id=self._opening.lock_id, saved_settings=result.saved)
+                 lock_id=lock_id, saved_settings=result.saved)
 
         def record(tx: Transaction, _s: object) -> None:
             tx.execute("UPDATE wear_exemptions SET opened_at = ?, opening_saved_json = ?, opening_outcome = ?, opening_claimed_at = CASE WHEN ? THEN NULL ELSE opening_claimed_at END WHERE id = ?",
-                       (_iso(now) if opened else None, json.dumps(result.saved) if result.saved else None, result.detail or result.outcome.value, 1 if retry else 0, row["id"]))
-            if retry:
-                text = "Your exemption is approved, but I'm not allowed to act on Chaster right now, so your lock isn't open yet. I'll open it as soon as I can."
+                       (_iso(now) if opened else None, json.dumps(result.saved) if result.saved else None, outcome, 1 if retry else 0, row["id"]))
+            if never:
+                tx.execute("UPDATE wear_exemptions SET status = 'ended', ended_at = ?, end_reason = 'not_opened' WHERE id = ?", (_iso(now), row["id"]))
+            if release:
+                self._release_told(tx, row, result.outcome.value, now)
+                return
+            what = "hygiene opening" if row["kind"] != "exemption" else "exemption"
+            if retry and result.outcome.value == "halted":
+                text = f"Your {what} is approved, but I'm not allowed to act on Chaster right now, so your lock isn't open yet. I'll open it as soon as I can. {SAFETY_LINE}"
+            elif retry:
+                text = f"Your {what} is approved, but I can't reach your lock in Chaster right now. I keep trying and tell you when it's open. {SAFETY_LINE}"
+            elif opened and waited:
+                enqueue_in_transaction(tx, user_id=row["user_id"], kind="exemption_opening", dedupe_key=f"exemption:open_now:{row['id']}", now=now, immediate=True,
+                                       text="Your lock is open now: the combination appears in Chaster. When you're back, relock there and press the button.",
+                                       actions=self._back_button(row["id"]))
+                return
             elif not opened:
-                text = f"Your exemption is approved, but I couldn't open your lock. Your keyholder has been told. {SAFETY_LINE}"
+                text = f"Your {what} is approved, but I couldn't open your lock. Your keyholder has been told. {SAFETY_LINE}"
                 if self._owner:
                     enqueue_in_transaction(tx, user_id=self._owner, kind="exemption_opening", dedupe_key=f"exemption:failed:{row['id']}", now=now, immediate=True,
                                            text=f"An approved exemption could not open the lock ({result.detail or result.outcome.value}). Please open it by hand if it's needed.")
@@ -1144,6 +1194,109 @@ class ExemptionService:
             enqueue_in_transaction(tx, user_id=row["user_id"], kind="exemption_opening", dedupe_key=f"exemption:opening:{row['id']}", now=now, immediate=True, text=text)
 
         apply_transition(self._core, write=record)
+        if not opened and not retry:
+            approved = "release" if release else "hygiene opening" if row["kind"] != "exemption" else "exemption"
+            self._tell(f"not_opened:release:{now.date().isoformat()}" if release else f"not_opened:{row['id']}", f"I couldn't open their lock for an approved {approved} ({result.detail or result.outcome.value}). "
+                                                  "If they need to get out, open it by hand in Chaster: the hygiene opening on their lock.")
+
+    def _tell(self, key: str, text: str) -> None:
+        """D159: to the person who holds the keyholder account, for a wearer whose database knows no owner. Never raises."""
+        if self._owner is not None or self.tell_owner is None:
+            return
+        try:
+            self.tell_owner(key, text)
+        except Exception:
+            logger.exception("The keyholder could not be told about an opening.")
+
+    # ------------------------------------------------------------------ a release through the hygiene opening (D159, owner 2026-12-10)
+
+    def open_release(self, user_id: str, release_id: str, now: datetime, *, hours: int = RELEASE_HOURS) -> str:
+        """An authorised release of a wearer whose lock stays locked: opened like an exemption, with the same relock check. Returns what came of
+        it: "opened", "halted" (nothing was sent), "unavailable" (provably nothing opened) or "ambiguous". Once per release id; never while
+        another exemption runs. The caller (the executor) already claimed the release and applied its own gates."""
+        if self._opening is None:
+            return "unavailable"
+
+        def write(tx: Transaction, _s: object) -> bool:
+            if tx.fetch_one("SELECT 1 FROM wear_exemptions WHERE id = ? OR (user_id = ? AND status = 'approved')", (release_id, user_id)) is not None:
+                return False
+            tx.execute("DELETE FROM wear_exemptions WHERE user_id = ? AND status = 'draft'", (user_id,))
+            tx.execute("INSERT INTO wear_exemptions (id, user_id, status, created_at, requested_at, decided_at, decided_by, expires_at, hours, category, kind) "
+                       "VALUES (?, ?, 'approved', ?, ?, ?, ?, ?, ?, 'other', 'exemption')",
+                       (release_id, user_id, _iso(now), _iso(now), _iso(now), RELEASE, _iso(now + timedelta(hours=hours)), hours))
+            write_event(tx, DomainEvent(event_type="exemptions.release_opening_started", source_module="exemptions", occurred_at=now,
+                                        payload={"exemption_id": release_id, "hours": hours}))
+            return True
+
+        if not apply_transition(self._core, write=write):
+            return {True: "opened", False: "unavailable", None: "unavailable"}[self.release_outcome(release_id)]
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT * FROM wear_exemptions WHERE id = ?", (release_id,))
+        self._open(row, now)
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT opened_at, opening_outcome, status FROM wear_exemptions WHERE id = ?", (release_id,))
+        if row["opened_at"] is not None:
+            return "opened"
+        if row["status"] == "ended":
+            return "halted" if row["opening_outcome"] == "halted" else "unavailable"
+        return "ambiguous"
+
+    def release_outcome(self, release_id: str) -> bool | None:
+        """True = the lock was opened for this release; False = it never was; None = not known (yet)."""
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT opened_at, status FROM wear_exemptions WHERE id = ?", (release_id,))
+        if row is None:
+            return None
+        return True if row["opened_at"] is not None else False if row["status"] == "ended" else None
+
+    def _release_told(self, tx: Transaction, row, outcome: str, now: datetime) -> None:
+        if outcome == "opened":
+            until = parse_iso(row["expires_at"]).astimezone(self.local_zone).strftime("%H:%M") if self.local_zone is not None else None
+            by = f" by {until}" if until else ""
+            text = (f"You're released for {_hours(row['hours'])}. Your lock is open now: the combination appears in Chaster, under the hygiene opening. "
+                    f"It doesn't end your lock: that simply goes on once you relock. Relock in Chaster{by} and press the button when you're back. "
+                    "If you'd rather stay in, just relock right away.")
+            enqueue_in_transaction(tx, user_id=row["user_id"], kind="release_opening", dedupe_key=f"release:opening:{row['id']}", now=now, immediate=True,
+                                   text=text, actions=self._back_button(row["id"]))
+            return
+        sure = outcome in ("halted", "unavailable")
+        text = ("I couldn't open your lock for your release just now. " +
+                ("Your token is back, and I'll try again. " if sure else "Chaster's answer was unclear; I'm checking. ") +
+                (f"Your keyholder has been told. {SAFETY_LINE}" if outcome != "halted" else SAFETY_LINE))
+        enqueue_in_transaction(tx, user_id=row["user_id"], kind="release_opening", dedupe_key=f"release:not_opened:{row['user_id']}:{now.date().isoformat()}",
+                               now=now, immediate=True, text=text)
+
+    @staticmethod
+    def _is_unclear(row, now: datetime) -> bool:
+        if row["opened_at"] is not None or row["opening_claimed_at"] is None:
+            return False
+        outcome = row["opening_outcome"]
+        return outcome.startswith(UNCLEAR) if outcome else now - parse_iso(row["opening_claimed_at"]) >= LOST_AFTER
+
+    def _read_unclear(self, row, now: datetime) -> bool:
+        """D159: an opening whose answer was unclear is looked up in Chaster until its time is over: open, or relocked since, means it did open.
+        True when that was found (the relock is then checked like any other)."""
+        claimed = parse_iso(row["opening_claimed_at"])
+        status = self._opening.status(opened_at=claimed)
+        if status is None or not (status.is_open or status.relocked_at is not None):
+            return False
+
+        def write(tx: Transaction, _s: object) -> bool:
+            if tx.execute("UPDATE wear_exemptions SET opened_at = ?, opening_outcome = 'read_open' WHERE id = ? AND opened_at IS NULL AND status = 'approved'",
+                          (_iso(claimed), row["id"])).rowcount != 1:
+                return False
+            if row["decided_by"] == RELEASE:
+                self._release_told(tx, row, "opened", now)
+            elif status.is_open:
+                enqueue_in_transaction(tx, user_id=row["user_id"], kind="exemption_opening", dedupe_key=f"exemption:read_open:{row['id']}", now=now, immediate=True,
+                                       text="Chaster shows your lock did open after all: the combination is there. Relock in Chaster when you're back and press the button.",
+                                       actions=self._back_button(row["id"]))
+            return True
+
+        done = bool(apply_transition(self._core, write=write))
+        if done:
+            decision("exemptions", "An opening with an unclear answer did open: Chaster shows it.", exemption_id=row["id"], kind=row["kind"])
+        return done
 
     def _after_time(self, row, now: datetime) -> None:
         """The approved time is over: relocked means settled, still open means one reminder, and an unreadable Chaster means trying again next pass."""
@@ -1160,7 +1313,7 @@ class ExemptionService:
         def remind(tx: Transaction, _s: object) -> None:
             if tx.execute("UPDATE wear_exemptions SET overdue_notified_at = ? WHERE id = ? AND overdue_notified_at IS NULL", (_iso(now), row["id"])).rowcount == 1:
                 enqueue_in_transaction(tx, user_id=row["user_id"], kind="exemption_overdue", dedupe_key=f"exemption:overdue:{row['id']}", now=now, immediate=True,
-                                       text=f"Your exemption time is over and Chaster still shows your lock as open. Please relock it there. {SAFETY_LINE}", actions=self._back_button(row["id"]))
+                                       text=f"Your {'release' if row['decided_by'] == RELEASE else 'exemption'} time is over and Chaster still shows your lock as open. Please relock it there. {SAFETY_LINE}", actions=self._back_button(row["id"]))
 
         apply_transition(self._core, write=remind)
 
@@ -1168,6 +1321,8 @@ class ExemptionService:
         """Closed on Chaster. On time ends quietly. Late goes to the signals path. A close with no log entry is not guessed at: the keyholder is told."""
         expires = parse_iso(row["expires_at"])
         late = relocked_at is not None and relocked_at > expires and row["kind"] != "hygiene_health"
+        if late and row["decided_by"] == RELEASE and self.release_relock is not None and not self.release_relock():
+            late = False                            # their "release relock" switch is off: relocking later has no consequence
         reason = "relocked_late" if late else "relocked_on_time" if relocked_at is not None else "closed_unverified"
 
         def record(tx: Transaction, _s: object) -> None:
@@ -1185,6 +1340,8 @@ class ExemptionService:
                 enqueue_in_transaction(tx, user_id=self._owner, kind="exemption_opening", dedupe_key=f"exemption:settled:{row['id']}", now=now, immediate=True, text=text)
 
         apply_transition(self._core, write=record)
+        if relocked_at is None:
+            self._tell(f"settled:{row['id']}", "Their lock shows closed on Chaster after an opening, but its log has no relock entry, so I can't say when.")
         self._end(row, now, reason)
         restored = None
         if self._opening is not None and row["opening_saved_json"]:
@@ -1198,6 +1355,8 @@ class ExemptionService:
             return "Welcome back. You relocked after the approved time, so I'll ask you what happened. If it was a health or safety need, you can say so."
         if row["kind"] != "exemption":
             return "Thanks, Chaster shows you're relocked."
+        if row["decided_by"] == RELEASE:
+            return "Welcome back. Chaster shows you're relocked, and your lock simply goes on." if relocked_at else "Welcome back."
         return "Welcome back. Chaster confirms you relocked in time, and your exemption has ended." if relocked_at else "Welcome back. Your exemption has ended."
 
     def _review_claim(self, tx: Transaction, row, ended_at: datetime | None, now: datetime) -> bool:
@@ -1223,6 +1382,8 @@ class ExemptionService:
                                        text=f"I couldn't put the hygiene opening's own settings back after an exemption. They should be: {row['opening_saved_json']}.")
 
             apply_transition(self._core, write=write)
+        else:
+            self._tell(f"restore:{row['id']}", f"I couldn't put the hygiene opening's own settings back on their lock. They should be: {row['opening_saved_json']}.")
 
     def _apply(self, row, now: datetime) -> None:
         if row["kind"] != "exemption":
@@ -1259,12 +1420,17 @@ class ExemptionService:
                     decision("exemptions", "A partner release never opened: its token was given back.", exemption_id=row["id"])
                     enqueue_in_transaction(tx, user_id=row["user_id"], kind="exemption_ended", dedupe_key=f"exemption:partner_refund:{row['id']}",
                                            now=now, immediate=True, text="The lock never opened for your partner release, so its token is back.")
-            if cursor.rowcount == 1 and reason == "expired":
+            if cursor.rowcount == 1 and reason == "expired" and not (row["decided_by"] == RELEASE and row["opened_at"] is None):
                 enqueue_in_transaction(tx, user_id=row["user_id"], kind="exemption_ended", dedupe_key=f"exemption:ended:{row['id']}", now=now, immediate=True,
                                        text="Your exemption has ended. Welcome back.")
 
         apply_transition(self._core, write=write)
 
     def _running_card(self, exemption_id: str) -> OutgoingMessage:
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT decided_by FROM wear_exemptions WHERE id = ?", (exemption_id,))
+        if row is not None and row["decided_by"] == RELEASE:
+            return OutgoingMessage(text="You're out on your release right now. Relock in Chaster and press the button when you're back.",
+                                   actions=self._back_button(exemption_id))
         return OutgoingMessage(text="You already have an exemption running. Tell me when you're back, or it simply ends on time.",
                                actions=(ActionSpec(action_id=f"exemption:end:{exemption_id}", label="I'm back", style="primary"),))

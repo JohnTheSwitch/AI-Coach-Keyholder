@@ -139,3 +139,23 @@ already open, nothing is changed and it counts as opened (`detail` `already_open
 on like any opening. A 4xx after the settings were written is checked the same way. An unreadable state never counts as open.
 
 PE days (D110) are per wearer since D151: `schedule pe wed fri` (`schedule_settings/README.md`).
+
+## An earned release of another wearer (D159, owner 2026-12-10)
+
+The owner: he is let out "through using hygiene opening in chaster, not unlocking the whole lock of course - same as wear exemption". The release
+engine decides as before (token, secret moment, vetoes, window, barrier limits); at the last step the executor calls `release_opener` instead of the
+unfreeze, which is `ExemptionService.open_release`: a `wear_exemptions` row with the release's own id, `decided_by` `release`, 2 hours
+(`RELEASE_HOURS`; 24 when their `release relock` switch is off, and then a late relock has no consequence). From there it is an exemption: the
+combination appears in Chaster, the relock is read from Chaster, late is asked about, the opening's own settings go back. The owner's own release
+is unchanged (an unfreeze).
+
+- Nothing was sent or Chaster refused: the token goes back, it comes again by itself, and the owner is told.
+- An unclear answer is never sent again. It is read: open now, or relocked since, means it opened; never open until its time is over means it did not,
+  and the token goes back (`release_outcome`, `ReleaseEngine.mark_disproved`).
+- While the lock is open already, or the last lock action is under 4 hours old, a due release waits and nothing is spent (`release_busy`).
+
+For every opening: a lock that could not even be read is tried again on each pass (before, one unreachable moment ended an approved opening), and the
+wearer is told when it opens. For another wearer `tell_owner` really tells the owner; "Your keyholder has been told" was said before and nobody was.
+
+`let_out.py` understands another wearer's own words ("can you unlock me to clean?", "my wife wants me unlocked tonight"). It only offers a card, or the
+list of ways (`system/wearer_ways_out.py`) when they ask without a reason. A plain "when can I get out?" stays a conversation.

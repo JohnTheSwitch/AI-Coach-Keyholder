@@ -74,17 +74,19 @@ TEXTS = {
     "accept_failed": "That did not work, nothing was changed. Please try again.",
     "declined": "You declined the invitation. Nothing about you is kept as an active membership.",
     "suspended": "Your keyholder has paused your membership for now. `halt` and `leave` still work at any time.",
-    "halted": "Done: every lock action for you is stopped. Send `resume` to undo your own halt.",
+    "halted": ("Done: every lock action for you is stopped. While it stays on I can't open your lock either (hygiene, exemptions, releases); "
+               "Chaster's own emergency unlock still works. Send `resume` to undo your own halt."),
     "halt_failed": "The halt could not be written. Please try again at once; if it keeps failing, use Chaster directly.",
     "resumed": "Your own halt is cleared.",
     "resume_refused": "There is no halt of yours to clear. A halt set by your keyholder can only be cleared by them.",
     "leave_confirm": ("Leaving ends your membership at once: your lock is no longer managed by this bot. "
                       "Send `leave confirm` to leave."),
     "left": "You have left. Your lock is no longer managed by this bot. Nothing more will happen on your behalf.",
+    "left_locked": " It stays locked in Chaster until your keyholder releases it there; I've told them. Chaster's own emergency unlock works at any time.",
     "owner_cannot_leave": "The owner's own account cannot leave.",
     "unavailable": "I cannot reach your space right now. Your safety commands `halt` and `leave` still work.",
     "invite_usage": "Usage: `invite <discord id> <name>`.",
-    "no_lock": "No lock is paired with you yet. Your keyholder pairs it; then you confirm it here.",
+    "no_lock": "No lock is connected with you right now. Once this keyholder holds your lock it gets connected; if I need anything from you, I ask.",
     "lock_unreachable": "I cannot check Chaster right now. Nothing was changed; try again later.",
     "lock_not_managed": "The paired lock is not currently a locked lock held by this bot, so nothing can act on it.",
     "lock_confirmed": "Confirmed. This lock is now yours to be managed here; `halt` still stops everything at once.",
@@ -166,6 +168,9 @@ class TenantGateway:
         self._zero_control = tenant_zero_control or ExecutionControl(tenant_zero_db.db_path, core=tenant_zero_db._core)
         self._tenant_dir = tenant_dir
         self._pairing = pairing          # system.lock_pairing.LockPairingService (Phase E4)
+        # D159: `(key, text)` -> the owner's notification queue. A wearer who leaves or disconnects a lock the bot froze can't open it themselves,
+        # so the person with the keyholder account is told to release it by hand.
+        self.notify_owner: Callable[[str, str], None] | None = None
         self._clock = clock
 
     async def handle(self, incoming: IncomingMessage) -> GatewayReply:
@@ -403,7 +408,22 @@ class TenantGateway:
         left = (self._registry.leave(discord_id=tenant.discord_id, now=self._clock.now()) if tenant.discord_id else
                 self._registry.leave_chaster(chaster_account_id=tenant.chaster_account_id, now=self._clock.now()))
         await self._supervisor.stop_tenant(tenant.id)
-        return TEXTS["left"] if left is not None else TEXTS["accept_failed"]
+        if left is None:
+            return TEXTS["accept_failed"]
+        told = bool(tenant.lock_id) and self._tell_owner(
+            f"left:{tenant.id}", f"{tenant.display_name} has left. Their lock is still locked in your keyholder account and I no longer act on it. "
+                                 "Please unlock it in Chaster.")
+        return TEXTS["left"] + (TEXTS["left_locked"] if told else "")
+
+    def _tell_owner(self, key: str, text: str) -> bool:
+        if self.notify_owner is None:
+            return False
+        try:
+            self.notify_owner(f"{key}:{int(self._clock.now().timestamp())}", text)
+            return True
+        except Exception:
+            logger.exception("The owner could not be told about a wearer's lock.")
+            return False
 
     # ------------------------------------------------------------------ lock pairing (wearer side)
 
@@ -411,7 +431,10 @@ class TenantGateway:
         if self._pairing is None or not tenant.lock_id:
             return TEXTS["no_lock"]
         if command == "reject lock":
-            self._pairing.reject_by_wearer(tenant)
+            if self._pairing.reject_by_wearer(tenant) and self._tell_owner(
+                    f"lock_rejected:{tenant.id}", f"{tenant.display_name} disconnected their lock from the bot, so nothing acts on it any more. It is still "
+                                                  "locked in your keyholder account. If they want out, unlock it in Chaster."):
+                return TEXTS["lock_rejected"] + TEXTS["left_locked"]
             return TEXTS["lock_rejected"]
         if command == "confirm lock" and tenant.pairing_confirmed_at is not None:
             return TEXTS["nothing_to_confirm"]

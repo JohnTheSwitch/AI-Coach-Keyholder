@@ -473,6 +473,10 @@ class ReleaseEngine:
         return self._advance(authorization_id, (ProviderState.AUTHORIZED, ProviderState.PROVIDER_REQUESTED),
                              ProviderState.PROVIDER_FAILED, detail, now, compensate=True)
 
+    def mark_disproved(self, *, authorization_id: str, detail: str, now: datetime) -> bool:
+        """D159: an ambiguous release that a later reading shows never happened: the spend is compensated like any release that failed."""
+        return self._advance(authorization_id, (ProviderState.PHYSICAL_STATE_UNKNOWN,), ProviderState.PROVIDER_FAILED, detail, now, compensate=True)
+
     def get_authorization_state(self, authorization_id: str) -> ProviderState | None:
         with self._core.transaction() as tx:
             row = tx.fetch_one("SELECT state FROM release_authorizations WHERE id = ?", (authorization_id,))

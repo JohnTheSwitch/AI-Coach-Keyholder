@@ -108,7 +108,14 @@ class RulesExecutionWiring:
     # Bug fix 2026-11-16: the owner's Discord account is connected to the KEYHOLDER Chaster account, so "my locks" was empty and the bot
     # said he had no lock. The keyholder's latest observation of his lock (ChasterProviderObservation or None), read-only.
     held_lock: object | None = None
+    wearer_unlocked: object | None = None           # D159: `(now) -> bool` for another wearer (ManagedLockObservationSource.known_unlocked)
     notes: list[str] = field(default_factory=list)
+
+    def known_unlocked(self, now=None) -> bool:
+        """The wearer of this database is known to wear no lock: the owner's by his resolver, another wearer's by their paired lock."""
+        if self.owner_lock is not None:
+            return bool(self.owner_lock.known_unlocked(now))
+        return self.wearer_unlocked is not None and bool(self.wearer_unlocked(now))
 
     def release_phase(self, user_id: str) -> str | None:
         """The coarse, time-free release status for the model (None when the engine is off or the
@@ -388,7 +395,7 @@ def build_rules_and_execution(
                 strict_response_timeout=minutes("checkin_strict_response_timeout_minutes", 30),
                 strict_follow_up_window=minutes("checkin_strict_follow_up_minutes", 15),
                 # Owner, 2026-11-18: no check-ins while he wears no lock (like a vacation); only a lock search that found none counts.
-                paused=lambda now, u=user: vacation.is_paused(u, now) or (out.owner_lock is not None and out.owner_lock.known_unlocked(now)),
+                paused=lambda now, u=user: vacation.is_paused(u, now) or out.known_unlocked(now),
                 escalation=CheckInEscalation(
                     config.db_path, core=core, user_id=user,
                     register_incident=lambda description, now: trust.register_incident_report(
@@ -467,8 +474,7 @@ def build_rules_and_execution(
         refresh_obs = lambda now: obs_service.fetch_and_record(connection_id=wearer_id, now=now)  # noqa: E731
 
     out.iron_contract.get_observation = get_obs
-    if out.owner_lock is not None:                      # bug fix 2026-11-21: a search that found no lock of his means unlocked
-        out.iron_contract.known_unlocked = lambda: out.owner_lock.known_unlocked()
+    out.iron_contract.known_unlocked = lambda: out.known_unlocked()     # bug fix 2026-11-21: a search that found no lock of his means unlocked
     snapshot_provider = None
     if get_obs is not None:
         snapshot_provider = make_snapshot_provider(get_obs)

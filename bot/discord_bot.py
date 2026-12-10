@@ -1176,6 +1176,10 @@ def main() -> None:
             sender.attach(bot)
             return sender
 
+        def _about_a_wearer(key: str, text: str) -> None:           # D159: what only he can do by hand, with the keyholder account
+            if config.owner_user_id:
+                notification_queue.enqueue(user_id=config.owner_user_id, kind="wearer", dedupe_key=f"wearer:{key}", text=text, now=clock.now())
+
         shared = SharedServices(
             config=config, clock=clock, model=ollama_model, oauth_client=chaster_oauth_client, lock_client=chaster_lock_client,
             keyholder_connections=chaster_connections, keyholder_token_manager=essential_tokens or chaster_token_manager,
@@ -1183,7 +1187,8 @@ def main() -> None:
             chat_enabled=config.enable_chaster_messaging, conversation_client=chat_client,
             check_in_sender_factory=tenant_check_in_sender, check_in_complete=check_in_complete,
             notification_delivery_factory=lambda wearer_id, discord_id, **chaster: _styled_delivery(
-                discord=discord_adapter, discord_id_for=lambda user_id, w=wearer_id, d=discord_id: d if user_id == w else None, **chaster))
+                discord=discord_adapter, discord_id_for=lambda user_id, w=wearer_id, d=discord_id: d if user_id == w else None, **chaster),
+            notify_owner=_about_a_wearer)
         bot.tenant_supervisor = TenantLoopSupervisor(
             registry=platform.registry, factory=TenantFactory(registry=platform.registry, shared=shared, tenant_dir=platform.tenant_dir),
             interval_seconds=config.chaster_execution_interval_seconds,
@@ -1255,6 +1260,7 @@ def main() -> None:
             owner_user_id=config.owner_user_id, tenant_zero_handler=application_service.handle_message, tenant_zero_db=db,
             tenant_dir=platform.tenant_dir, clock=clock,
             pairing=lock_pairing)
+        bot.gateway.notify_owner = _about_a_wearer
         bot.invitations = InvitationNotifier(registry=platform.registry, send=discord_adapter.send_message, clock=clock)
         # A wearer's gateway commands over Chaster (halt, resume, leave, timezone, lock, ...; owner 2026-11-28) never depend on the inbox
         # watch below (2026-12-05: `halt` must always work).

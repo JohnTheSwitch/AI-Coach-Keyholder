@@ -41,6 +41,7 @@ from chaster_execution.models import (
     ExecStatus,
     LockActionTransport,
     TransportOutcome,
+    TransportResult,
     remaining_seconds,
 )
 from infrastructure.database import Database as CoreDatabase
@@ -94,6 +95,9 @@ class ChasterExecutor:
         self._max_per_run = max_per_run
         self._allow_barrier = allow_barrier_actions
         self._window_check = window_check
+        # D159 (owner, 2026-12-10, for another wearer: let out "through using hygiene opening in chaster, not unlocking the whole lock"): when set,
+        # a release opens the lock through this port, `(release id, now) -> TransportResult`, and the freeze stays on. None = an unfreeze, as before.
+        self.release_opener: Callable[[str, datetime], TransportResult] | None = None
 
     # -------------------------------------------------------------------
 
@@ -172,6 +176,8 @@ class ChasterExecutor:
             if action == ActionType.ZERO_TIME:
                 seconds = remaining_seconds(self._get_latest(), now)
                 result = self._transport.remove_remaining_time(lock_id=lock_id, seconds=seconds)
+            elif action == ActionType.UNFREEZE and self.release_opener is not None:
+                result = self.release_opener(row["trigger_id"], now)
             else:
                 result = self._transport.set_frozen(lock_id=lock_id, frozen=(action == ActionType.FREEZE))
         except Exception:
@@ -269,6 +275,11 @@ class ChasterExecutor:
         except (TypeError, ValueError):
             return None
         return value if isinstance(value, str) and value else None
+
+    def release_allowed(self, now: datetime) -> bool:
+        """Read-only (D159): whether the barrier limits (cooldown, actions a day) would let a release through now. Without it a release inside the
+        cooldown was announced, refused and refunded; asked first, it simply waits."""
+        return apply_limits(ActionType.UNFREEZE, 0, self._recent_executed("", now), now)[1] is None
 
     def _recent_executed(self, decision_id: str, now: datetime) -> tuple[RecentAction, ...]:
         marks = ",".join("?" for _ in _COUNTED_STATUSES)

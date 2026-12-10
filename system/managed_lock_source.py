@@ -88,6 +88,7 @@ class ManagedLockObservationSource:
         self._clock = clock
         self._w_tokens = wearer_tokens
         self._w_connections = wearer_connections
+        self._last_outcome: str | None = None
 
     # ------------------------------------------------------------------ the two calls the composition needs
 
@@ -108,6 +109,24 @@ class ManagedLockObservationSource:
             is_frozen=None if row["is_frozen"] is None else bool(row["is_frozen"]), has_keyholder=True,
             end_date=_time(row["end_date"]), frozen_at=_time(row["frozen_at"]),
         )
+
+    def known_unlocked(self, now: datetime | None = None) -> bool:
+        """D159, like the owner's (2026-11-18, "no check-ins while not locked"): True only when the newest successful check of the confirmed
+        paired lock no longer found it locked. Never paired, or never read, is unknown and never "unlocked"."""
+        tenant = self._ready_tenant()
+        if tenant is None:
+            return False
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT outcome, fetched_at FROM managed_lock_observations WHERE lock_id = ? ORDER BY fetched_at DESC, rowid DESC LIMIT 1",
+                               (tenant.lock_id,))
+        if row is None or row["outcome"] != LockCheck.NOT_FOUND:
+            return False
+        return tenant.pairing_confirmed_at is None or _parse_iso(row["fetched_at"]) >= tenant.pairing_confirmed_at
+
+    def held_lock_id(self, now: datetime | None = None) -> str | None:
+        """The confirmed paired lock, or None when there is none or it is known to have ended: nothing is sent to a lock that is over."""
+        tenant = self._ready_tenant()
+        return None if tenant is None or self.known_unlocked(now) else tenant.lock_id
 
     def lock_days(self, now: datetime) -> tuple[str, float] | None:
         """D116 for another wearer (2026-12-05): (lock id, days since the bot first saw the paired lock locked under the current pairing),
@@ -137,8 +156,9 @@ class ManagedLockObservationSource:
         if raw is None:
             return None
         outcome, match = verify_lock(raw, lock_id=tenant.lock_id, wearer_chaster_id=tenant.chaster_account_id, bot_chaster_id=bot_id)
-        if outcome != LockCheck.OBSERVED:
+        if outcome != LockCheck.OBSERVED and outcome != self._last_outcome:          # once per change, not every ten minutes
             logger.warning("Tenant lock check: %s (source %s); nothing will act on this lock.", outcome, source)
+        self._last_outcome = outcome
         self._record(tenant, outcome, source, match, now)
         return outcome
 

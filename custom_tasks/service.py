@@ -266,16 +266,23 @@ class CustomTasks:
     def add_hard_limit(self, words: str, now: datetime) -> bool:
         """D157 (2026-12-10): adds to the hard limits instead of replacing them (a limit given with `kinks limit` that is no kink area).
         False when there is no room: a limit is never cut off silently."""
+        return self._add("hard", words, now)
+
+    def add_like(self, words: str, now: datetime) -> bool:
+        """D160: a preference in their own words, for who writes their tasks. False when there is no room."""
+        return self._add("likes", words, now)
+
+    def _add(self, field: str, words: str, now: datetime) -> bool:
         words = " ".join((words or "").split())
-        old = self.limits()["hard"] or ""
+        old = self.limits()[field] or ""
         if not words:
             return False
         if words.lower() in old.lower():
             return True
-        value = f"{old}, {words}" if old else words
+        value = f"{old}{', ' if field == 'hard' else '; '}{words}" if old else words
         if len(value) > MAX_TEXT:
             return False
-        self._set_limit("hard", value, now)
+        self._set_limit(field, value, now)
         return True
 
     def _list(self) -> str:

@@ -94,6 +94,12 @@ class ReleaseEnginePeriodicTask:
         self._can_execute = can_execute
         self._max_hold = max_hold
         self.release_earned: Callable[[datetime], str | None] | None = None   # earn the release (owner, 2026-11-15): a reason it waits, or None
+        # D159 (owner, 2026-12-10), another wearer's release goes through the hygiene opening (exemptions.ExemptionService.open_release):
+        # `release_busy(now)`: the lock is open already (an exemption, a hygiene opening) or the last lock action is too recent, so a due release
+        # waits and costs nothing meanwhile;
+        # `release_outcome(release id)`: what Chaster showed later for an unclear opening (True opened, False never, None not known yet).
+        self.release_busy: Callable[[datetime], bool] | None = None
+        self.release_outcome: Callable[[str], bool | None] | None = None
         self.release_debt: Callable[[], object] | None = None    # roadmap B4 (owner, 2026-11-14): () -> what is still owed (lines); truthy holds a release
         self._backstop_refreshed_at: datetime | None = None
         # Owner, 2026-11-17 (option A): the maximum-hold backstop is a safety net against a BROKEN release check, never a free release for
@@ -219,6 +225,11 @@ class ReleaseEnginePeriodicTask:
             self._engine.same_day(user_id=self._user, now=now)   # owner, 2026-11-17: a release earned today stays today when it can
         if planned and (not self._can_execute or self._halted()) and self._engine.plan_is_due(self._user, now):
             report.add("plan_due_but_execution_off" if not self._can_execute else "plan_due_but_halted")
+        if (planned and self.release_busy is not None and self._can_execute and not self._halted() and self._engine.plan_is_due(self._user, now)
+                and self.release_busy(now)):
+            report.add("release_waits")
+            self._maybe_backstop(now, report)
+            return report
         if planned and self._can_execute and not self._halted() and self._engine.plan_is_due(self._user, now):
             obs = self._fresh_observation(now)
             gates = self._gates(obs, now)
@@ -245,6 +256,15 @@ class ReleaseEnginePeriodicTask:
             if decision is None:
                 continue
             status = decision.status
+            if status is DecisionStatus.NEEDS_REVIEW and self.release_outcome is not None and (found := self.release_outcome(auth_id)) is not None:
+                self._requested(auth_id, state, now)
+                self._engine.mark_physical_state_unknown(authorization_id=auth_id, detail="needs review", now=now)
+                if found:
+                    self._engine.mark_provider_confirmed(authorization_id=auth_id, now=now)
+                else:
+                    self._engine.mark_disproved(authorization_id=auth_id, detail="Chaster shows it never opened", now=now)
+                self._note(report, "release_confirmed" if found else "release_failed:never_opened")
+                continue
             if status in (DecisionStatus.DRY_RUN, DecisionStatus.PENDING):
                 if now - decision.created_at > _DECISION_GRACE:      # will never be executed: undo the spend
                     self._engine.mark_provider_failed(authorization_id=auth_id, detail="not executed in time", now=now)

@@ -30,3 +30,9 @@ handcuffs, sleeve, pup hood, butt plug, dildo).
 Tables `kink_profile` and `kink_task_rejections` (migration 119), written only by `service.py`. Events `kinks.profile_changed`,
 `kinks.task_rejected`, `kinks.task_allowed`. Not wired for the owner: his catalogue (`obedience/`) is his own. Not built: punishments drawn
 from a profile (a wearer who likes impact or clips "mainly as a punishment" rates them `maybe` for now), and model context from the profile.
+
+## Kinks in full sentences (D160)
+
+`KinkProfile.rate` takes levels read from the wearer's sentences (`system/wearer_words.py`): "really enjoy" = love, "enjoy" / "somewhat enjoy" = like,
+"don't really enjoy" or "but not too often" = maybe, "off limits" = limit. A plain "enjoy" does not lower a love, and nothing read from a sentence
+lifts a limit. What fits no area goes to `limits` in their own words.

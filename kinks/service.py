@@ -161,6 +161,23 @@ class KinkProfile:
             return "\n".join(notes) or "Name at least one area, for example `kinks like protocol`."
         return "\n".join([("Done." if changed else "That's already set."), *notes, *self._profile(), "`kinks` shows how to change it."])
 
+    def rate(self, levels: dict[str, str], now: datetime) -> list[str]:
+        """D160: areas read from the wearer's own sentences. A limit or a lower wish always counts; a love they gave before is not lowered by a
+        plain "enjoy". Returns the areas left alone because they are a limit: a sentence never lifts one."""
+        current, kept = self.levels(), []
+        for level in LEVELS:
+            areas = []
+            for area, wanted in levels.items():
+                if wanted != level or area not in AREAS:
+                    continue
+                if current.get(area) == "limit" and level != "limit":
+                    kept.append(area)
+                elif not (level == "like" and current.get(area) == "love"):
+                    areas.append(area)
+            if areas:
+                self._set(areas, level, now)
+        return kept
+
     def _keep(self, words: str, now: datetime) -> bool:
         if self.keep_limit is None:
             return False
