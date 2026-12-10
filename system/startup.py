@@ -208,7 +208,7 @@ def build_consumer_registry(
     # D149 (owner, 2026-12-08: "we should make a way that honesty can go down and up"; he chose verified tasks, honest weeks and owning up).
     def on_task_proven(tx, event) -> None:
         p = event.payload
-        if p.get("status") == "passed" and p.get("outcome") == "verified":
+        if p.get("status") == "passed" and p.get("outcome") == "verified" and not p.get("his_word"):      # D162: his word alone proves nothing
             trust_manager._record_honest_task_in_transaction(tx, source_entity_type="obedience_task", source_entity_id=p["obedience_task_id"],
                                                              trust_domain=honesty_domain, now=event.occurred_at)
 

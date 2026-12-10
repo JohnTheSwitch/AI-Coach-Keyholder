@@ -24,6 +24,7 @@ class RuleFacts:
     answer_minutes: int                     # the time to answer a check-in
     release_hours: int                      # how long an earned release opens the lock
     tasks: str                              # OwnWords.about_tasks()
+    photos: bool = True                     # D162: False when their tasks need no photo
 
 
 _LEAD = r"(?:(?:sir|mistress|miss|ok|okay|and|so|but|also|hi|hello|thank you|thanks|one question|question|one more question|can you tell me|could you tell me|may i ask|if i may ask|"
@@ -69,6 +70,10 @@ def rule_answer(topic: str, facts: RuleFacts) -> str:
     if topic == "frozen":
         return ("Because I hold it. While your lock is frozen, its timer can't let you out, only I can. Nothing else changes: hygiene openings, exemptions and earned "
                 "releases still open it, and Chaster's own emergency unlock always works.")
+    if topic == "tasks" and not facts.photos:
+        return (f"{facts.tasks}\nFirst I ask whether you're alone. Then the task appears in Chaster with its instruction, taken from what you love or like and the gear you own, "
+                "never from your limits. You have about an hour on top of the task's own time. Nobody sees a photo, because none is taken. `red` ends a task at once, with no "
+                "consequence.")
     if topic == "tasks":
         return (f"{facts.tasks}\nFirst I ask whether you're alone. Then the task appears in Chaster with its instruction, taken from what you love or like and the gear you own, "
                 "never from your limits. You have about an hour on top of the task's own time. The photo shows only what the task names, never your face or anything that "

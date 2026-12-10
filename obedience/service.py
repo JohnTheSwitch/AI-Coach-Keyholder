@@ -390,6 +390,7 @@ WORKOUTS: tuple[Task, ...] = (
 )
 # Owner, 2026-11-17: another wearer with no approved task that fits today gets only what their spot checks (which they agreed to) already
 # ask: nothing they did not approve.
+NO_PHOTO_FALLBACK = "Kneel for 5 minutes, hands on your thighs, and think about who holds your key."      # D162: nothing to show, so something to do
 CUSTOM_FALLBACK = Task("custom:fallback", "Show your locked cage. Photo of the cage only.", "erotic")
 CATALOG: tuple[Task, ...] = EXTRAS + WORKOUTS                # the fixed tasks (composed and ladder tasks are built when picked)
 _BY_KEY = {t.key: t for t in CATALOG}
@@ -653,6 +654,35 @@ def get_training_verified_since(core: CoreDatabase, user_id: str, since: str) ->
                             "AND catalog_key LIKE 'training:%' AND decided_at >= ?", (user_id, since)) is not None
 
 
+HIS_WORD = "his_word"                  # D162: review_status of a task he marked as done himself, with no photo and no vote
+IN_CHASTER = "in Chaster, "            # how the state of a task that is out begins, with or without a photo
+
+
+def task_photos_on(core: CoreDatabase, user_id: str) -> bool:
+    """Read-only (D162): whether this wearer's tasks end with a photo. They do unless the owner switched it off."""
+    with core.transaction() as tx:
+        row = tx.fetch_one("SELECT is_on FROM task_photos WHERE user_id = ?", (user_id,))
+    return row is None or bool(row["is_on"])
+
+
+def set_task_photos(core: CoreDatabase, user_id: str, on: bool, now: datetime) -> None:
+    """The owner's switch for another wearer (CLI `tenants task-photos`); the only writer of task_photos."""
+    def write(tx: Transaction, _s: object) -> None:
+        tx.execute("INSERT INTO task_photos (user_id, is_on, changed_at) VALUES (?, ?, ?) "
+                   "ON CONFLICT(user_id) DO UPDATE SET is_on = excluded.is_on, changed_at = excluded.changed_at", (user_id, int(on), _iso(now)))
+        write_event(tx, DomainEvent(event_type="obedience.task_photos_changed", source_module="obedience", occurred_at=now,
+                                    payload={"user_id": user_id, "is_on": on}))
+
+    apply_transition(core, write=write)
+    decision("obedience", f"Photos of tasks turned {'on' if on else 'off'}.", user_id=user_id)
+
+
+def without_photo(text: str) -> str:
+    """D162: the task without its "Photo ..." sentence; everything else stays as written."""
+    kept = re.sub(r"(?:^|(?<=[.!?\"'\u201d\u2019)])\s+)Photos?\b[^.]*(?:\.|$)", " ", text)
+    return " ".join(kept.split()) or text
+
+
 _STATE_WORDS = {"planned": "planned for later today", "asking": "asked whether he is alone", "assigned": "in Chaster, photo not sent yet",
                 "submitted": "photo sent, the community vote is running", "passed": "verified", "failed": "failed (the deadline passed or the photo was rejected): decided, nothing can be sent for it any more",
                 "cancelled": "cancelled, no consequence", "skipped": "skipped, no consequence"}
@@ -661,8 +691,9 @@ _STATE_WORDS = {"planned": "planned for later today", "asking": "asked whether h
 def get_obedience_today(core: CoreDatabase, user_id: str, local_date: str) -> list[dict]:
     """Read-only (bug fix 2026-11-15): today's tasks and where each stands, in plain words, for the conversation context."""
     with core.transaction() as tx:
-        rows = tx.fetch_all("SELECT catalog_key, text, status, outcome, slot FROM obedience_tasks WHERE user_id = ? AND local_date = ? ORDER BY slot",
-                            (user_id, local_date))
+        rows = tx.fetch_all("SELECT catalog_key, text, status, outcome, slot, review_status FROM obedience_tasks WHERE user_id = ? AND local_date = ? "
+                            "ORDER BY slot", (user_id, local_date))
+    photos = task_photos_on(core, user_id)
     out = []
     for r in rows:
         # Bug fix 2026-11-17: "I wanna do a leg day today" got "that's not changing anything, you're going to do it": the short session is
@@ -675,6 +706,12 @@ def get_obedience_today(core: CoreDatabase, user_id: str, local_date: str) -> li
         state = _STATE_WORDS.get(r["status"], r["status"])
         if r["status"] == "passed" and r["outcome"] != "verified":
             state = "closed without a verdict, no consequence"
+        elif r["review_status"] == HIS_WORD:
+            state = "done (on his word; no photo was needed)"
+        elif not photos and r["status"] == "assigned":
+            state = IN_CHASTER + "not done yet. No photo is needed: he marks it as done in Chaster or says here that it's done"
+        elif not photos and r["status"] == "failed":
+            state = "failed (not done by the deadline): decided"
         out.append({"kind": kind, "task": chaster_brief(r["text"] or "") or "not chosen yet", "state": state})
     return out
 
@@ -852,6 +889,7 @@ class ObedienceTasks:
         # D136 (owner, 2026-12-06: "from now on Tuesdays no obedience tasks, because I wouldn't have time for that"): weekdays (Monday 0)
         # on which no daily task is planned at all, erotic or workout. Set by the wiring for the owner; empty for anyone else.
         self.task_free_weekdays: frozenset = frozenset()
+        self.photos: Callable[[], bool] = lambda: True    # D162: False for a wearer whose tasks need no photo (task_photos_on)
         self.optional_weekdays: frozenset = frozenset()   # D137: weekdays with an optional erotic task (owner: Monday, Thursday)
 
     # ------------------------------------------------------------------ plan and start
@@ -1360,7 +1398,11 @@ class ObedienceTasks:
             task = prepared or (self._pick(self._ports.today(now), mode, erotic_only=True) if row.get("slot") in (1, OPTIONAL_SLOT)
                                 else self._pick(self._ports.today(now), mode))
             key, text, note = task.key, task.text, task.dm_note
-        task_id = self._chaster.assign(lock_id, (text if row.get("details") else chaster_brief(text))[:200])   # training texts are brief already
+        photos = self.photos()
+        if not photos:
+            text = NO_PHOTO_FALLBACK if key == CUSTOM_FALLBACK.key else without_photo(text)
+        brief = (text if row.get("details") else chaster_brief(text))[:200]        # training texts are brief already
+        task_id = self._chaster.assign(lock_id, brief) if photos else self._chaster.assign(lock_id, brief, photo=False)
         deadline = now + PHOTO_DEADLINE + timedelta(minutes=task_minutes(text))   # owner, 2026-11-16 (A0): the task's own time + 1 hour
         if row.get("details"):                                          # a training session: the log photo is due by the end of free time
             at = now + PHOTO_DEADLINE
@@ -1373,7 +1415,8 @@ class ObedienceTasks:
             deadline = at
         full = False
         if row.get("details"):
-            message = (f"Today's training:\n{row['details']}\nWhen you're done, in Chaster: {text}\nDue by {self._ports.local_clock(deadline)}. "
+            how = f"When you're done, in Chaster: {text}" if photos else "When you're done, say so here or mark it as done in Chaster."
+            message = (f"Today's training:\n{row['details']}\n{how}\nDue by {self._ports.local_clock(deadline)}. "
                        f"{STOP_LINE}")
             actions = ()        # owner, 2026-11-29: no health button on the card ("I just don't need to be tempted"); see HEALTH_AFTERWARDS
         else:
@@ -1386,14 +1429,18 @@ class ObedienceTasks:
             extra = safety_notes(text) if full else (RESTRAINT_SHORT if is_restraint(text) else "")
             if PHOTO_BEHIND in text:
                 note = f"{note} {PHOTO_HOW}".strip()
+            by = self._ports.local_clock(deadline)
+            due = f"Photo with Chaster's code by {by}." if photos else f"When you've done it, say so here or mark it as done in Chaster, by {by}. No photo: I take your word for it."
             message = (f"{head}\n{text}\n" + (f"Only between us: {note}\n" if note else "")
-                       + f"Photo with Chaster's code by {self._ports.local_clock(deadline)}." + (f" {DISCRETION} {SAFETY}" if full else "")
+                       + due + (f" {DISCRETION} {SAFETY}" if full else "")
                        + (f" {STOP_LINE}" if key.startswith("workout_") else "")
                        + (f" {extra}" if extra else ""))
             actions = (ActionSpec(action_id=f"obedience:later:{row['id']}", label="Someone's around (+2 h, once)"),)
             if self.toy is not None and uses_toy(text):            # owner, 2026-11-17: the bot runs the Deep Diver once he says it's in
                 message += f" {TOY_OFFER}"
                 actions = (ActionSpec(action_id=f"obedience:toy:{row['id']}", label="It's in: run it"),) + actions
+        if not photos:
+            actions = (ActionSpec(action_id=f"obedience:done:{row['id']}", label="Done", style="primary"),) + actions
 
         def write(tx: Transaction, _s: object) -> bool:
             done = tx.execute("UPDATE obedience_tasks SET status = 'assigned', lock_id = ?, task_id = ?, deadline = ?, catalog_key = ?, text = ?, mode = ? "
@@ -1603,7 +1650,8 @@ class ObedienceTasks:
         if plan_extra_task(self._core, self.user_id, day, at, now) is None:
             return "You've already had your extra task today. One a day."
         return (f"Good. An extra task at {self._ports.local_clock(at)}: I'll ask whether you're alone, then it goes to Chaster. "
-                f"It counts like any task: a photo, the vote, and the usual consequences if it isn't done. Verified, it earns +{EXTRA_REWARD} "
+                + ("It counts like any task: a photo, the vote, and the usual consequences if it isn't done. Verified, it earns" if self.photos() else
+                   "It counts like any task, with the usual consequences if it isn't done. Done, it earns") + f" +{EXTRA_REWARD} "
                 "toward your next token.")
 
     def toy_command(self, user_id: str, text: str, now: datetime):
@@ -1707,6 +1755,8 @@ class ObedienceTasks:
         entry = self._chaster.task_entry(row["lock_id"], row["task_id"])
         if entry is None or entry.get("status") == "removed":
             if now <= deadline + CLOCK_SKEW:
+                if not self.photos():
+                    self._drop_photo(row)
                 return 0
             try:
                 current = self._chaster.current_task(row["lock_id"])
@@ -1718,6 +1768,10 @@ class ObedienceTasks:
         submitted = _parse_iso(entry["createdAt"]) if isinstance(entry.get("createdAt"), str) else None
         if submitted is not None and submitted > deadline + CLOCK_SKEW:
             return self._fail(row, "late", now)
+        if entry.get("status") == "abandoned":                          # given up in Chaster: before D162 it waited for a vote that never came, then passed
+            return self._fail(row, "abandoned", now)
+        if not self.photos():                                           # also a photo he sent while one was still asked for: no vote decides about him
+            return self._believed(row, now, submitted)[0]
         review = entry.get("peerVerification") if isinstance(entry.get("peerVerification"), dict) else {}
         status = review.get("status")
         if row["status"] == "assigned" or row["review_status"] != status:
@@ -1745,6 +1799,52 @@ class ObedienceTasks:
             self._close(row, "passed", "unknown", now)                  # a vote that never ends never counts against him
             return 1
         return 0
+
+    def _drop_photo(self, row: dict) -> None:
+        """D162: the photos were switched off while this task was out: the same task goes in again without one, same deadline."""
+        current = self._chaster.current_task(row["lock_id"])
+        if current is None or current.get("id") != row["task_id"] or current.get("verificationRequired") is not True or self._ports.halted():
+            return
+        text = without_photo(row["text"] or "")
+        self._chaster.unassign(row["lock_id"])
+        task_id = self._chaster.assign(row["lock_id"], chaster_brief(text)[:200], photo=False)
+        self._update(row["id"], task_id=task_id, text=text)
+        decision("obedience", "The task that is out needs no photo any more.", task=row["catalog_key"])
+
+    def _believed(self, row: dict, now: datetime, at: datetime | None = None, *, tell: bool = True) -> tuple[int, str]:
+        """D162: a task done on his word (no photo, no vote): it counts like a verified one, except toward Honesty, which needs proof.
+        Returns (1 when it was decided now, what he is told)."""
+        own = not row["catalog_key"].startswith(("training:", "board:", "kneel:"))
+        surprise, text = None, "Good. Your task counts as done."
+        if own and row.get("slot") == 1:
+            surprise, text = EXTRA_REWARD, f"Good. Your extra task counts as done: +{EXTRA_REWARD} toward your next token."
+        elif own and self._rng.random() < SURPRISE_SHARE:
+            surprise, text = SURPRISE_REWARD, f"Good. Your task counts as done. And a surprise: +{SURPRISE_REWARD} toward your next token."
+        self._update(row["id"], submitted_at=_iso(at or now), review_status=HIS_WORD)
+        board = row["catalog_key"].startswith("board:")                 # the board says it itself, once
+        if not self._close(row, "passed", "verified", now, text=text if tell and not board else None, surprise=surprise, his_word=True):
+            return 0, "That task is already decided."
+        decision("obedience", "A task counts as done on the wearer's word; no photo is asked of them.", task=row["catalog_key"], surprise=surprise)
+        return 1, text
+
+    def open_task(self) -> dict | None:
+        """The task that is out in Chaster now (D162: "done" in the chat means this one), or None."""
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT * FROM obedience_tasks WHERE user_id = ? AND status = 'assigned' ORDER BY slot LIMIT 1", (self.user_id,))
+        return None if row is None else dict(row)
+
+    def _done(self, row: dict, now: datetime) -> str:
+        """D162: "Done" on the card or in words, for a wearer whose tasks need no photo."""
+        if self.photos():
+            return "I need the photo in Chaster for that."
+        if row["status"] != "assigned":
+            return "That task isn't out yet."
+        if row["deadline"] and now > _parse_iso(row["deadline"]) + CLOCK_SKEW:
+            return "The deadline has passed, so this goes the usual way. Tell me what happened when I ask."
+        decided, said = self._believed(row, now, tell=False)
+        if decided:
+            self._take_back(row)
+        return said
 
     def _fail(self, row: dict, reason: str, now: datetime) -> int:
         if row["catalog_key"] == KNEEL_KEY:                              # rung 6: the protocol's duty decides it (a missed check-in), never an incident
@@ -1788,12 +1888,14 @@ class ObedienceTasks:
             if row["status"] != "assigned":
                 return "That task is already decided."
             return self._run_toy(row, now, minutes=max(1, int(again.group(1))))
-        if action not in ("cannot", "later", "alone", "discreet", "toy", "plans", "skip"):
+        if action not in ("cannot", "later", "alone", "discreet", "toy", "plans", "skip", "done"):
             return "That isn't one of the options."
         if row["status"] not in ("planned", "asking", "assigned", "submitted"):
             return "That task is already decided."
         if action == "skip":
             return self._skip_optional(row, now)
+        if action == "done":
+            return self._done(row, now)
         if action == "plans":
             return self._plans(row, now)
         if action == "toy":
@@ -2059,7 +2161,7 @@ class ObedienceTasks:
         if not apply_transition(self._core, write=write):
             return "You already postponed this one. Do it now, or it counts as missed."
         decision("obedience", "An obedience task was postponed once (not alone).", task=row["catalog_key"], deadline=_iso(deadline))
-        return f"Postponed once. The photo is now due by {self._ports.local_clock(deadline)}, and there's no second postponement."
+        return f"Postponed once. {'The photo' if self.photos() else 'It'} is now due by {self._ports.local_clock(deadline)}, and there's no second postponement."
 
     # ------------------------------------------------------------------ reads
 
@@ -2107,7 +2209,8 @@ class ObedienceTasks:
             row = tx.fetch_one("SELECT * FROM obedience_tasks WHERE id = ?", (row_id,))
         return None if row is None else dict(row)
 
-    def _close(self, row: dict, status: str, outcome: str, now: datetime, *, text: str | None = None, surprise: str | None = None) -> bool:
+    def _close(self, row: dict, status: str, outcome: str, now: datetime, *, text: str | None = None, surprise: str | None = None,
+               his_word: bool = False) -> bool:
         def write(tx: Transaction, _s: object) -> bool:
             done = tx.execute("UPDATE obedience_tasks SET status = ?, outcome = ?, decided_at = ?, surprise = COALESCE(?, surprise) "
                               "WHERE id = ? AND status IN ('planned', 'asking', 'assigned', 'submitted')",
@@ -2115,7 +2218,7 @@ class ObedienceTasks:
             if done:
                 write_event(tx, DomainEvent(event_type="obedience.task_decided", source_module="obedience", occurred_at=now,
                                             payload={"obedience_task_id": row["id"], "status": status, "outcome": outcome,
-                                                     "trust_domain": self.trust_domain}))
+                                                     "trust_domain": self.trust_domain} | ({"his_word": True} if his_word else {})))
                 if text:
                     enqueue_in_transaction(tx, user_id=self.user_id, kind="obedience_task", dedupe_key=f"obedience:decided:{row['id']}", now=now,
                                            immediate=True, text=text)

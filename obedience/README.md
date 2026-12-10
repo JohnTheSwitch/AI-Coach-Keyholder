@@ -223,6 +223,18 @@ the lube line, and a verified board task was announced twice. Now the weekly ful
 (an erotic board task is `board:e:...`; a chore or workout never uses it up), training cards and workouts keep only the stop line
 (`STOP_LINE`), a board task is called "Your board task", and a verified board task is announced once, by the board.
 
+## Without photos (D162)
+
+Table `task_photos` (migration 122, written by `set_task_photos`): no row or 1 = a photo and the community vote, 0 = neither. `ObedienceTasks.photos`
+reads it at every step for another wearer; the owner's tasks always need one. Without photos:
+
+- the Chaster task is assigned with `verificationRequired` and `codeRequired` off, and `without_photo` drops the "Photo ..." sentence;
+- the card has a Done button (`obedience:done`); "done" in the chat or the task completed in Chaster means the same;
+- the task closes as passed / verified with `review_status = his_word`. The event carries `his_word`, so it raises routine Trust but not Honesty;
+- missed, late or abandoned in Chaster has the usual consequence. (Abandoned counts for tasks with a photo too; before, it passed after a while.)
+
+The same switch turns off spot checks, the relock picture and recovery chores, and lines are typed instead of written on paper.
+
 ## Only while they are alone (D161)
 
 `Ports.task_time` (another wearer): the moments a daily erotic task may come, from `schedule alone`. `replan_today` moves a task that is only planned when

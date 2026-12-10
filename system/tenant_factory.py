@@ -557,6 +557,10 @@ class TenantFactory:
                                           why_no_tasks=lambda: features.why_unavailable(wearer, "erotic_tasks"))
         day.set_tasks = lambda on, at: features.set(wearer, "erotic_tasks", on, at)
         day.release_status = service.release_status
+        if runtime.proof_checks is not None:
+            day.photos = runtime.proof_checks.photos
+            if runtime.own_words is not None:
+                runtime.own_words.photos = runtime.proof_checks.photos
         checks, words = getattr(runtime.wiring, "check_ins", None), runtime.own_words
 
         def rules():
@@ -564,7 +568,7 @@ class TenantFactory:
             minutes = int(checks._response_timeout().total_seconds() // 60) if checks is not None else 60
             relock = features.is_on(wearer, "release_relock")
             return RuleFacts(quiet=f"{window.quiet_start:%H:%M} and {window.quiet_end:%H:%M}", answer_minutes=minutes, release_hours=2 if relock else 24,
-                             tasks=words.about_tasks() if words is not None else "Tasks come from me.")
+                             tasks=words.about_tasks() if words is not None else "Tasks come from me.", photos=day.photos())
 
         day.rules = rules
         from system.dm_actions import ObedienceDm, discord_user_resolver
@@ -581,11 +585,31 @@ class TenantFactory:
             runtime.own_words.alone = alone_today
 
     @staticmethod
+    def _tell_no_photos(core: CoreDatabase, wearer: str, now) -> None:
+        """D162, once: the owner switched the photos off after this wearer switched erotic tasks on, so the last thing they read is out of date."""
+        from datetime import timedelta
+        from infrastructure.database import apply_transition
+        from notifications.queue import enqueue_in_transaction
+        from system.wearer_everyday import NO_PHOTOS_NOW
+        try:
+            with core.transaction() as tx:
+                row = tx.fetch_one("SELECT p.changed_at FROM task_photos p JOIN feature_switches f ON f.user_id = p.user_id AND f.feature = 'erotic_tasks' "
+                                   "WHERE p.user_id = ? AND p.is_on = 0 AND f.enabled = 1 AND f.changed_at < p.changed_at", (wearer,))
+            if row is not None:
+                apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=wearer, kind="settings", text=NO_PHOTOS_NOW,
+                                                                                  dedupe_key=f"settings:no_photos:{row['changed_at']}", now=now + timedelta(seconds=1)))
+        except Exception:
+            logger.exception("The wearer could not be told that their tasks need no photo any more; it is tried at the next start.")
+
+    @staticmethod
     def _ask_about_photos(runtime, core: CoreDatabase, tenant, now) -> None:
         """D161, once: a wearer who switched erotic tasks on before the question about the photos existed is asked it now. Until they say yes the
         tasks are off: nobody's photo is shown to others on a yes that did not name it. Never raises."""
         from system.wearer_everyday import HOURS_FIXED_AT
         day, features, wearer = getattr(runtime, "everyday", None), runtime.features, runtime.wearer_user_id
+        if day is not None and not day.photos():
+            TenantFactory._tell_no_photos(core, wearer, now)
+            return
         if day is None or tenant.accepted_at is None or tenant.accepted_at >= HOURS_FIXED_AT or not features.is_on(wearer, "erotic_tasks"):
             return
         try:
@@ -759,7 +783,7 @@ class TenantFactory:
         checks = wiring.check_ins
         if checks is None or runtime.features is None:
             return
-        from obedience.service import get_obedience_today
+        from obedience.service import IN_CHASTER, get_obedience_today
         from system.composition import window_config_from
         from system.protocol_wiring import build_protocol
         wearer, features = runtime.wearer_user_id, runtime.features
@@ -772,7 +796,7 @@ class TenantFactory:
         ladder = build_protocol(core, user_id=wearer, check_ins=checks, window_cfg=window,
                                 enabled=lambda: features.is_on(wearer, "protocol"),
                                 paused=lambda now: checks.morning_suspended(now) or wiring.vacation.is_paused(wearer, now),
-                                todays_task_open=lambda now: any(t["state"] == "in Chaster, photo not sent yet"
+                                todays_task_open=lambda now: any(t["state"].startswith(IN_CHASTER)
                                                                  for t in get_obedience_today(core, wearer, window.local(now).date().isoformat())))
         service.protocol_gate = ladder.gate
         runtime.protocol = ladder
@@ -812,6 +836,10 @@ class TenantFactory:
         directory = LockDirectory(token_manager=tokens, lock_client=s.lock_client, connections=connections)
         reader = PeerReviewReader(token_manager=tokens, lock_client=s.lock_client)
 
+        def photos_on() -> bool:                                          # D162: no photos at all also means no relock picture
+            from obedience.service import task_photos_on
+            return task_photos_on(core, wearer_id)
+
         def pictures(start, end):
             now = s.clock.now()
             listing = directory.list_account_locks(user_id=wearer_id, now=now)
@@ -834,7 +862,7 @@ class TenantFactory:
                                      window=(parse_iso(row["relocked_at"]), now))
 
             runtime.exemptions.relock_pictures = pictures
-            runtime.exemptions.picture_required = lambda _at: (lambda score: score is not None and score < HYGIENE_PICTURE_BELOW)(hygiene_score())
+            runtime.exemptions.picture_required = lambda _at: photos_on() and (lambda score: score is not None and score < HYGIENE_PICTURE_BELOW)(hygiene_score())
             runtime.exemptions.raise_missing_picture = raise_missing_picture
         if release_task is not None and getattr(wiring.executor, "release_opener", None) is None:    # D159: else the opening's own relock check
             from features.service import get_feature_on
@@ -851,7 +879,7 @@ class TenantFactory:
             release_window = ReleaseWindow(core, user_id=wearer_id, last_release=lambda rt=release_task: rt.engine.last_confirmed_release(rt.user_id),
                                            pictures=pictures, local_clock=lambda t, c=window: c.local(t).strftime("%H:%M"), raise_overrun=raise_overrun,
                                            stayed_locked=lambda a, b: get_lock_stayed_locked(core, a, b), open_until=lambda t, c=window: session_end(c, t))
-            release_window.enabled = lambda: get_feature_on(core, wearer_id, "release_relock")
+            release_window.enabled = lambda: photos_on() and get_feature_on(core, wearer_id, "release_relock")
             runtime.release_window = release_window
 
     # ------------------------------------------------------------------ parity 12: obedience tasks
@@ -1022,9 +1050,12 @@ class TenantFactory:
             recovery = build_recovery_tasks(core, proof_checks=checks, window_cfg=window, notes=runtime.notes)
             if recovery is not None:
                 enabled = (lambda: runtime.features.is_on(wearer, "recovery_tasks")) if runtime.features is not None else (lambda: False)
+                if runtime.features is not None:                          # D162: hours off a penalty are earned with proof only
+                    runtime.features.unavailable["recovery_tasks"] = lambda _u, pc=checks: None if pc.photos() else (
+                        "Chores that shorten a penalty need a photo as proof, and I ask you for none. So there are none.")
                 runtime.extra_ticks.append(("recovery tasks", lambda now, r=recovery, e=enabled: recovery_tick(r, now, e)))
                 runtime.dm_actions["recovery"] = RecoveryDm(recovery, resolve_user=resolve, now=s.clock.now)
-            if runtime.lines is not None:
+            if runtime.lines is not None and checks.photos():             # D162: without photos, lines are typed in the chat (read at the start)
                 from lines.service import PaperPort
                 ob = runtime.obedience
                 runtime.lines.paper = PaperPort(
@@ -1112,6 +1143,8 @@ class TenantFactory:
         runtime.notes.extend(notes)
         if checks is None:
             return
+        from obedience.service import task_photos_on
+        checks.photos = lambda u=runtime.wearer_user_id: task_photos_on(core, u)        # D162: the owner's switch, read by every user of task photos
         runtime.proof_checks = checks
         runtime.dm_actions["proof"] = ProofDm(checks, resolve_user=discord_user_resolver(core), now=s.clock.now)
         service.proof_switch = checks.set_switch

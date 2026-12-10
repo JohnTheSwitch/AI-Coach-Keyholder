@@ -160,6 +160,11 @@ for them (`custom_tasks/`). The questionnaire is sent once while their profile i
 The owner can make a wearer's partner releases free from Friday 17:00 to Sunday night in their time zone, also during a Penalty Window:
 `py -m cli tenants partner-weekend <tenant> --on --owner-id <you>` (`exemptions/README.md`).
 
+## Tasks without photos (D162)
+
+`py -m cli tenants task-photos <tenant> --off --owner-id <you>`, then restart the bot: this wearer's tasks need no photo and no community vote
+(`obedience/README.md`). The bot tells them once by itself.
+
 ## Messages sent while the bot was off (D154, live 2026-12-10)
 
 Discord never redelivers a DM sent while the bot was offline. With multi-wearer on, the catch-up at start (`_replay_missed_dms` in

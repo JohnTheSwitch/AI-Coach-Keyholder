@@ -110,6 +110,7 @@ class ProofChecks:
         self._chaster = chaster
         self._ports = ports
         self._rng = rng
+        self.photos: Callable[[], bool] = lambda: True      # D162: False for a wearer whose tasks need no photo: then nothing is checked
         self.contradictions = None          # proof_checks.contradictions.BedtimeContradictions, set by the wiring (slice 4)
 
     @property
@@ -144,12 +145,14 @@ class ProofChecks:
             write_event(tx, DomainEvent(event_type="proof_checks.switched", source_module="proof_checks", occurred_at=now, payload={"off": off}))
 
         apply_transition(self._core, write=write)
+        if not off and not self.photos():
+            return "Spot checks need a photo, and I ask you for none. So there are no spot checks."
         return ("Spot checks are off. No Done report will be checked from now on; `proof checks on` turns them back on." if off
                 else "Spot checks are on again: now and then a Done report is checked with a Chaster photo task.")
 
     def select(self, commitment_id: str, text: str, now: datetime) -> bool:
         """Whether this timely Kept is checked. Picked: a `selected` row exists and the desk records the Kept as `checking`."""
-        if self.switched_off():
+        if self.switched_off() or not self.photos():
             return False
         try:
             score = self._ports.honesty_score()

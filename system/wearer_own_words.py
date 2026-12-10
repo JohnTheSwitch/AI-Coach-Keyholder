@@ -31,6 +31,7 @@ class OwnWords:
     def __init__(self, *, user_id: str, obedience, kinks, custom, features) -> None:
         """`obedience` may be None (no tasks possible): then no gear is taken."""
         self.user_id = user_id
+        self.photos = lambda: True               # D162: False when their tasks need no photo
         self.alone = None                        # D161: `()` -> (hours or None) they are alone today, for the model; None when never said
         self._obedience, self._kinks, self._custom, self._features = obedience, kinks, custom, features
 
@@ -101,12 +102,17 @@ class OwnWords:
             return said
         if not self._tasks_off():
             when = "while you're alone" if self.alone is not None and self.alone() is not None else "in your free time"
-            return f"{said} I give you one a day {when}. It shows up in Chaster, and you finish it with a photo that Chaster's community votes on."
+            return f"{said} I give you one a day {when}. {self._how_it_ends()}"
         why = self._features.why_unavailable(self.user_id, "erotic_tasks")
         if why:
             return f"{said} {why}"
         return (f"{said} They're still switched off: say `erotic tasks on` and I give you one a day, from what you love or like and the gear you own. "
-                "It shows up in Chaster, and you finish it with a photo that Chaster's community votes on.")
+                f"{self._how_it_ends()}")
+
+    def _how_it_ends(self) -> str:
+        if self.photos():
+            return "It shows up in Chaster, and you finish it with a photo that Chaster's community votes on."
+        return "It shows up in Chaster. No photo is needed: you tell me when it's done, and I take your word for it."
 
     # ------------------------------------------------------------------ for the conversation (read-only)
 

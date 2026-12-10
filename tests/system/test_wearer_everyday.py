@@ -14,7 +14,7 @@ from chaster.models import ChasterProviderStatus
 from obedience.service import ASK_KEY, ObedienceTasks, Ports
 from schedule_settings.alone import AloneHours, AloneSettings, alone_hours_for, read_hours
 from system.wearer_everyday import ABOUT_PHOTOS, ASK_WHEN_ALONE, HOURS_FIXED_AT
-from system.wearer_requests import (alone_from_words, hours_alone, safeword, says_back, switch_request, wants_a_task, wants_to_stop, work_hours_from_words)
+from system.wearer_requests import (says_done, alone_from_words, hours_alone, safeword, says_back, switch_request, wants_a_task, wants_to_stop, work_hours_from_words)
 from system.tenant_factory import TenantFactory
 from system.wearer_rules import rule_answer, rule_question
 from tests.system.test_chaster_wearer_e2e import E2E
@@ -71,6 +71,11 @@ class TestReading:
     def test_clock_times(self) -> None:
         assert read_hours("9", "3") == (time(9), time(15)) and read_hours("1", "4") == (time(13), time(16)) and read_hours("9:15", "noon") == (time(9, 15), time(12))
         assert read_hours(None, "3", now=time(16)) is None and read_hours("9", "9:10") is None and read_hours("30", "40") is None
+
+    def test_the_task_is_done(self) -> None:
+        assert all(says_done(t) for t in ("Done", "Done, Sir", "All done", "It's done", "I did it, Sir", "I've completed my task", "Task completed", "My task is done",
+                                          "Finished the task", "I am done with my task"))
+        assert not any(says_done(t) for t in ("I'm not done", "Almost done", "Is it done?", "I'm done with this lock", "Done with work", "I did the dishes", "Well done you"))
 
     def test_a_sore_spot_at_the_device_names_the_way_out(self) -> None:
         assert needs_care_line("My skin is chafed under the ring") and not needs_care_line("My legs are sore from squats")
@@ -156,6 +161,18 @@ class TestAsking:
         assert "never counts against you" in day.ask("No, Sir") and not day.rt.features.is_on(day.user, "erotic_tasks")
         assert day.ask("Yes Sir") is None and not day.rt.features.is_on(day.user, "erotic_tasks")
         assert day.rt.everyday.press(user_id="someone-else", row_id="photos", action="votes_yes", now=NOW) == "That isn't one of the options."
+
+    def test_without_photos_there_is_nothing_to_agree_to(self, day) -> None:
+        self.ready(day)
+        day.rt.everyday.photos = day.rt.own_words.photos = lambda: False
+        said = day.ask("Yes Sir, erotic tasks on please")
+        assert "No photo: you tell me when it's done" in said and day.rt.features.is_on(day.user, "erotic_tasks") and "community" not in said
+        assert "Nobody sees a photo" in day.ask("How do tasks work?") and "Nobody sees a photo" in day.ask("Who sees my photos?")
+        pressed = []
+        day.rt.everyday.obedience = SimpleNamespace(open_task=lambda: {"id": "t1"}, press=lambda **kw: pressed.append(kw["action"]) or "Good.")
+        assert day.ask("Done, Sir") == "Good." and day.ask("I've finished my task") == "Good." and pressed == ["done", "done"]
+        day.rt.everyday.obedience = SimpleNamespace(open_task=lambda: None)
+        assert day.ask("Done, Sir") is None                                                # no task is out: an ordinary message
 
     def test_the_numbered_answer_in_chaster(self, day) -> None:
         self.ready(day)

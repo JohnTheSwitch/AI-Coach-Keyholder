@@ -23,7 +23,7 @@ from infrastructure.text import plain_text
 from schedule_settings.alone import CLOCK, DAY_NAMES, Hours, read_hours
 
 __all__ = ["switch_request", "wants_a_task", "wants_to_stop", "says_back", "safeword", "alone_from_words", "work_hours_from_words", "hours_alone",
-           "AloneWords"]
+           "says_done", "AloneWords"]
 
 _POLITE = (r"(?:yes|yeah|yep|ok|okay|sure|alright|of course|please|pls|sir|mistress|miss|madam|ma'?am|master|coach|hi|hello|hey|thank you|thanks|and|so|then|"
            r"well|now|good (?:morning|afternoon|evening)|for me|if i may|if you (?:don't|do not) mind|i think)")
@@ -45,6 +45,20 @@ def _bare(text: str) -> str:
 
 def _whole(pattern: re.Pattern, text: str, limit: int = 120) -> bool:
     return isinstance(text, str) and len(text) <= limit and pattern.fullmatch(_bare(text)) is not None
+
+
+# ---------------------------------------------------------------- "done" (D162: a task that needs no photo)
+
+_DONE_WORD = r"(?:done|finished|completed|complete)"
+_TASK_WORD = r"(?:(?:my|the|your|today's|this|that) )?(?:(?:erotic|daily|obedience) )?task"
+_DONE = re.compile(rf"(?:all |it's |it is |i'm |i am |that's |that is )?(?:all )?{_DONE_WORD}(?: with (?:it|{_TASK_WORD}))?(?: (?:it|{_TASK_WORD}))?"
+                   rf"|{_TASK_WORD}(?: is|'s| has been| was)? (?:now |all )?{_DONE_WORD}"
+                   rf"|i(?:'ve| have)? (?:just |now |already )*(?:did|done|finished|completed) (?:it|{_TASK_WORD})(?: for you| as (?:ordered|told|instructed))?")
+
+
+def says_done(text: str) -> bool:
+    """The whole message says that the task is done ("Done, Sir", "I've finished my task"). Only meant while a task is out."""
+    return _whole(_DONE, text)
 
 
 # ---------------------------------------------------------------- a feature on or off

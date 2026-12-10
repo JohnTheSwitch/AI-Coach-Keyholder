@@ -57,12 +57,12 @@ class ChasterTasks:
     def has_tasks(self, lock_id: str) -> bool:
         return self._extension(lock_id) is not None
 
-    def assign(self, lock_id: str, text: str) -> str:
-        """The new task's id. Raises ChasterTaskError (ambiguous=True when it may have been assigned anyway)."""
+    def assign(self, lock_id: str, text: str, *, photo: bool = True) -> str:
+        """The new task's id. `photo=False` (D162): no picture and no code, the wearer only marks it as done. Raises ChasterTaskError (ambiguous=True when it may have been assigned anyway)."""
         ext = self._extension(lock_id)
         if ext is None or not isinstance(ext.get("_id"), str):
             raise ChasterTaskError("the lock has no tasks extension")
-        body = {"action": "assignTask", "payload": {"task": {"task": text, "points": 0, "verificationRequired": True, "codeRequired": True}}}
+        body = {"action": "assignTask", "payload": {"task": {"task": text, "points": 0, "verificationRequired": photo, "codeRequired": photo}}}
         self._post(f"{API}/locks/{lock_id}/extensions/{ext['_id']}/action", body)
         task = self.current_task(lock_id)
         if task is None or task.get("task") != text or not isinstance(task.get("id"), str):

@@ -100,7 +100,7 @@ class TestFactory:
         runtime = w.factory.build(t.id)
         assert runtime.db_path == w.platform.tenant_dir / f"{t.id}.sqlite" and runtime.db_path.exists()
         with runtime.core.transaction() as tx:
-            assert tx.fetch_one("SELECT MAX(version) AS v FROM schema_version")["v"] == 121
+            assert tx.fetch_one("SELECT MAX(version) AS v FROM schema_version")["v"] == 122
             identity = tx.fetch_one("SELECT user_account_id FROM user_channel_identities WHERE channel = 'discord' AND external_id = '2000002'")
         assert identity["user_account_id"] == runtime.wearer_user_id
 
@@ -466,7 +466,7 @@ class TestImportBoundaries:
         assert offenders == []
 
     def test_the_main_database_schema_is_unchanged_by_phase_e2(self) -> None:
-        assert max(int(p.name.split("_")[0]) for p in (ROOT / "database" / "migrations").glob("*.sql")) == 121   # 121: D161 alone hours; 120: D153 partner weekend; 119: D152 kink profile; 118: D151 week settings; 117: D148 Duolingo days; 116: D143 exemption appeal drafts; 115: D139 keyholder actions (owner, 2026-12-07)
+        assert max(int(p.name.split("_")[0]) for p in (ROOT / "database" / "migrations").glob("*.sql")) == 122   # 122: D161 alone hours; 120: D153 partner weekend; 119: D152 kink profile; 118: D151 week settings; 117: D148 Duolingo days; 116: D143 exemption appeal drafts; 115: D139 keyholder actions (owner, 2026-12-07)
 
 
 class TestParity5Exemptions:
@@ -660,7 +660,7 @@ class TestParity12Obedience:
         from system.tenant_factory import tenant_config
         t = w.wearer("Alex", "2000002")
         runtime = w.factory.build(t.id)
-        runtime.proof_checks = NS(user_id=runtime.wearer_user_id, chaster=NS(), get_open_check=lambda: None,
+        runtime.proof_checks = NS(user_id=runtime.wearer_user_id, chaster=NS(), get_open_check=lambda: None, photos=lambda: True,
                                   ports=NS(lock_id=lambda: None, halted=lambda: True, paused=lambda now: False, today=lambda now: now.date(),
                                            local_clock=lambda t: "x"))
         runtime.detectors = NS(signals=NS(raise_signal=lambda **kw: True))
@@ -757,7 +757,7 @@ class TestEverythingAvailableIfTheyChoose:
         from system.tenant_factory import tenant_config
         t = w.wearer("Alex", "2000002")
         runtime = w.factory.build(t.id)
-        runtime.proof_checks = NS(user_id=runtime.wearer_user_id, chaster=NS(), get_open_check=lambda: None,
+        runtime.proof_checks = NS(user_id=runtime.wearer_user_id, chaster=NS(), get_open_check=lambda: None, photos=lambda: True,
                                   ports=NS(lock_id=lambda: None, halted=lambda: True, paused=lambda now: False, today=lambda now: now.date(),
                                            local_clock=lambda t: "x", quiet_between=lambda a, b: False))
         cfg = tenant_config(w.config, db_path=runtime.db_path, wearer_user_id=runtime.wearer_user_id)
@@ -766,6 +766,12 @@ class TestEverythingAvailableIfTheyChoose:
         names = [name for name, _ in runtime.extra_ticks]
         assert "recovery tasks" in names and "recovery" in runtime.dm_actions
         assert ("lines on paper" in names) == (runtime.lines is not None)
+        assert runtime.features.why_unavailable(runtime.wearer_user_id, "recovery_tasks") is None
+        runtime.extra_ticks.clear()                                                         # D162: without photos, lines are typed and no chores shorten a penalty
+        runtime.proof_checks.photos = lambda: False
+        w.factory._recovery_paper_review(runtime, runtime.application_service, cfg, runtime.core, runtime.wiring, None)
+        assert "lines on paper" not in [name for name, _ in runtime.extra_ticks]
+        assert "need a photo as proof" in runtime.features.why_unavailable(runtime.wearer_user_id, "recovery_tasks")
 
     def test_the_task_board_is_generic_and_starts_off(self, w) -> None:
         from types import SimpleNamespace as NS
@@ -773,7 +779,7 @@ class TestEverythingAvailableIfTheyChoose:
         from task_board.service import GENERIC_BOARD
         t = w.wearer("Alex", "2000002")
         runtime = w.factory.build(t.id)
-        runtime.proof_checks = NS(user_id=runtime.wearer_user_id, chaster=NS(), get_open_check=lambda: None,
+        runtime.proof_checks = NS(user_id=runtime.wearer_user_id, chaster=NS(), get_open_check=lambda: None, photos=lambda: True,
                                   ports=NS(lock_id=lambda: None, halted=lambda: True, paused=lambda now: False, today=lambda now: now.date(),
                                            local_clock=lambda t: "x"))
         runtime.detectors = NS(signals=NS(raise_signal=lambda **kw: True))

@@ -63,6 +63,13 @@ def test_assign_uses_the_extension_action_with_photo_and_code() -> None:
     assert body == {"action": "assignTask", "payload": {"task": {"task": "Show: Study", "points": 0, "verificationRequired": True, "codeRequired": True}}}
 
 
+def test_without_a_photo_neither_picture_nor_code_is_asked() -> None:      # D162
+    client, sent = tasks(Locks(), [201])
+    client.assign("L1", "Kneel for 5 minutes", photo=False)
+    task = sent[0][2]["payload"]["task"]
+    assert (task["verificationRequired"], task["codeRequired"]) == (False, False)
+
+
 def test_unassign_uses_the_lock_id() -> None:
     client, sent = tasks(Locks(), [201])
     client.unassign("L1")

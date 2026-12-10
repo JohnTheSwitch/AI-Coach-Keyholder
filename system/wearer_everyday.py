@@ -26,7 +26,7 @@ from infrastructure.decision_log import decision
 from infrastructure.text import plain_text
 from schedule_settings.alone import DAY_NAMES
 from system.wearer_rules import rule_answer, rule_question
-from system.wearer_requests import (AloneWords, alone_from_words, hours_alone, safeword, says_back, switch_request, wants_a_task, wants_to_stop,
+from system.wearer_requests import (AloneWords, alone_from_words, hours_alone, safeword, says_back, says_done, switch_request, wants_a_task, wants_to_stop,
                                     work_hours_from_words)
 
 logger = logging.getLogger("ai_coach_keyholder.system.wearer_everyday")
@@ -68,6 +68,12 @@ def _named(words: AloneWords, here: datetime) -> str:
     return f"{' and '.join(said)} until {end}" if words.days == (here.date().isoformat(),) else f"{' and '.join(said)}, {start} to {end}"
 
 
+NO_PHOTOS_ON = "Good. Erotic tasks are on: one a day, shown in Chaster. No photo: you tell me when it's done, and I take your word for it. "
+# The owner switched the photos off for them (D162): said once, at the next start.
+NO_PHOTOS_NOW = ("A change to your tasks: no photos any more, and nobody votes on them. When you've done a task, say so here or mark it as done in Chaster. "
+                 "I take your word for it, so be honest with me.")
+
+
 class Everyday:
     def __init__(self, *, user_id: str, features: Callable[[str, str, datetime], str | None], feature_on: Callable[[str], bool], own, schedule, alone,
                  local: Callable[[datetime], datetime], day_start: time = time(7, 0),
@@ -79,6 +85,7 @@ class Everyday:
         self.exemptions = None                   # exemptions.service.ExemptionService
         self._asked_at: datetime | None = None   # when they were last asked when they are alone
         self.set_tasks: Callable[[bool, datetime], object] | None = None     # writes the `erotic tasks` switch after the answer about the photos
+        self.photos: Callable[[], bool] = lambda: True                       # D162: False when their tasks need no photo: nothing to agree to
         self.rules: Callable[[], object] | None = None                       # `()` -> system.wearer_rules.RuleFacts
         self.release_status: Callable[[str, str, datetime], object] | None = None
         self._asked_photos = False               # the question about the photos is open; ordinary conversation closes it (the buttons stay)
@@ -103,6 +110,9 @@ class Everyday:
         """The exact feature and schedule commands; erotic tasks start only after the answer about who sees the photos."""
         if (user_id == self._user and self.set_tasks is not None and " ".join((text or "").lower().split()) == "erotic tasks on"
                 and not self._on("erotic_tasks") and self._why_no_tasks() is None):
+            if not self.photos():
+                self.set_tasks(True, now)
+                return NO_PHOTOS_ON + self._when_they_come(now)
             return self.ask_about_photos("Good. Before the first one, ")
         return self._features(user_id, text, now)
 
@@ -168,6 +178,8 @@ class Everyday:
             return self.command(user_id, f"{switch[0]} {switch[1]}", now)
         if wants_a_task(text):
             return self._a_task(user_id, now)
+        if self.obedience is not None and not self.photos() and says_done(text) and (task := self.obedience.open_task()) is not None:
+            return self.obedience.press(user_id=user_id, row_id=task["id"], action="done", now=now)
         answered = self._answer_to_the_question(text, now) or self._about_the_rules(user_id, text, now)
         if answered is not None:
             return answered

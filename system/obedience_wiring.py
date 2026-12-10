@@ -20,7 +20,8 @@ logger = logging.getLogger("ai_coach_keyholder.obedience")
 __all__ = ["build_obedience", "build_task_board"]
 
 _REASONS = {"missed": "no photo arrived by the deadline", "late": "the photo came after the deadline",
-            "rejected": "the community rejected the photo", "unanswered": "\"Are you alone right now?\" was never answered that day"}
+            "rejected": "the community rejected the photo", "abandoned": "it was given up in Chaster", "unanswered": "\"Are you alone right now?\" was never answered that day"}
+_NO_PHOTO = {"missed": "it wasn't marked as done by the deadline", "late": "it was marked as done after the deadline"}      # D162: no photo was asked
 
 
 def build_task_board(core, obedience: ObedienceTasks, window_cfg, *, generic: bool = False, enabled=lambda: True):
@@ -78,6 +79,8 @@ def build_obedience(config, core, *, proof_checks, signals, window_cfg, notes: l
 
     def raise_failure(row: dict, reason: str, now: datetime) -> None:
         why = _REASONS.get(reason, reason)
+        if reason in _NO_PHOTO and not proof_checks.photos():
+            why = _NO_PHOTO[reason]
         signals.raise_signal(user_id=user_id, kind=SignalKind.OBEDIENCE_MISSED, subject_id=row["id"], trust_domain=domain, now=now,
                              detail=f"Today's task (\"{str(row.get('text') or '')[:100]}\") failed: {why}. It is decided: nothing can be sent for it now.",
                              wearer_text=f"Today's task failed: {why}. What happened?",
@@ -97,6 +100,7 @@ def build_obedience(config, core, *, proof_checks, signals, window_cfg, notes: l
                                        feature_on=(lambda f: True) if features is None else (lambda f: features.is_on(user_id, f)),
                                        midnight=lambda d: window_cfg.to_utc(d + timedelta(days=1), time(0, 0)),
                                        window_started=_window_started(core)))
+    tasks.photos = lambda: proof_checks.photos()              # D162: one switch for tasks, spot checks and lines
     tasks.training = plan                                     # work queue Q4c: the bot wires its `log` and its Monday buttons
     # D136/D137 (owner, 2026-12-06: no daily task on Tuesdays, an optional one Monday and Thursday), per wearer since D151: `schedule no task`
     # and `schedule optional` in THIS database (his values are seeded on his install; another wearer starts with none).
