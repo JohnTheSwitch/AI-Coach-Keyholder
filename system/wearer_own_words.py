@@ -63,7 +63,7 @@ class OwnWords:
         out = f"Your gear is saved: {', '.join(names)}."
         if unknown:
             out += f" I don't know \"{', '.join(unknown)}\", so no task will use it."
-        return out + " `gear` shows the list; `gear remove <piece>` takes one off."
+        return out + " If something breaks or you get something new, just tell me; `gear` shows the list."
 
     def take_kinks(self, text: str, now: datetime) -> str | None:
         if self._kinks is None or self._custom is None:
@@ -155,7 +155,7 @@ class OwnWords:
         out = [f"- {len(self._kinks.fitting())} tasks fit you now. `kink tasks` lists them, and `kink reject <number>` removes one for good."]
         for area, groups in self._kinks.wanting_gear().items():
             names = " or ".join(g.replace("_", " ") for g in groups if g not in ("clips",))
-            out.append(f"- You love {AREAS[area][0]}, but I know of no {names}. If you have some, say `gear add {groups[-1].replace('_', ' ')}`.")
+            out.append(f"- You love {AREAS[area][0]}, but I know of no {names}. If you have some, just tell me.")
         return out
 
     # ------------------------------------------------------------------ once: what was missed before

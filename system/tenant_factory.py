@@ -464,6 +464,7 @@ class TenantFactory:
         self._ask_about_photos(runtime, core, tenant, now)
         self._recover_hours(runtime, core, db, tenant, now)
         self._read_again(runtime, core, db, tenant, now)
+        self._gear_again(runtime, core, db, tenant, now)
         self._lock_setup(runtime, core, cfg, source, exemptions, wearer.id)
         if getattr(wiring, "daily", None) is not None and tenant.accepted_at is not None:
             wiring.daily.first_day = window.local(tenant.accepted_at).date()         # D157: never a day before they joined
@@ -560,8 +561,14 @@ class TenantFactory:
         day.set_tasks = lambda on, at: features.set(wearer, "erotic_tasks", on, at)
         day.release_status = service.release_status
         self._meaning(day, core, exemptions, wearer)
+        if runtime.obedience is not None:
+            from system.gear_talk import GearTalk, gear_meaning
+            day.gear = GearTalk(user_id=wearer, obedience=runtime.obedience, meaning=gear_meaning(self._shared.model))
         if runtime.proof_checks is not None:
             day.photos = runtime.proof_checks.photos
+            if runtime.kinks is not None:
+                from obedience.service import without_photo
+                runtime.kinks.shown = lambda text, photos=runtime.proof_checks.photos: text if photos() else without_photo(text)
             if runtime.own_words is not None:
                 runtime.own_words.photos = runtime.proof_checks.photos
         checks, words = getattr(runtime.wiring, "check_ins", None), runtime.own_words
@@ -671,6 +678,29 @@ class TenantFactory:
         except Exception:
             logger.exception("What the wearer had written could not be read again; their tasks stay as they were.")
 
+    @staticmethod
+    def _gear_again(runtime, core: CoreDatabase, db, tenant, now) -> None:
+        """D165, once: gear they had sent with `gear add` and that was refused is saved and told. Never raises."""
+        from system.wearer_own_words import LOOK_BACK
+        from system.wearer_everyday import HOURS_FIXED_AT
+        day = getattr(runtime, "everyday", None)
+        if day is None or tenant.accepted_at is None or tenant.accepted_at >= HOURS_FIXED_AT or now >= HOURS_FIXED_AT + LOOK_BACK:
+            return
+        try:
+            from infrastructure.database import apply_transition
+            from notifications.queue import enqueue_in_transaction
+            key = "settings:gear_again"
+            with core.transaction() as tx:
+                if tx.fetch_one("SELECT 1 FROM notifications WHERE dedupe_key = ?", (key,)) is not None:
+                    return
+                known = {r["gear"] for r in tx.fetch_all("SELECT gear FROM obedience_gear WHERE user_id = ?", (runtime.wearer_user_id,))}
+            text = day.gear_again(db.get_user_messages_between(tenant.accepted_at, min(now, HOURS_FIXED_AT)), known, now)
+            if text is not None:
+                apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=runtime.wearer_user_id, kind="settings", dedupe_key=key,
+                                                                                  text=text, now=now))
+        except Exception:
+            logger.exception("Gear the wearer had sent could not be read again; they can mention it any time.")
+
     LOCK_SETUP_EVERY_SECONDS = 900
 
     def _lock_setup(self, runtime, core: CoreDatabase, cfg, source, exemptions, wearer: str) -> None:
@@ -684,16 +714,15 @@ class TenantFactory:
         from system.composition import build_wearer_lock_guard
         photos = runtime.proof_checks.photos if runtime.proof_checks is not None else (lambda: True)
 
-        def notify(key: str, _text: str, at) -> None:
-            if not key.startswith("applied:"):
-                return
-            said = "Your lock is set up for you now: only I give tasks" + ("." if photos() else ", there are no verification pictures, and nothing on it is shown to other "
+        def tell(lock_id: str, at) -> None:
+            asks = photos()                                              # read before the write below: both need the database for themselves
+            said = "Your lock is set up for you now: only I give tasks" + ("." if asks else ", there are no verification pictures, and nothing on it is shown to other "
                                                                           "Chaster users for a vote.")
             apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=wearer, kind="settings", text=said, now=at,
-                                                                              dedupe_key=f"lock_setup:{source.held_lock_id()}:{int(photos())}"))
+                                                                              dedupe_key=f"lock_setup:{lock_id}:{int(asks)}"))
 
         guard = build_wearer_lock_guard(cfg, core, token_manager=s.keyholder_token_manager, lock_client=s.lock_client, lock_of=source.held_lock_id, photos=photos,
-                                        busy=lambda: exemptions is not None and exemptions.in_force(wearer) is not None, notify=notify,
+                                        busy=lambda: exemptions is not None and exemptions.in_force(wearer) is not None, notify=None,
                                         halt_source=s.platform_halt, clock=s.clock)
         if guard is None:
             return
@@ -703,8 +732,12 @@ class TenantFactory:
             if last[0] is not None and (at - last[0]).total_seconds() < self.LOCK_SETUP_EVERY_SECONDS:
                 return
             last[0] = at
-            for problem in guard.run(at):
+            problems = guard.run(at)
+            for problem in problems:
                 logger.warning("Their lock could not be set up for them yet: %s", problem)
+            lock_id = source.held_lock_id()
+            if not problems and lock_id is not None and guard.has_corrected(lock_id):
+                tell(lock_id, at)                                        # queued once per lock; also after a pass that could not queue it
 
         runtime.extra_ticks.append(("lock setup", tick))
 

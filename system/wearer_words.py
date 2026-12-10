@@ -21,7 +21,7 @@ from infrastructure.text import plain_text
 from kinks.catalogue import AREAS
 from obedience.service import GEAR, GEAR_ALIASES, ROLE
 
-__all__ = ["gear_from_words", "kinks_from_prose", "asks_who_sets_tasks", "gym_from_words", "new_gear_from_words", "KinkWords"]
+__all__ = ["gear_from_words", "kinks_from_prose", "asks_who_sets_tasks", "gym_from_words", "KinkWords"]
 
 # ---------------------------------------------------------------- gear
 
@@ -74,22 +74,6 @@ def gear_from_words(text: str) -> tuple[list[tuple[str, str | None]], list[str]]
     if not found or (":" not in text and len(found) < 2):
         return None                                              # "gear is great" is talk
     return found, unknown
-
-
-# D164: "I bought clothespins today". Only these pieces: their names mean nothing else in a conversation ("I have a band" is music).
-_PIECES = {"clothespins": "clothespins", "clothes pins": "clothespins", "nipple clamps": "clamps", "blindfold": "blindfold", "butt plug": "butt_plug", "buttplug": "butt_plug",
-           "vibrating plug": "deep_diver", "vibrating butt plug": "deep_diver", "dildo": "dildo", "wand vibrator": "wand", "magic wand": "wand", "handcuffs": "handcuffs",
-           "leather cuffs": "leather_cuffs", "ball gag": "gag", "pup hood": "pup_hood", "puppy hood": "pup_hood", "bondage straps": "straps", "leash": "leash", "treadmill": "treadmill",
-           "rowing machine": "rower", "dumbbells": "weights", "resistance bands": "bands", "exercise bike": "exercise_bike", "collar": "collar"}
-_GOT = re.compile(r"\bi(?:'ve| have)?(?: just| now| also| recently| finally)* (?:bought|got|own|received|picked up|have)(?: (?:myself|me|some|a|an|one|two|few|new|my|own|pair of|set of|couple of|"
-                  r"first|pretty|cheap|nice))* (?P<piece>" + "|".join(sorted((re.escape(w) for w in _PIECES), key=len, reverse=True)) + r")\b")
-
-
-def new_gear_from_words(text: str) -> list[str]:
-    """The pieces they say they own or have just got; [] for anything else ("the dog has a collar", "I want a blindfold")."""
-    if not isinstance(text, str) or len(text) > 600 or gear_from_words(text) is not None:
-        return []
-    return list(dict.fromkeys(_PIECES[m.group("piece")] for m in _GOT.finditer(plain_text(text))))
 
 
 # ---------------------------------------------------------------- kinks in sentences

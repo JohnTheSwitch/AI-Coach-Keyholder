@@ -1475,6 +1475,10 @@ def main() -> None:
         bot.dm_actions["obedience"] = ObedienceDm(obedience, resolve_user=resolve_user, now=clock.now)
         bot.obedience_loop = obedience.loop(clock)
         application_service.gear_command = obedience.gear_command
+        from system.gear_talk import GearTalk, gear_meaning               # D165 (owner, 2026-12-10): gear he mentions is asked about, no command needed
+        gear_talk = GearTalk(user_id=obedience.user_id, obedience=obedience, meaning=gear_meaning(ollama_model))
+        application_service.everyday, application_service.noticed = gear_talk.answer, gear_talk.notice
+        bot.dm_actions["wearer"] = ObedienceDm(gear_talk, resolve_user=resolve_user, now=clock.now)
         application_service.extra_task_command = obedience.extra_task_command     # `extra task` (owner, 2026-11-16)
         application_service.toy_command = obedience.toy_command                   # `run toy [minutes]` (owner, 2026-11-23)
         from system.obedience_wiring import build_task_board               # P1 (owner, 2026-11-15): the weekly task board

@@ -1776,9 +1776,14 @@ class ObedienceTasks:
 
     def gear_command(self, user_id: str, text: str, now: datetime) -> str | None:
         """`gear`, `gear add <piece>`, `gear remove <piece>` (`... broken` / `lost` / `never had`: at once); None for any other message."""
-        words = (text or "").strip().lower().split()
+        text = (text or "").strip().rstrip(" .,;!")
+        words = text.lower().split()
         if not words or words[0] != "gear" or user_id != self.user_id:
             return None
+        # Live, 2026-12-10 (D165): "Gear add clothespins.  Gear add clamps" in one message was "I don't know that piece".
+        each = [part for part in re.split(r"(?=\bgear\s+(?:add|remove)\b)", text, flags=re.IGNORECASE) if part.strip(" .,;!")]
+        if len(each) > 1:
+            return "\n".join(said for part in each if (said := self.gear_command(user_id, part, now)) is not None)
         if len(words) == 1:
             return self._gear_list()
         if words[1] not in ("add", "remove") or len(words) < 3:
@@ -1793,6 +1798,9 @@ class ObedienceTasks:
         if reason is not None:
             name = name[: -len(reason) - 1]
         gear = name if name in GEAR else GEAR_ALIASES.get(name)
+        several = [part for part in re.split(r"\s*(?:[,;.+&\n]|\band\b)\s*", " ".join(rest)) if part] if gear is None and label is None else []
+        if len(several) > 1:
+            return "\n".join(self.gear_command(user_id, f"gear {words[1]} {re.sub(r'^(?:an?|the|my|some) ', '', part)}", now) for part in several)
         if gear is None:
             return f"I don't know that piece. Pieces: {', '.join(sorted(ROLE.values() if self.generic_names else set(GEAR) - GYM))}."
         owned = 1 if words[1] == "add" else 0
@@ -1832,9 +1840,9 @@ class ObedienceTasks:
         owned, labels = self.owned_gear(), self.labels()
         have = ", ".join(self._gear_name(g, labels) for g in GEAR if g in owned) or "nothing"
         missing = ", ".join(self._gear_name(g) for g in GEAR if g not in owned and (self.generic_names or g not in GYM)) or "nothing"
-        how = "Change it with `gear add <piece>` or `gear remove <piece>`."
+        how = "Just tell me when you get something new or a piece breaks, and I ask whether to change the list."          # D165
         if self.generic_names:
-            how = "Change it with `gear add <piece>` (or `gear add <piece> as <your name for it>`) or `gear remove <piece>`."
+            how += " `gear add <piece> as <your name for it>` gives a piece your own name."
         return f"Your gear: {have}.\nTasks waiting for: {missing}.\n{how}"
 
     # ------------------------------------------------------------------ poll

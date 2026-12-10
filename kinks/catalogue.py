@@ -53,6 +53,9 @@ GROUPS: dict[str, frozenset[str]] = {
     "vibrator": frozenset({"wand", "sleeve", "deep_diver"}),
     "wand": frozenset({"wand"}),
     "restraint": frozenset({"straps", "handcuffs", "leather_cuffs", "toy_cuffs", "bondage_harness", "rope_cotton", "rope_hemp"}),
+    # A wearer's note (2026-12-10): handcuffs are for wrists; an ankle or thigh task needs something that fits there.
+    "ankle_straps": frozenset({"straps", "leather_cuffs", "toy_cuffs", "rope_cotton", "rope_hemp"}),
+    "bondage_straps": frozenset({"straps", "rope_cotton", "rope_hemp"}),
     "collar": frozenset({"collar", "bondage_harness"}),
     "blindfold": frozenset({"blindfold"}),
     "clips": frozenset({"clothespins", "clamps"}),
@@ -106,13 +109,13 @@ CATALOGUE: tuple[KinkTask, ...] = (
     _t("service", 3, "Clean the bathroom sink and mirror until they shine. Photo: the sink, nobody in the mirror."),
     # bondage: always escapable
     _t("bondage", 1, "Strap or cuff your ankles together and stay kneeling for 15 minutes. Keys and buckles within reach of your hands "
-                     "the whole time. Photo: your bound ankles, with the key or buckle visible.", "restraint"),
+                     "the whole time. Photo: your bound ankles, with the key or buckle visible.", "ankle_straps"),
     _t("bondage", 2, "Restrain your wrists in front of you and kneel for 10 minutes, keys in your hand. Photo: your restrained wrists "
                      "with the key.", "restraint"),
     _t("bondage", 3, "Strap each thigh to its calf (knees bent, a kneel) for 10 minutes; buckles facing out, where your hands reach. "
-                     "Photo: one strapped leg.", "restraint"),
-    _t("bondage", 4, "Cuff your ankles and wear your collar while you read or listen to something for 20 minutes. Keys within reach. "
-                     "Photo: your cuffed ankles and the key.", "restraint", "collar"),
+                     "Photo: one strapped leg.", "bondage_straps"),
+    _t("bondage", 4, "Strap or cuff your ankles and wear your collar while you read or listen to something for 20 minutes. Keys within reach. "
+                     "Photo: your bound ankles and the key or buckle.", "ankle_straps", "collar"),
     # collar
     _t("collar", 1, "Put on your collar alone at home and wear it for 30 minutes while you do something ordinary. Photo: the collar "
                     "on, from the chin down.", "collar"),
@@ -208,7 +211,7 @@ CATALOGUE: tuple[KinkTask, ...] = (
     _t("vibration", 3, "Vibrating plug in, with plenty of lube, on a low setting: lie on your back for 15 minutes, hands off your cage. Photo: the clean "
                        "plug afterwards.", "vibrating_plug", also=("anal",)),
     _t("vibration", 4, "Cuff or strap your ankles together, key and buckle within reach, and hold the wand on your cage for 5 minutes on its lowest "
-                       "setting. Stop if you get close. Photo: the wand and the key.", "wand", "restraint", also=("bondage",)),
+                       "setting. Stop if you get close. Photo: the wand and the key.", "wand", "ankle_straps", also=("bondage",)),
     # edging
     _t("edging", 3, "Wand on your cage: get close 5 times, with a minute of nothing between, then put it away. No finish. Photo: the wand, put away.",
        "wand"),

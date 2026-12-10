@@ -41,7 +41,7 @@ class WearerNextSteps:
         if rt.kinks is not None and not rt.kinks.levels():
             steps.append("What you love, like and never want: `kinks` shows how.")
         if rt.obedience is not None and not rt.obedience.owned_gear():
-            steps.append("The gear you own, if any: `gear` shows the list.")
+            steps.append("The gear you own, if any: just tell me what you have.")
         tenant = self._registry.get(rt.tenant_id)
         if tenant is not None and not tenant.lock_id:
             steps.append("Your lock: nothing to do. Once you are locked in this account's lock, I connect it by myself within ten minutes."

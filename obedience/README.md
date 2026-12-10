@@ -223,6 +223,13 @@ the lube line, and a verified board task was announced twice. Now the weekly ful
 (an erotic board task is `board:e:...`; a chore or workout never uses it up), training cards and workouts keep only the stop line
 (`STOP_LINE`), a board task is called "Your board task", and a verified board task is announced once, by the board.
 
+## Gear in conversation (D165)
+
+`system/gear_talk.py` `GearTalk`, for the owner and every other wearer: "I have a collar" gets the question "Do you want me to add a collar to your gear?" below the
+ordinary reply, "my blindfold broke" the one about taking it off. `mentioned` finds the pieces (`_WORDS`), the local model answers OWNS, GONE or NONE for each, and only
+a yes (button or typed) runs the same `gear add` / `gear remove` as before, with their rules (a lost or broken piece goes at once). Without a model only plain wordings
+count. The owner's gym is never gear. The model is told that the app asks, so its reply does not.
+
 ## While they are alone, and not a minute longer (D163)
 
 For a wearer who said when they are alone (`Ports.only_alone`, `Ports.alone_until`):

@@ -141,3 +141,12 @@ def test_the_wiring() -> None:
     factory = (ROOT / "system" / "tenant_factory.py").read_text(encoding="utf-8")
     assert "obedience.kinks = runtime.kinks" in factory and '("kink questionnaire", kinks.ask_tick)' in factory
     assert 'runtime.features.unavailable["erotic_tasks"] = erotic_not_yet' in factory
+
+
+def test_handcuffs_never_go_on_ankles() -> None:
+    """D165: a wearer with only handcuffs got "Cuff your ankles"."""
+    from kinks.catalogue import CATALOGUE, GROUPS
+    for task in CATALOGUE:
+        if "ankles" in task.text and "cuff" in task.text.lower():
+            assert "ankle_straps" in task.needs, task.key
+    assert "handcuffs" not in GROUPS["ankle_straps"] and "handcuffs" in GROUPS["restraint"]

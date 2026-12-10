@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import re
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Callable
 from uuid import uuid4
@@ -26,9 +27,10 @@ from infrastructure.decision_log import decision
 from infrastructure.pass_errors import log_fallback
 from infrastructure.text import plain_text
 from schedule_settings.alone import DAY_NAMES
+from system.gear_talk import mentioned
 from system.wearer_rules import rule_answer, rule_question
 from system.wearer_intent import may_be_a_request
-from system.wearer_words import gym_from_words, new_gear_from_words
+from system.wearer_words import gym_from_words
 from system.wearer_requests import (AloneWords, alone_from_words, hours_alone, safeword, says_back, never_again, says_done, says_not_alone, switch_request, wants_a_task, wants_to_stop,
                                     work_hours_from_words)
 
@@ -106,6 +108,7 @@ class Everyday:
         self.release_status: Callable[[str, str, datetime], object] | None = None
         self.meaning: Callable[[str], str | None] | None = None              # D164: text -> a label of system/wearer_intent.py; None: no model
         self.let_out: Callable[[datetime], object] | None = None             # D164: the ways to be let out, when they ask in unusual words
+        self.gear = None                         # D165: system/gear_talk.py GearTalk, asks whether gear they mention goes on their list
         self._meant: tuple[str, str] | None = None   # (card, label): the question "is that what you mean?" that is open
         self._asked_photos = False               # the question about the photos is open; ordinary conversation closes it (the buttons stay)
 
@@ -143,6 +146,8 @@ class Everyday:
 
     def press(self, *, user_id: str, row_id: str, action: str, now: datetime) -> str:
         """The two buttons under that question (typed as 1 or 2 in Chaster), and under "is that what you mean?" (D164)."""
+        if action in ("gear_yes", "gear_no") and self.gear is not None:
+            return self.gear.press(user_id=user_id, row_id=row_id, action=action, now=now)
         if user_id == self._user and action in ("meant_yes", "meant_no"):
             meant, self._meant = self._meant, None
             if meant is None or meant[0] != row_id:
@@ -179,6 +184,8 @@ class Everyday:
         """The reply (text or OutgoingMessage) when the message is such a request; None for any other message."""
         if user_id != self._user or not isinstance(text, str):
             return None
+        if self.gear is not None and (said := self.gear.answer(user_id, text, now)) is not None:
+            return said
         if self._asked_photos:
             first, *rest = re.split(r"(?<=[.!\n])\s*", text.strip(), maxsplit=1)
             folded = " ".join(plain_text(first).split())
@@ -322,17 +329,36 @@ class Everyday:
         self._alone.set({d: found.hours for d in found.days}, now)
         return f"Saved: you're alone {_named(found, here)}. Your tasks come only then. `schedule alone` shows and changes it."
 
+    def gear_again(self, messages: list[tuple[datetime, str]], known: set[str], now: datetime) -> str | None:
+        """D165, once: `gear add` messages with several pieces, which an older version did not understand. Saves what is new and gives the text that
+        tells them. `known`: pieces that were ever on their list, so nothing they took off comes back."""
+        if self.obedience is None:
+            return None
+        new: list[str] = []
+        for _at, text in messages:
+            if re.match(r"\s*gear\s+add\b", text, re.IGNORECASE) is not None:
+                new += [p for p, _word in mentioned(text) if p not in known and p not in new]
+        if not new:
+            return None
+        for piece in new:
+            self.obedience.set_gear(piece, 1, now)
+        them = _listed([self.obedience.gear_name(p) for p in new])
+        lines = [f"You told me about your {them}, and I said I didn't know them. That was my mistake, not yours: they're on your list now, and tasks can use them.",
+                 "From now on you don't need a command for that. Just mention a piece you have, and I ask whether to add it."]
+        return "\n".join([*lines, *(self._own.what_fits() if self._own is not None else [])])
+
     # ------------------------------------------------------------------ what a message mentions
 
-    def notice(self, user_id: str, text: str, now: datetime, *, at: datetime | None = None) -> str | None:
-        """One line for what was saved from this message; None when there was nothing. `at`: when they wrote it, for an older message."""
+    def notice(self, user_id: str, text: str, now: datetime, *, at: datetime | None = None) -> str | OutgoingMessage | None:
+        """What goes below the reply: one line for the hours saved from this message, and the question about gear they mentioned (D165). None when
+        there is neither. `at`: when they wrote it, for an older message."""
         if user_id != self._user:
             return None
-        gym = self.take_gym(text, now) if self._own is not None else []
-        bought = self._take(new_gear_from_words(text), now) if self._own is not None else []           # D164
-        lines = [self._hours_notice(user_id, text, now, at=at), f"(Saved: your home gym has {_listed(gym)}. Exercise tasks can use it; `gear` changes it.)" if gym else None,
-                 f"(Saved to your gear: {_listed(bought)}. Tasks can use {'them' if bought[0].endswith('s') or len(bought) > 1 else 'it'} from now on.)" if bought else None]
-        return "\n".join(line for line in lines if line) or None
+        hours = self._hours_notice(user_id, text, now, at=at)
+        asked = self.gear.notice(user_id, text, now, sure=tuple(gym_from_words(text))) if self.gear is not None else None
+        if asked is None:
+            return hours
+        return asked if hours is None else replace(asked, text=f"{hours}\n{asked.text}")
 
     def take_gym(self, text: str, now: datetime) -> list[str]:
         """D163: the gym pieces named in a message that aren't known yet, saved; their names."""

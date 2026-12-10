@@ -319,6 +319,15 @@ class TestGearTags:
         assert w.tasks.gear_command(U, "gear remove blindfold", MORNING).startswith("Removed: blindfold")
         assert "blindfold" not in w.tasks.owned_gear()
 
+    def test_several_pieces_in_one_message(self, tmp_path) -> None:
+        """Live, 2026-12-10 (D165): two commands in one message were "I don't know that piece"."""
+        w = World(tmp_path)
+        assert w.tasks.gear_command(U, "Gear add blindfold.  Gear add clamps", MORNING).count("Added: ") == 2
+        assert w.tasks.gear_command(U, "gear add a collar, the leash and spaceship.", MORNING).split("\n")[:2] == [
+            "Added: collar. Tasks that need it can come now.", "Added: leash. Tasks that need it can come now."]
+        assert {"blindfold", "clamps", "collar", "leash"} <= w.tasks.owned_gear()
+        assert w.tasks.gear_command(U, "gear remove collar and leash", MORNING).count("Removed: ") == 2 and "collar" not in w.tasks.owned_gear()
+
     def test_the_ladder_uses_plugs_from_his_gear_list(self, tmp_path) -> None:
         w = World(tmp_path)
         TestPlugLadder()._verify(w, "plug:deep_diver", 3)

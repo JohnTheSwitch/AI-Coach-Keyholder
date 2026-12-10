@@ -16,7 +16,7 @@ from obedience.service import ASK_KEY, ObedienceTasks, Ports
 from schedule_settings.alone import AloneHours, AloneSettings, alone_hours_for, read_hours
 from system.wearer_everyday import ABOUT_PHOTOS, ASK_WHEN_ALONE, HOURS_FIXED_AT
 from system.wearer_intent import may_be_a_request, read_label
-from system.wearer_words import gym_from_words, kinks_from_prose, new_gear_from_words
+from system.wearer_words import gym_from_words, kinks_from_prose
 from system.wearer_requests import (never_again, says_done, says_not_alone, alone_from_words, hours_alone, safeword, says_back, switch_request, wants_a_task, wants_to_stop, work_hours_from_words)
 from system.tenant_factory import TenantFactory
 from system.wearer_rules import rule_answer, rule_question
@@ -275,11 +275,54 @@ class TestShapedAroundThem:
     def test_the_home_gym_in_a_message(self, text, pieces) -> None:
         assert gym_from_words(text) == pieces
 
-    def test_it_is_kept_and_said_once(self, day) -> None:
+    def test_it_is_asked_and_added_on_yes(self, day) -> None:
+        """D165: nothing goes on their list without a yes."""
+        from system.gear_talk import GearTalk
         gear = self.with_tasks(day)
-        line = day.svc.noticed(day.user, "Good morning! I'll be in my home gym later, treadmill and rowing machine.", NOW)
-        assert line == "(Saved: your home gym has treadmill and rowing machine. Exercise tasks can use it; `gear` changes it.)" and gear == {"treadmill", "rower"}
+        task = day.rt.everyday.obedience
+        task.generic_names, task.gear_command = True, lambda user, text, now: gear.add(text.split()[2])
+        day.rt.everyday.gear = GearTalk(user_id=day.user, obedience=task)
+        asked = day.svc.noticed(day.user, "Good morning! I'll be in my home gym later, treadmill and rowing machine.", NOW)
+        assert asked.text == "Do you want me to add a treadmill and a rowing machine to your gear?" and not gear
+        assert day.ask("Yes") == "Added: treadmill and rowing machine. Tasks can use them from now on." and gear == {"treadmill", "rower"}
         assert day.svc.noticed(day.user, "Back from my home gym, treadmill done", NOW) is None
+
+    def test_gear_that_was_refused_is_saved_once(self, day) -> None:
+        self.with_tasks(day)
+        db = SimpleNamespace(get_user_messages_between=lambda a, b: [(NOW, "Gear add blindfold.  Gear add leash"), (NOW, "I have a collar"), (NOW, "gear add wand")])
+        with day.rt.core.transaction() as tx:
+            tx.execute("INSERT INTO obedience_gear (user_id, gear, owned, changed_at) VALUES (?, 'wand', 0, ?)", (day.user, NOW.isoformat()))
+        tenant = day.e.reg.get(day.e.tenant_id)
+        for _ in range(2):
+            TenantFactory._gear_again(day.rt, day.rt.core, db, tenant, NOW)
+        with day.rt.core.transaction() as tx:
+            rows = tx.fetch_all("SELECT text FROM notifications WHERE dedupe_key = 'settings:gear_again'")
+        assert len(rows) == 1 and rows[0]["text"].startswith("You told me about your blindfold and leash, and I said I didn't know them.")
+        assert day.rt.everyday.obedience.owned_gear() == {"blindfold", "leash"}
+
+    def test_the_list_shows_no_photo_when_none_is_needed(self, day) -> None:
+        day.rt.kinks.command(day.user, "kinks love writing", NOW)
+        assert "Photo:" in day.rt.kinks.command(day.user, "kink tasks", NOW)
+        from obedience.service import without_photo
+        day.rt.kinks.shown = without_photo
+        said = day.rt.kinks.command(day.user, "kink tasks", NOW)
+        assert "Photo" not in said and "(writing) Write" in said
+
+    def test_the_question_stands_below_the_reply_and_the_model_knows_it(self, day, monkeypatch) -> None:
+        from system.gear_talk import GearTalk
+        gear = self.with_tasks(day)
+        task = day.rt.everyday.obedience
+        task.generic_names, task.gear_command = True, lambda user, text, now: gear.add(text.split()[2])
+        for text in ("hi", "english", "male", "1"):
+            day.e.say(text)
+        day.rt.everyday.gear = GearTalk(user_id=day.user, obedience=task)
+        seen, engine = {}, day.svc._conversation_engine
+        real = engine.generate_response
+        monkeypatch.setattr(engine, "generate_response", lambda **kw: seen.update(kw) or real(**kw))
+        said = day.e.say("By the way, I have a collar and I like it")
+        assert said.count("Do you want me to add a collar to your gear?") == 1 and "1 = Yes" in said and "2 = No" in said
+        assert "do not say it is done" in seen["extra_system_context"] and seen["remember_exchange"] is True
+        assert "Added: collar" in day.e.say("1") and gear == {"collar"}
 
     @pytest.mark.parametrize("text", ["I'm not alone anymore", "My sister just got home", "Someone's here", "Sir, my roommate is back", "Somebody walked in"])
     def test_somebody_is_home(self, text) -> None:
@@ -302,7 +345,7 @@ class TestShapedAroundThem:
         day.rt.kinks.command(day.user, "kinks limit collar", NOW)
         said = day.rt.everyday.read_again([(NOW, "Kinks love collars exhibitionism clips"), (NOW, "Yes Sir"), (NOW, "I use my home gym, treadmill mostly.")], NOW)
         assert "New in your profile: clips (love), nudity (love)." in said and "never anything public" in said and "Your home gym counts now: treadmill." in said
-        assert "You love clips, but I know of no clothespins or clamps. If you have some, say `gear add clamps`." in said
+        assert "You love clips, but I know of no clothespins or clamps. If you have some, just tell me." in said
         assert day.rt.kinks.levels()["collar"] == "limit" and gear == {"treadmill"} and "tasks fit you now" in said
         assert day.rt.everyday.read_again([(NOW, "Kinks love collars exhibitionism clips")], NOW) is None
 
@@ -319,19 +362,29 @@ class TestShapedAroundThem:
     def test_their_lock_is_set_up_by_a_tick_and_told(self, day, monkeypatch) -> None:
         import system.composition as composition
         built, ran = {}, []
-        monkeypatch.setattr(composition, "build_wearer_lock_guard", lambda cfg, core, **kw: built.update(kw) or SimpleNamespace(run=lambda at: ran.append(at) or []))
-        source = SimpleNamespace(held_lock_id=lambda now=None: "lock-1")
+        monkeypatch.setattr(composition, "build_wearer_lock_guard", lambda cfg, core, **kw: built.update(kw) or SimpleNamespace(run=lambda at: ran.append(at) or [],
+                                                                                                                                    has_corrected=lambda lock: len(ran) > 1))
+
+        def held(now=None):                                             # live, 2026-12-10: it reads the same database, so it can't be asked inside a write
+            with day.rt.core.transaction() as tx:
+                tx.fetch_one("SELECT 1 AS n")
+            return "lock-1"
+
+        source = SimpleNamespace(held_lock_id=held)
         factory = day.e.supervisor._factory
         factory._shared = replace(factory._shared, keyholder_token_manager=object(), lock_client=object())
         day.rt.extra_ticks.clear()
         factory._lock_setup(day.rt, day.rt.core, None, source, None, day.user)
         [(name, tick)] = day.rt.extra_ticks
-        tick(NOW), tick(NOW + timedelta(minutes=5)), tick(NOW + timedelta(minutes=16))
-        assert name == "lock setup" and len(ran) == 2 and built["busy"]() is False and built["lock_of"]() == "lock-1"
-        built["notify"]("halted:x", "waiting", NOW), built["notify"]("applied:1", "x", NOW), built["notify"]("applied:2", "x", NOW)
-        with day.rt.core.transaction() as tx:
-            rows = tx.fetch_all("SELECT text FROM notifications WHERE dedupe_key LIKE 'lock_setup:%'")
-        assert [r["text"][:49] for r in rows] == ["Your lock is set up for you now: only I give task"]
+        tick(NOW), tick(NOW + timedelta(minutes=5))
+
+        def told():
+            with day.rt.core.transaction() as tx:
+                return [r["text"][:49] for r in tx.fetch_all("SELECT text FROM notifications WHERE dedupe_key LIKE 'lock_setup:%'")]
+
+        assert name == "lock setup" and len(ran) == 1 and built["busy"]() is False and built["lock_of"]() == "lock-1" and told() == []
+        tick(NOW + timedelta(minutes=16)), tick(NOW + timedelta(minutes=32))
+        assert len(ran) == 3 and told() == ["Your lock is set up for you now: only I give task"]
 
     def test_being_made_to_do_something_is_a_like(self) -> None:
         read = kinks_from_prose("For my kinks: I really enjoy bondage. I don't really enjoy service, but I can enjoy being made to do things, like deep throat a toy.")
@@ -364,10 +417,6 @@ class TestAnyWording:
         assert says_back("I'm locked again, thank you for the break") and not says_back("I'm home, making dinner for everybody")
         assert says_not_alone("I have visitors now") and says_not_alone("I can't do it right now, someone is at home")
         assert never_again("I'm not into that, please don't give it to me again") and not never_again("I don't want to wait for that again")
-
-    def test_new_gear(self) -> None:
-        assert new_gear_from_words("I bought clothespins and I now own a blindfold too") == ["clothespins", "blindfold"]
-        assert not any(new_gear_from_words(t) for t in ("The dog has a collar", "I want a blindfold", "I don't have a dildo", "I have a band practice"))
 
     @pytest.mark.parametrize("text, topic", [("Can I skip today's task?", "skip"), ("How long do I have for a task?", "time"), ("What can I say to you?", "help"),
                                              ("When will I be released, Sir?", "release"), ("Do I have to use exact words?", "help")])

@@ -37,7 +37,8 @@ def test_it_is_applied_once_and_told_after_a_fresh_read(tmp_path) -> None:
     after = replace(lock(), extensions=(lock().extensions[0], _ext("tasks", sent(plan_wearer_lock(lock(), photos=False))["tasks"], regularity=60.0)))
     w = World(tmp_path, Reader(lock(), after))
     w.guard._wearer_photos = lambda: False
-    assert w.guard.run(NOW) == [] and [a["outcome"] for a in w.audit()] == ["applied"] and len(w.transport.calls) == 1
+    assert not w.guard.has_corrected(lock().lock_id)
+    assert w.guard.run(NOW) == [] and w.guard.has_corrected(lock().lock_id) and [a["outcome"] for a in w.audit()] == ["applied"] and len(w.transport.calls) == 1
     assert [k.split(":")[0] for k in w.notices] == ["applied"]
     assert w.guard.run(NOW) == [] and len(w.transport.calls) == 1                         # nothing left to change
 

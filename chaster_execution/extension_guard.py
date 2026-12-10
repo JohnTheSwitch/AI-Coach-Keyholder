@@ -162,6 +162,11 @@ class ExtensionGuard:
             logger.warning("Could not tell whether lock %s is the owner's; owner-only settings are left alone.", lock_id, exc_info=True)
             return False
 
+    def has_corrected(self, lock_id: str) -> bool:
+        """Read-only (D165): this guard changed a setting on the lock, and a fresh read showed it."""
+        with self._core.transaction() as tx:
+            return tx.fetch_one("SELECT 1 AS n FROM manual_extension_actions WHERE actor = ? AND lock_id = ? AND outcome = 'applied' LIMIT 1", (ACTOR, lock_id)) is not None
+
     def _last_outcome(self, lock_id: str, plan_id: str) -> str | None:
         with self._core.transaction() as tx:
             row = tx.fetch_one("SELECT outcome FROM manual_extension_actions WHERE actor = ? AND lock_id = ? AND plan_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",

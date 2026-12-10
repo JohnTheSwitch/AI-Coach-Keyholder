@@ -91,6 +91,7 @@ class KinkProfile:
         self._core = core
         self.user_id = user_id
         self._owned = owned
+        self.shown: Callable[[str], str] = lambda text: text           # D165: a task's text as they see it (without its photo, when theirs need none)
         # D157: (words, now) -> bool, keeps a limit that is no area among the hard limits their keyholder reads (custom_tasks). Set in the wiring.
         self.keep_limit: Callable[[str, datetime], bool] | None = None
 
@@ -235,10 +236,10 @@ class KinkProfile:
         out = []
         if fits:
             out.append("Tasks that fit you now:")
-            out.extend(f"{_NUMBER[t.key]}. ({AREAS[t.area][0]}) {t.text}" for t in fits)
+            out.extend(f"{_NUMBER[t.key]}. ({AREAS[t.area][0]}) {self.shown(t.text)}" for t in fits)
             out.append("`kink reject <number>` removes one at once.")
         else:
-            out.append("No catalogue task fits you yet: rate areas with `kinks love ...` / `kinks like ...`, and add your gear with `gear add ...`.")
+            out.append("No catalogue task fits you yet: rate areas with `kinks love ...` / `kinks like ...`, and tell me what gear you have.")
         if rejected:
             out.append("Rejected: " + ", ".join(str(_NUMBER[k]) for k in sorted(rejected, key=lambda k: _NUMBER.get(k, 0)) if k in _NUMBER)
                        + ". `kink allow <number>` gives one back.")

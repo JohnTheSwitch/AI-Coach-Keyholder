@@ -552,6 +552,9 @@ class ApplicationService:
                 return OutgoingMessage(text=render_fallback(FallbackReason.MISSING_REQUIRED_CONTEXT).text)
 
             chat_context = self._chaster_chat_context(incoming.text, context)
+            if kept is not None and kept.actions:                       # D165: the reply must not ask the same thing, nor say that it is done
+                asks = f"Right below your reply the app itself asks the user: \"{kept.text}\" Do not ask that yourself and do not say it is done; react to the message only."
+                chat_context = asks if chat_context is None else f"{chat_context}\n\n{asks}"
             confession = self._is_confession(incoming.text)
             if confession:
                 chat_context = CONFESSION_NOTE if chat_context is None else f"{chat_context}\n\n{CONFESSION_NOTE}"
