@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from chaster.extension_plan import plan_wearer_lock
-from exemptions.self_opening import LEAST_WAIT, wanted_settings
+from exemptions.self_opening import LEAST_WAIT, PREPARE, WEEKDAY_SETTINGS, wanted_settings
 from exemptions.service import set_partner_weekend
 from infractions.hygiene import HygieneWatch
 from tests.chaster_execution.test_wearer_lock import lock
@@ -20,29 +20,38 @@ T = datetime(2026, 11, 5, 12, 0, tzinfo=timezone.utc)
 SAT = datetime(2026, 11, 7, 5, 0, tzinfo=timezone.utc)                    # Saturday 00:00 in New York
 
 
-def ext(*, regularity=172800, next_at=None, created=T):
-    return SimpleNamespace(regularity=regularity, next_action_at=next_at.isoformat() if next_at else None, created_at=created.isoformat() if created else None)
+def ext(*, regularity=172800, next_at=None, created=T, opened=None):
+    return SimpleNamespace(regularity=regularity, next_action_at=next_at.isoformat() if next_at else None, created_at=created.isoformat() if created else None, opened_at=opened)
 
 
 class TestTheWaitingTime:
     def test_it_ends_at_saturday_midnight(self) -> None:
-        wanted = wanted_settings(ext(next_at=T + timedelta(days=2)), opens_at=SAT, hours=3, last_opening=None)
+        wanted = wanted_settings(ext(next_at=T + timedelta(days=2)), now=SAT, opens_at=SAT, hours=3, last_opening=None)
         assert wanted["config"] == {"allowOnlyKeyholderToOpen": False, "openingTime": 10800}
         assert timedelta(0) <= T + timedelta(seconds=wanted["regularity"]) - SAT <= timedelta(seconds=2)
 
     def test_it_is_stable_once_set(self) -> None:
-        first = wanted_settings(ext(next_at=T + timedelta(days=2)), opens_at=SAT, hours=3, last_opening=None)["regularity"]
-        again = wanted_settings(ext(regularity=first, next_at=T + timedelta(seconds=first)), opens_at=SAT, hours=3, last_opening=None)
+        first = wanted_settings(ext(next_at=T + timedelta(days=2)), now=SAT, opens_at=SAT, hours=3, last_opening=None)["regularity"]
+        again = wanted_settings(ext(regularity=first, next_at=T + timedelta(seconds=first)), now=SAT, opens_at=SAT, hours=3, last_opening=None)
         assert again["regularity"] == first
-        assert wanted_settings(ext(regularity=first, next_at=None), opens_at=SAT, hours=3, last_opening=None)["regularity"] == first       # the weekend itself: it is possible now
+        assert wanted_settings(ext(regularity=first, next_at=None), now=SAT, opens_at=SAT, hours=3, last_opening=None)["regularity"] == first       # the weekend itself: it is possible now
 
     def test_after_another_opening_it_counts_from_there(self) -> None:
         friday = SAT - timedelta(hours=10)
-        assert wanted_settings(ext(next_at=None), opens_at=SAT, hours=3, last_opening=friday)["regularity"] == 36001
-        assert wanted_settings(ext(next_at=None), opens_at=SAT, hours=3, last_opening=SAT + timedelta(hours=4))["regularity"] == LEAST_WAIT.total_seconds() + 1
+        assert wanted_settings(ext(next_at=None), now=SAT, opens_at=SAT, hours=3, last_opening=friday)["regularity"] == 36001
+        assert wanted_settings(ext(next_at=None), now=SAT, opens_at=SAT, hours=3, last_opening=SAT + timedelta(hours=4))["regularity"] == LEAST_WAIT.total_seconds() + 1
+
+    def test_before_and_after_the_weekend_only_the_bot_opens_it(self) -> None:
+        def at(now, opens_at=SAT, **kw):
+            return wanted_settings(ext(**kw), now=now, opens_at=opens_at, hours=3, last_opening=None)
+
+        assert at(SAT - PREPARE - timedelta(minutes=1)) == WEEKDAY_SETTINGS and WEEKDAY_SETTINGS["config"]["allowOnlyKeyholderToOpen"] is True
+        assert at(SAT - PREPARE)["config"]["allowOnlyKeyholderToOpen"] is False == at(SAT + timedelta(days=1))["config"]["allowOnlyKeyholderToOpen"]
+        assert at(SAT + timedelta(hours=20), opens_at=SAT + timedelta(days=7)) == WEEKDAY_SETTINGS                       # used, or the weekend is over
+        assert at(SAT + timedelta(days=2), opens_at=SAT + timedelta(days=7), opened="2026-11-09T04:00:00Z") is None      # still open: nothing is touched
 
     def test_an_unknown_start_leaves_the_lock_alone(self) -> None:
-        assert wanted_settings(ext(created=None), opens_at=SAT, hours=3, last_opening=None) is None
+        assert wanted_settings(ext(created=None), now=SAT, opens_at=SAT, hours=3, last_opening=None) is None
 
 
 def test_the_plan_changes_only_the_opening_and_is_undone_without_the_switch() -> None:
@@ -80,6 +89,7 @@ class TestTheirOwnOpening:
         [note] = rows(w.core, "SELECT text, actions_json FROM notifications WHERE dedupe_key LIKE 'exemption:self_opened:%'")
         assert "You opened your lock yourself on Saturday 20:00, as agreed." in note["text"] and "Relock in Chaster before 23:00." in note["text"] and "I'm back" in note["actions_json"]
         assert not s.adopt_self_opening(U, "lock", at, at + timedelta(hours=1)) and s.last_opening("lock") == at
+        assert s.weekend_opens_at(U, MON_0000) == SAT_0000 + timedelta(days=7)
         assert s.weekend_opens_at(U, at + timedelta(hours=5)) == SAT_0000 + timedelta(days=7)                 # used: only the next weekend again
 
     def test_found_later_it_is_still_the_free_one(self, tmp_path) -> None:

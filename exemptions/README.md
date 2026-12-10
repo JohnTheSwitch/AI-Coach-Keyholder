@@ -85,7 +85,8 @@ weekend, or one on any other day, is paid as above. Before D166 it was free from
 hygiene opening so that it is possible from Saturday 00:00 in their time: not keyholder-only, 3 hours long, and a waiting time (`regularity`, counted by Chaster from the last
 opening) that ends then; the extension guard writes it and reads it back. It works on a frozen lock. When the watch finds such an opening, live or in the lock history,
 `adopt_self_opening` makes it this weekend's free release (`opening_outcome` `opened_by_wearer`), so the relock and the pause of a Penalty Window follow as usual. Once it is
-used, the waiting time ends at the next Saturday. Any other opening of their own is asked about as before.
+used, or the weekend is over, the lock goes back to its weekday settings (opened by the bot only, 15 minutes, every 2 days); two days before the next Saturday it is set again
+(D169), so it works even when the PC is off at the start of the weekend. Nothing is changed while the lock is open. Any other opening of their own is asked about as before.
 
 The switch is the owner's: `py -m cli tenants partner-weekend <tenant> --on|--off|--status --owner-id <you>` (table `partner_weekend`,
 event `exemptions.partner_weekend_changed`). Off by default; without a time zone it is never free. A free release is kept in

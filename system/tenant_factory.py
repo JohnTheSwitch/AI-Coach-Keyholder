@@ -778,7 +778,7 @@ class TenantFactory:
             def opening(extension, at):
                 """D167: on the weekend they may open the lock themselves; None (the lock stays as it is) without the owner's switch."""
                 opens_at = exemptions.weekend_opens_at(wearer, at)
-                return None if opens_at is None else wanted_settings(extension, opens_at=opens_at, hours=WEEKEND_HOURS, last_opening=exemptions.last_opening(source.held_lock_id()))
+                return None if opens_at is None else wanted_settings(extension, now=at, opens_at=opens_at, hours=WEEKEND_HOURS, last_opening=exemptions.last_opening(source.held_lock_id()))
 
             hygiene = getattr(getattr(runtime, "detectors", None), "hygiene", None)
             if hygiene is not None:

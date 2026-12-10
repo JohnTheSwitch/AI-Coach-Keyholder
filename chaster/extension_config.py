@@ -78,6 +78,7 @@ class ExtensionSnapshot:
     config: dict = field(repr=False, compare=False)        # deep copy for the later full-list write; never logged
     next_action_at: str | None = None                      # `nextActionDate`: when the wearer's next action is possible; None = now (D167)
     created_at: str | None = None
+    opened_at: str | None = None                           # `userData.openedAt`: the hygiene opening that is running (D169)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -138,7 +139,8 @@ def _extension(raw: Any) -> ExtensionSnapshot | None:
     return ExtensionSnapshot(slug=raw["slug"], extension_id=_str(raw.get("_id")), mode=_str(raw.get("mode")),
                              regularity=_number(raw.get("regularity")), is_partner=_bool(raw.get("isPartner")), config=config,
                              peer_verification=_peer_verification(config.get("peerVerification")),
-                             next_action_at=_str(raw.get("nextActionDate")), created_at=_str(raw.get("createdAt")))
+                             next_action_at=_str(raw.get("nextActionDate")), created_at=_str(raw.get("createdAt")),
+                             opened_at=_str(raw["userData"].get("openedAt")) if isinstance(raw.get("userData"), dict) else None)
 
 
 def _edit_subjects(permissions: Any) -> frozenset[str]:
