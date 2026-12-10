@@ -214,3 +214,14 @@ of the local day the lock was NOT open for an exemption (`exemptions.service.get
 never count). It multiplies the clean-day progress (`token_pool.apply_day(scale=...)`) and the clean-week bonus; training, the week bonus,
 raises, board rewards, surprises, edging and sleep are his in full. The streak is untouched and it never costs anything. A scaled day is
 logged as a decision.
+
+## The seal check (D168)
+
+`seal_check.py`: a wearer who keeps a backup key behind a numbered seal can have the seal checked whenever they want; the bot never asks for it. `start` gives two words for the paper
+(valid 24 hours, used once), `handle` reads a photo only while such a check is open, `press` takes the answers. The number is kept in `seal_checks` (migration 123), the picture never.
+A number that is one digit off is read from a second photo first. Another number, a missing or an open seal raises no signal: the wearer is asked why, and the keyholder gets one line
+about it and one with the answer, without the number.
+
+How a picture gets here over Chaster: `messaging/chaster_adapter.py` `picture_urls` (the message's `attachments`) and `fetch_pictures`, then `ChasterConversationClient.download_picture`
+(https on `chaster.app` hosts only, no redirects, at most 10 MB, the token only to the API host). One that can't be opened is logged with its host and answered. The chat model never sees a
+picture and is told so.

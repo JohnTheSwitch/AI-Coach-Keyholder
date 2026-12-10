@@ -92,7 +92,7 @@ def rule_answer(topic: str, facts: RuleFacts) -> str:
                 "counts; a busy day doesn't.")
     if topic == "help":
         return ("Write the way you talk; you don't need exact words. For example: \"Can I have a task?\", \"I've finished it, Sir\", \"My sister just got home\", \"Please don't give me "
-                "that one again\", \"I need to clean the cage\", \"When will I be released?\" or \"I'm alone tomorrow from 10 to 2\". If I'm not sure what you mean, I ask. `red` stops "
+                "that one again\", \"I need to clean the cage\", \"When will I be released?\", \"Check my seal\" (if you keep a backup key behind a numbered seal) or \"I'm alone tomorrow from 10 to 2\". If I'm not sure what you mean, I ask. `red` stops "
                 "everything at once.")
     if topic == "missed":
         return ("I ask you what happened first. A reason I accept doesn't count against you, and a health or safety need never does. Without a reason it goes on your record: "

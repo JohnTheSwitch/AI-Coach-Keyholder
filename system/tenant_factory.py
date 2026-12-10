@@ -462,6 +462,7 @@ class TenantFactory:
         service.held_lock_days = lambda now, src=source: (found[1] if (found := src.lock_days(now)) is not None else None)
         self._recover_own_words(runtime, core, db, tenant, now)
         self._ask_about_photos(runtime, core, tenant, now)
+        self._tell_seal_check(core, wearer.id, tenant, now)
         self._recover_hours(runtime, core, db, tenant, now)
         self._read_again(runtime, core, db, tenant, now)
         self._gear_again(runtime, core, db, tenant, now)
@@ -564,6 +565,7 @@ class TenantFactory:
         if runtime.obedience is not None:
             from system.gear_talk import GearTalk, gear_meaning
             day.gear = GearTalk(user_id=wearer, obedience=runtime.obedience, meaning=gear_meaning(self._shared.model))
+        self._seal(runtime, service, core, day)
         if runtime.proof_checks is not None:
             day.photos = runtime.proof_checks.photos
             if runtime.kinks is not None:
@@ -593,6 +595,34 @@ class TenantFactory:
                 return f"from {today[0]:%H:%M} to {today[1]:%H:%M}" if today is not None else None
 
             runtime.own_words.alone = alone_today
+
+    def _seal(self, runtime, service, core: CoreDatabase, day) -> None:
+        """D168 (owner, 2026-12-10): the numbered seal on a backup key, checked from a photo when the wearer wants it."""
+        from system.seal_check import NOT_MINE, READ_PROMPT, READ_SCHEMA, SealCheck
+        from system.sleep_photo_wiring import SLEEP_PHOTO_MODEL, ollama_reader
+        s, tenant_id = self._shared, runtime.tenant_id
+
+        def tell(key: str, text: str) -> None:
+            if s.notify_owner is not None:
+                tenant = self._registry.get(tenant_id)
+                s.notify_owner(f"{tenant_id}:{key}", f"{tenant.display_name if tenant is not None else 'A wearer'}: {text}")
+
+        day.seal = service.seal_check = SealCheck(core, user_id=runtime.wearer_user_id, tell_keyholder=tell,
+                                                  read=ollama_reader(s.config.ollama_host, SLEEP_PHOTO_MODEL, prompt=READ_PROMPT, schema=READ_SCHEMA))
+        service.unread_picture = NOT_MINE
+
+    @staticmethod
+    def _tell_seal_check(core: CoreDatabase, wearer: str, tenant, now) -> None:
+        """D168, once, to a wearer who joined before it existed; the help answer names it for everybody. Never raises."""
+        from system.seal_check import ABOUT_SEAL, SEAL_CHECK_SINCE
+        if tenant.accepted_at is None or not tenant.accepted_at < SEAL_CHECK_SINCE <= now:
+            return
+        try:
+            from infrastructure.database import apply_transition
+            from notifications.queue import enqueue_in_transaction
+            apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=wearer, kind="settings", dedupe_key="settings:seal_check:once", text=ABOUT_SEAL, now=now))
+        except Exception:
+            logger.exception("The seal check could not be told; asking about it still works.")
 
     def _meaning(self, day, core: CoreDatabase, exemptions, wearer: str) -> None:
         """D164: for a wording no reader knows, the local model names what it may ask for; the wearer is asked before anything happens."""
@@ -1501,15 +1531,16 @@ class TenantFactory:
         from messaging.typed_actions import ActionDispatcher, TypedActions
         typed = TypedActions(core)
 
-        def turn(user_id: str, text: str, message_id: str | None):
-            reply = _turn(user_id, text, message_id)
+        def turn(unified):
+            user_id, text, message_id = unified.user_id, unified.content, (unified.raw_payload or {}).get("chaster_message_id")
+            reply = _turn(user_id, text, message_id, unified)
             from database.database import Database as _Db
             from messaging.chaster_log import log_chaster_exchange
             said = getattr(reply, "text", reply)
-            log_chaster_exchange(_Db(path, core=core), now=s.clock.now(), text=text, reply=said, conversation_id=None, message_id=message_id)
+            log_chaster_exchange(_Db(path, core=core), now=s.clock.now(), text=text, reply=said, conversation_id=None, message_id=message_id, pictures=len(unified.pictures))
             return reply
 
-        def _turn(user_id: str, text: str, message_id: str | None):
+        def _turn(user_id: str, text: str, message_id: str | None, unified):
             # The Chaster channel in full (owner, 2026-11-28): as for the owner, a typed answer presses the option in THIS tenant's runtime,
             # anything else is handled like a Discord DM, and buttons in the reply become numbered options.
             now, done = s.clock.now(), None
@@ -1529,7 +1560,8 @@ class TenantFactory:
             if picked is not None and runtime is not None:
                 out = ActionDispatcher(lambda: runtime.dm_actions).press(user_id, picked)
             else:
-                out = holder["service"].handle_message_as(user_id, text, now, external_message_id=message_id)
+                images = adapter.fetch_pictures(unified)           # D168: read by the seal check, the Sleep Score and Duolingo only
+                out = holder["service"].handle_message_as(user_id, text, now, external_message_id=message_id, images=images, pictures_unread=len(unified.pictures) - len(images))
             # D117: the follow-ups and their buttons in the same message, the cards (charts, task cards) as pictures.
             from messaging.chaster_reply import chaster_reply
             from visuals.cards import render
@@ -1539,7 +1571,7 @@ class TenantFactory:
 
         async def handler(unified):
             import asyncio
-            return await asyncio.to_thread(turn, unified.user_id, unified.content, (unified.raw_payload or {}).get("chaster_message_id"))
+            return await asyncio.to_thread(turn, unified)
 
         routes = MessageRouteRepository(path, core=core)
         client = s.conversation_client or ChasterConversationClient()

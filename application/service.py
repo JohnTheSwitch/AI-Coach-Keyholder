@@ -215,6 +215,7 @@ class ApplicationService:
         self.lock_read_by_keyholder = False
         self.held_lock_days = None               # D161: `(now)` -> days this lock has run, for "how long have I been locked?"
         self.stop_word = None                    # D161: `(user_id, text, now)` -> reply to a safeword, before anything else (another wearer)
+        self.seal_check = None                   # D168: system/seal_check.py SealCheck; a photo is read only while a check is open
         self.everyday = None                     # D161: `(user_id, text, now)` -> reply to a request in ordinary words (system/wearer_everyday.py)
         self.noticed = None                      # D161: `(user_id, text, now)` -> one line saying what was saved from a message that goes to the model
         self.protocol_gate = None                # protocol.service.ProtocolLadder.gate: fixed replies before the model (owner, 2026-11-16)
@@ -342,6 +343,13 @@ class ApplicationService:
                 return OutgoingMessage(text=steps)
 
             context = RequestContext(user=user, now=incoming.received_at, external_message_id=incoming.external_message_id)
+            if incoming.pictures_unread and (not (incoming.text or "").strip() or (self.seal_check is not None and self.seal_check.is_open(incoming.received_at))):
+                from system.seal_check import UNREADABLE_FILE
+                return OutgoingMessage(text=UNREADABLE_FILE)
+            if incoming.images and self.seal_check is not None:
+                read = self.seal_check.handle(tuple(incoming.images), incoming.received_at)
+                if read is not None:
+                    return OutgoingMessage(text=read) if isinstance(read, str) else read
             if incoming.images and self.sleep_photo is not None:
                 read = self.sleep_photo.handle(user.id, tuple(incoming.images), incoming.received_at)
                 if read is not None:
@@ -352,6 +360,8 @@ class ApplicationService:
                     return OutgoingMessage(text=read)
             if incoming.images:
                 logger.info("A DM with %d picture(s) was neither a Sleep Score nor a Duolingo streak; only its text is handled.", len(incoming.images))
+                if not (incoming.text or "").strip():                     # D168: a picture alone gets an answer, never a guess about what it shows
+                    return OutgoingMessage(text=self.unread_picture)
             confirmed = self._confirm_pending_forget(incoming.text, context)
             if confirmed is not None:
                 return confirmed
@@ -555,6 +565,9 @@ class ApplicationService:
             if kept is not None and kept.actions:                       # D165: the reply must not ask the same thing, nor say that it is done
                 asks = f"Right below your reply the app itself asks the user: \"{kept.text}\" Do not ask that yourself and do not say it is done; react to the message only."
                 chat_context = asks if chat_context is None else f"{chat_context}\n\n{asks}"
+            if incoming.images or incoming.pictures_unread:             # D168: the chat model never saw it, so it must not act as if it had
+                unseen = "The user attached a picture to this message. You cannot see it. Do not describe or judge it; if it matters, say that you can't see pictures."
+                chat_context = unseen if chat_context is None else f"{chat_context}\n\n{unseen}"
             confession = self._is_confession(incoming.text)
             if confession:
                 chat_context = CONFESSION_NOTE if chat_context is None else f"{chat_context}\n\n{CONFESSION_NOTE}"
@@ -598,7 +611,11 @@ class ApplicationService:
             return None
         return OutgoingMessage(text=said) if isinstance(said, str) else said
 
-    def handle_message_as(self, user_id: str, text: str, now, *, external_message_id: str | None = None) -> OutgoingMessage:
+    unread_picture = ("I can't tell what that picture is for. I can read a screenshot of your Sleep Score or your Duolingo streak, when you use those. For anything else, "
+                      "tell me in words.")
+
+    def handle_message_as(self, user_id: str, text: str, now, *, external_message_id: str | None = None, images: tuple[bytes, ...] = (),
+                          pictures_unread: int = 0) -> OutgoingMessage:
         """The Chaster channel in full (owner, 2026-11-28: "a message from the wearer's own Chaster account may do everything a Discord DM
         can"). The caller (the Chaster poll) has already checked that the message came from the account paired with `user_id`; from here it is
         handled exactly like a Discord DM: onboarding, commands, check-in replies, the conversation. Never raises."""
@@ -607,7 +624,7 @@ class ApplicationService:
             if user is None:
                 return OutgoingMessage(text="I don't know you yet.")
             return self._handle_for(user, IncomingMessage(channel="chaster", external_user_id=user_id, text=text, received_at=now,
-                                                          external_message_id=external_message_id))
+                                                          external_message_id=external_message_id, images=tuple(images), pictures_unread=pictures_unread))
         except Exception:
             logger.exception("ApplicationService.handle_message_as failed.")
             return OutgoingMessage(text="Something went wrong on my side. Please try again in a moment.")

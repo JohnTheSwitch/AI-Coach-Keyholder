@@ -19,10 +19,13 @@ logger = logging.getLogger("ai_coach_keyholder.messaging.chaster_log")
 __all__ = ["log_chaster_exchange"]
 
 
-def log_chaster_exchange(db, *, now: datetime, text: str, reply: str | None, conversation_id: str | None, message_id: str | None) -> None:
+def log_chaster_exchange(db, *, now: datetime, text: str, reply: str | None, conversation_id: str | None, message_id: str | None,
+                          pictures: int = 0) -> None:
     channel = f"chaster:{conversation_id or '?'}"
     from application.secret_text import KEPT_INSTEAD, looks_like_secret
     kept = KEPT_INSTEAD if looks_like_secret(text) else (text or "")              # live, 2026-12-05: a pasted token was stored
+    if pictures:                                                                  # D168: that a picture came, never the picture
+        kept = f"[{pictures} picture{'s' if pictures > 1 else ''}] {kept}".strip()
     try:
         db.save_conversation_message(ConversationMessage(created_at=now, role=MessageRole.USER, content=kept,
                                                          discord_channel_id=channel, discord_message_id=str(message_id or "")))

@@ -33,6 +33,7 @@ class UnifiedMessage:
     channel_type: ChannelType
     content: str
     raw_payload: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+    pictures: tuple[str, ...] = field(default=(), repr=False, compare=False)      # D168: the addresses of attached files; never logged
     _responder: Callable[[str], Awaitable[bool]] | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:

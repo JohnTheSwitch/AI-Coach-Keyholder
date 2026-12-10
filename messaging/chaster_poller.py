@@ -29,7 +29,7 @@ from infrastructure.database import Database as CoreDatabase
 from infrastructure.database import Transaction, apply_transition
 from infrastructure.time_format import iso as _iso
 from infrastructure.time_format import parse_iso as _parse_iso
-from messaging.chaster_adapter import ChasterMessagingAdapter
+from messaging.chaster_adapter import ChasterMessagingAdapter, picture_urls
 from messaging.models import UnifiedMessage
 from messaging.routes import MessageRouteRepository
 
@@ -125,8 +125,8 @@ class ChasterConversationPoller:
             return "not from the wearer"
         if message.get("type") != "message":
             return "not an ordinary message"
-        if not isinstance(text, str) or not text.strip():
-            return "no text (a picture alone is not read over Chaster)"
+        if (not isinstance(text, str) or not text.strip()) and not picture_urls(message):
+            return "no text and no picture"
         try:
             created = _parse_iso(str(message["createdAt"]))
         except (KeyError, ValueError, TypeError):

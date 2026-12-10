@@ -87,7 +87,8 @@ class TestChaster:
         from messaging.chaster_poller import ChasterConversationPoller as Poller, _shape
         armed = NOW - timedelta(hours=1)
         message = {"_id": "1", "type": "message", "user": "w", "message": "", "createdAt": NOW.isoformat(), "attachments": [{"url": "https://secret", "kind": 1}]}
-        assert "no text" in Poller._refused(message, "w", armed, NOW)
+        assert Poller._refused(message, "w", armed, NOW) is None                                   # D168: a picture alone is handed on
+        assert "no text" in Poller._refused({**message, "attachments": []}, "w", armed, NOW)
         assert Poller._refused({**message, "message": "hi"}, "w", armed, NOW) is None
         assert Poller._refused({**message, "message": "hi"}, "w", NOW + timedelta(minutes=1), NOW) == "sent before this conversation was read"
         assert "attachments(kind, url)" in _shape(message) and "secret" not in _shape(message)

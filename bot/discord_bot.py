@@ -1207,22 +1207,22 @@ def main() -> None:
         typed_actions = TypedActions(core)
         action_dispatcher = ActionDispatcher(lambda: getattr(bot, "dm_actions", {}), lambda: getattr(bot, "coach_dm", None))
 
-        def _chaster_turn(user_id: str, text: str, message_id: str | None):
+        def _chaster_turn(unified):
             from messaging.chaster_log import log_chaster_exchange
             from messaging.chaster_reply import chaster_reply
             from visuals.cards import render
-            now = clock.now()
+            user_id, text, message_id, now = unified.user_id, unified.content, (unified.raw_payload or {}).get("chaster_message_id"), clock.now()
             picked = typed_actions.match(user_id, text, now)
+            images, sent = () if picked is not None else chaster_adapter.fetch_pictures(unified), len(unified.pictures)
             out = (action_dispatcher.press(user_id, picked) if picked is not None
-                   else application_service.handle_message_as(user_id, text, now, external_message_id=message_id))
+                   else application_service.handle_message_as(user_id, text, now, external_message_id=message_id, images=images, pictures_unread=sent - len(images)))
             # D117: the follow-ups and their buttons in the same message, the cards as pictures.
             reply = chaster_reply(out, typed=typed_actions, user_id=user_id, now=now, picture_for=render)
-            log_chaster_exchange(db, now=now, text=text, reply=reply.text if reply else None, conversation_id=None, message_id=message_id)
+            log_chaster_exchange(db, now=now, text=text, reply=reply.text if reply else None, conversation_id=None, message_id=message_id, pictures=sent)
             return reply
 
         async def chaster_handler(unified):
-            return await asyncio.to_thread(_chaster_turn, unified.user_id, unified.content,
-                                           (unified.raw_payload or {}).get("chaster_message_id"))
+            return await asyncio.to_thread(_chaster_turn, unified)
 
         chaster_adapter = ChasterMessagingAdapter(
             token_manager=chat_tokens, client=chat_client, connections=chaster_connections,

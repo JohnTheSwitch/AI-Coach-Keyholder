@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import Awaitable, Callable
+from urllib.parse import urlsplit
 
 from chaster.conversation_client import MESSAGING_SCOPE, ChasterConversationClient
 from chaster.repository import ChasterConnectionRepository
@@ -34,9 +35,16 @@ from messaging.models import ChannelType, UnifiedMessage
 
 logger = logging.getLogger("ai_coach_keyholder.messaging.chaster")
 
-__all__ = ["ChasterMessagingAdapter", "CHASTER_CHUNK_CHARS"]
+__all__ = ["ChasterMessagingAdapter", "CHASTER_CHUNK_CHARS", "MAX_PICTURES", "picture_urls"]
 
 CHASTER_CHUNK_CHARS = 1500           # conservative: the OpenAPI document gives no maximum
+MAX_PICTURES = 2                     # read per message, as on Discord
+
+
+def picture_urls(message: dict) -> tuple[str, ...]:
+    """D168: the files attached to a chat message (MessageForPublic.attachments: AppFileForPublic {url, width?, height?})."""
+    files = message.get("attachments")
+    return tuple(f["url"] for f in files if isinstance(f, dict) and isinstance(f.get("url"), str) and f["url"].strip())[:MAX_PICTURES] if isinstance(files, list) else ()
 
 
 class ChasterMessagingAdapter(BaseMessagingAdapter):
@@ -69,8 +77,20 @@ class ChasterMessagingAdapter(BaseMessagingAdapter):
         return UnifiedMessage(
             user_id=user_id, channel_type=ChannelType.CHASTER, content=text if isinstance(text, str) else "",
             raw_payload={"chaster_conversation_id": conversation_id, "chaster_message_id": str(message.get("_id", ""))},
-            _responder=respond,
+            _responder=respond, pictures=picture_urls(message),
         )
+
+    def fetch_pictures(self, unified: UnifiedMessage) -> tuple[bytes, ...]:
+        """Blocking (D168): the attached pictures that could be opened. Never raises; the log names the host only, never the address."""
+        out = []
+        for url in unified.pictures:
+            try:
+                out.append(self._tokens.call_with_token(self._bot_user_id, now=self._clock.now(),
+                                                        operation=lambda token, u=url: self._client.download_picture(access_token=token, url=u)))
+            except Exception as exc:
+                logger.warning("A picture from Chaster chat could not be opened (host %s, %s, status %s: %s).", urlsplit(url).hostname, type(exc).__name__,
+                               getattr(exc, "status_code", None), str(exc)[:200])
+        return tuple(out)
 
     async def handle_incoming_message(self, payload: UnifiedMessage) -> None:
         if self._handler is None:

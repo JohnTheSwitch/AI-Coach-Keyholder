@@ -28,6 +28,7 @@ from infrastructure.pass_errors import log_fallback
 from infrastructure.text import plain_text
 from schedule_settings.alone import DAY_NAMES
 from system.gear_talk import mentioned
+from system.seal_check import wants_seal_check
 from system.wearer_rules import rule_answer, rule_question
 from system.wearer_intent import may_be_a_request
 from system.wearer_words import gym_from_words
@@ -108,6 +109,7 @@ class Everyday:
         self.release_status: Callable[[str, str, datetime], object] | None = None
         self.meaning: Callable[[str], str | None] | None = None              # D164: text -> a label of system/wearer_intent.py; None: no model
         self.let_out: Callable[[datetime], object] | None = None             # D164: the ways to be let out, when they ask in unusual words
+        self.seal = None                         # D168: system/seal_check.py SealCheck
         self.gear = None                         # D165: system/gear_talk.py GearTalk, asks whether gear they mention goes on their list
         self._meant: tuple[str, str] | None = None   # (card, label): the question "is that what you mean?" that is open
         self._asked_photos = False               # the question about the photos is open; ordinary conversation closes it (the buttons stay)
@@ -148,6 +150,8 @@ class Everyday:
         """The two buttons under that question (typed as 1 or 2 in Chaster), and under "is that what you mean?" (D164)."""
         if action in ("gear_yes", "gear_no") and self.gear is not None:
             return self.gear.press(user_id=user_id, row_id=row_id, action=action, now=now)
+        if user_id == self._user and action.startswith("seal_") and self.seal is not None:
+            return self.seal.press(row_id=row_id, action=action, now=now)
         if user_id == self._user and action in ("meant_yes", "meant_no"):
             meant, self._meant = self._meant, None
             if meant is None or meant[0] != row_id:
@@ -265,6 +269,8 @@ class Everyday:
             return self.exemptions.end_early(user_id, running, now)
         if wants_to_stop(text):
             return "You can stop at any time and you don't need a reason.\n" + WAYS_TO_STOP
+        if self.seal is not None and wants_seal_check(text):
+            return self.seal.start(now)
         switch = switch_request(text)
         if switch is not None:
             return self.command(user_id, f"{switch[0]} {switch[1]}", now)

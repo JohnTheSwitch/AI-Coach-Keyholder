@@ -18,7 +18,7 @@ NOT specified by the document (so nothing is assumed): the ordering of `results`
 
 from __future__ import annotations
 
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import requests
 
@@ -32,6 +32,7 @@ CONVERSATIONS_URL = "https://api.chaster.app/conversations"
 MESSAGING_SCOPE = "messaging"
 MAX_POLL_LIMIT = 100                       # the documented maximum for `limit`
 FILES_UPLOAD_URL = "https://api.chaster.app/files/upload"
+MAX_INCOMING_BYTES = 10 * 1024 * 1024      # a picture they send; the same cap as on Discord
 MAX_PICTURE_BYTES = 8 * 1024 * 1024        # our own cap: the document gives none, and a drawn card is about 100 kB
 
 
@@ -88,6 +89,32 @@ class ChasterConversationClient:
         if not isinstance(token, str) or not token.strip():
             raise ChasterLockApiError("Chaster's file upload returned no attachment token.")
         return token
+
+    def download_picture(self, *, access_token: str, url: str) -> bytes:
+        """D168: one picture from a chat message (AppFileForPublic.url). Only https on Chaster's own hosts is opened, without redirects, and the token goes
+        to the API host only. Raises ChasterLockApiError for another host, a refusal, a file over MAX_INCOMING_BYTES or one that is no picture."""
+        self._check_token(access_token)
+        parts = urlsplit(url if isinstance(url, str) else "")
+        host = (parts.hostname or "").lower()
+        if parts.scheme != "https" or not (host == "chaster.app" or host.endswith(".chaster.app")):
+            raise ChasterLockApiError("The picture is not on one of Chaster's own hosts.")
+        headers = {"User-Agent": CHASTER_USER_AGENT}
+        if host == "api.chaster.app":
+            headers["Authorization"] = f"Bearer {access_token}"
+        try:
+            with requests.get(url, headers=headers, timeout=(DEFAULT_CONNECT_TIMEOUT_SECONDS, DEFAULT_READ_TIMEOUT_SECONDS), allow_redirects=False, stream=True) as response:
+                if response.status_code != 200:
+                    raise ChasterLockApiError(f"Chaster's file host returned HTTP {response.status_code}.", status_code=response.status_code)
+                data = bytearray()
+                for chunk in response.iter_content(65536):
+                    data += chunk
+                    if len(data) > MAX_INCOMING_BYTES:
+                        raise ChasterLockApiError("The picture is too large to read.")
+        except requests.RequestException as exc:
+            raise ChasterLockApiError("Network error while opening a picture.") from exc
+        if not bytes(data[:12]).startswith((b"\xff\xd8\xff", b"\x89PNG", b"GIF8")) and not (data[:4] == b"RIFF" and data[8:12] == b"WEBP"):
+            raise ChasterLockApiError("The file is not a picture this can read.")
+        return bytes(data)
 
     def list_messages(self, *, access_token: str, conversation_id: str, limit: int = 50) -> list[dict]:
         """The newest page Chaster returns (no `lastId`), as raw dicts. Order is NOT assumed."""

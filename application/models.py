@@ -40,7 +40,9 @@ class IncomingMessage:
     `_consent_id_for()`."""
     images: tuple[bytes, ...] = ()
     """Owner, 2026-12-03 (the morning Sleep Score screenshot): pictures attached to the message, already downloaded and size-capped by the
-    adapter. Only the Sleep Score reader looks at them."""
+    adapter. Only the readers look at them: the Sleep Score, Duolingo, and a seal check while one is open (D168)."""
+    pictures_unread: int = 0
+    """D168: pictures that came with the message and could not be opened."""
 
 
 @dataclass(frozen=True, kw_only=True)
