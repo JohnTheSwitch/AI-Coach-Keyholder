@@ -21,6 +21,7 @@ from tenancy.models import DEFAULT_TENANT_CAP
 from tenancy.platform_db import open_platform_db
 from tenancy.registry import TenantRegistry
 from tenancy.router import TenantRouter
+from infrastructure.pass_errors import log_fallback
 
 logger = logging.getLogger("ai_coach_keyholder.tenancy")
 
@@ -47,6 +48,7 @@ def _owner_discord_id(main_core: CoreDatabase, owner_user_id: str | None) -> str
                 "SELECT external_id FROM user_channel_identities WHERE user_account_id = ? AND channel = 'discord'", (owner_user_id,))
         return None if row is None else row["external_id"]
     except Exception:
+        log_fallback(logger, "The owner's Discord id could not be read; the platform starts without it.")
         return None
 
 

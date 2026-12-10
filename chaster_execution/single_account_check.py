@@ -43,6 +43,7 @@ from infrastructure.database import Transaction, apply_transition
 from infrastructure.outbox import DomainEvent, write_event
 from infrastructure.time_format import iso as _iso
 from infrastructure.time_format import parse_iso as _parse_iso
+from infrastructure.pass_errors import log_fallback
 
 logger = logging.getLogger("ai_coach_keyholder.chaster_execution.single_account_check")
 
@@ -161,6 +162,7 @@ class SingleAccountCheck:
         try:
             return bool(self._control.is_halted())
         except Exception:
+            log_fallback(logger, "The runtime halt could not be read; it counts as halted.")
             return True
 
     def _lock(self, lock_id: str) -> tuple[dict | None, str]:

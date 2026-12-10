@@ -8,11 +8,15 @@ local script (scripts/execution_control.py), never from Discord or a model.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from pathlib import Path
 
 from infrastructure.database import Database as CoreDatabase
 from infrastructure.time_format import iso as _iso
+from infrastructure.pass_errors import log_fallback
+
+logger = logging.getLogger("ai_coach_keyholder.chaster_execution.control")
 
 __all__ = ["ExecutionControl"]
 
@@ -28,6 +32,7 @@ class ExecutionControl:
                 row = tx.fetch_one("SELECT halted FROM execution_control WHERE id = 1")
             return True if row is None else bool(row["halted"])
         except Exception:
+            log_fallback(logger, "The runtime halt could not be read; it counts as halted.")
             return True
 
     def reason(self) -> str | None:

@@ -69,6 +69,7 @@ from chaster.token_manager import (
 )
 from goal_management.repository import GoalManager
 from infrastructure.database import Database as CoreDatabase
+from infrastructure.pass_errors import log_fallback
 from iron_contract.vacation import MAX_LEAD_DAYS as VACATION_MAX_LEAD_DAYS
 from iron_contract.vacation import MAX_VACATION_DAYS as VACATION_MAX_DAYS
 from lock_state.models import LockKnowledgeState, LockReportStatus
@@ -322,6 +323,8 @@ class ApplicationService:
                 read = self.duolingo.handle(user.id, tuple(incoming.images), incoming.received_at)
                 if read is not None:
                     return OutgoingMessage(text=read)
+            if incoming.images:
+                logger.info("A DM with %d picture(s) was neither a Sleep Score nor a Duolingo streak; only its text is handled.", len(incoming.images))
             confirmed = self._confirm_pending_forget(incoming.text, context)
             if confirmed is not None:
                 return confirmed
@@ -1207,6 +1210,7 @@ class ApplicationService:
         try:
             return self.held_lock_clock(at)
         except Exception:
+            log_fallback(logger, "A time could not be written in the wearer's own zone; the raw time is shown.")
             return str(at)
 
     def _read_chaster_outcome(self, ctx: RequestContext) -> ChasterToolOutcome | None:

@@ -659,7 +659,8 @@ def _cli_review(config, core, *, command: str, detail: str, now) -> None:
                              trust_domain=getattr(config, "honesty_trust_domain", None) or "honesty", now=now,
                              detail=f"An owner command cleared a consequence: {detail}", wearer_text="", facts=f"Owner CLI `{command}`: {detail}")
     except Exception:
-        pass
+        import logging
+        logging.getLogger("ai_coach_keyholder.cli").exception("The finding for Claude's review could not be raised for `%s` (%s).", command, detail)
 
 
 def run_claude_note(args, *, out, now) -> int:

@@ -25,6 +25,7 @@ never bakes the clamp in silently.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Sequence
@@ -43,6 +44,9 @@ from conversation_engine.models import (
     SituationalConstraints,
 )
 from conversation_engine.providers import ConversationContextProvider
+from infrastructure.pass_errors import log_fallback
+
+logger = logging.getLogger("ai_coach_keyholder.conversation_engine.context")
 
 __all__ = [
     "ProviderCallOutcome",
@@ -103,6 +107,7 @@ def assemble_context(
         try:
             fragment = provider.provide_context(subject_key=subject_key, now=now)
         except Exception as exc:  # noqa: BLE001 -- deliberately broad: this boundary's entire purpose
+            log_fallback(logger, f"The model answers without the '{provider.namespace}' facts: they could not be read.")
             outcomes.append(ProviderCallOutcome(namespace=provider.namespace, succeeded=False, error=str(exc)))
             continue
 

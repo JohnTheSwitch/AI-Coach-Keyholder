@@ -360,17 +360,20 @@ class DailyEvaluationTask:
         score = Decimal(str(min(1.0, max(0.0, state.score))))
         facts = self._facts(day)
         if self._paused_between is not None and self._paused_between(*self._bounds(day)):
+            self._log_facts(day, facts, "paused (vacation or no lock)")
             return self._record_paused(day, facts, score, now)
         # Owner, 2026-11-29 ("Streak kept, no token"): a day whose task came off for his plans is a paused day, unless something else went
         # wrong that day (a violation is never hidden by a date).
         if (self.plans_on is not None and self._plans_day(day)
                 and is_clean_day(violations=facts.violations, goals_assigned=facts.goals_assigned, goals_met=facts.goals_met,
                                  check_ins_due=facts.check_ins_due, check_ins_ok=facts.check_ins_ok)):
+            self._log_facts(day, facts, "paused (plans)")
             return self._record_paused(day, facts, score, now)
         clean = is_clean_day(
             violations=facts.violations, goals_assigned=facts.goals_assigned, goals_met=facts.goals_met,
             check_ins_due=facts.check_ins_due, check_ins_ok=facts.check_ins_ok,
         )
+        self._log_facts(day, facts, "clean" if clean else "not clean")
 
         def write(tx: Transaction, _s: object) -> bool:
             if tx.fetch_one("SELECT 1 FROM daily_evaluations WHERE user_id = ? AND local_date = ?", (self._user, day.isoformat())):
@@ -427,6 +430,12 @@ class DailyEvaluationTask:
             return True
 
         return bool(apply_transition(self._core, write=write))
+
+    @staticmethod
+    def _log_facts(day: date, facts: DayFacts, outcome: str) -> None:
+        """D155: what the day counted for, so a question like "where is my bonus?" is answered from the log. No Trust, no pool, no tokens."""
+        counted = {k: (str(v) if isinstance(v, Decimal) else v) for k, v in vars(facts).items() if v or k == "caged"}
+        decision("daily_evaluation", f"The day was evaluated: {outcome}.", local_date=day.isoformat(), counted=counted)
 
     def _plans_day(self, day: date) -> bool:
         try:

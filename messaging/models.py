@@ -10,6 +10,7 @@ never prints message metadata, and the message text is capped at construction ti
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Awaitable, Callable
@@ -17,6 +18,8 @@ from typing import Any, Awaitable, Callable
 __all__ = ["ChannelType", "UnifiedMessage", "MAX_CONTENT_CHARS"]
 
 MAX_CONTENT_CHARS = 4000
+
+logger = logging.getLogger("ai_coach_keyholder.messaging.models")
 
 
 class ChannelType(StrEnum):
@@ -49,4 +52,5 @@ class UnifiedMessage:
         try:
             return bool(await self._responder(text))
         except Exception:
+            logger.exception("A reply could not be sent on the channel the message came from.")
             return False

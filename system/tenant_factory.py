@@ -55,7 +55,7 @@ from task_runtime.repository import TaskRuntime
 from tenancy.registry import TenantError, TenantRegistry, resolve_db_path
 from trust_manager.domain_admin import ensure_domains_with_consent, named_trust_domains
 
-from infrastructure.pass_errors import log_pass_failure
+from infrastructure.pass_errors import log_fallback, log_pass_failure
 
 logger = logging.getLogger("ai_coach_keyholder.system.tenant_factory")
 
@@ -985,6 +985,7 @@ class TenantFactory:
             try:
                 earlier = [t for t in db.get_user_texts_since(now - timedelta(minutes=15)) if t != text][-3:]
             except Exception:
+                log_fallback(logger, "What they wrote just before could not be read; only this message counts as the reason.")
                 earlier = []
             return service.start(user_id, now, said="\n".join([*earlier, text]))
 

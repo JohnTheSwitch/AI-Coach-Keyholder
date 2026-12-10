@@ -9,11 +9,15 @@ The global kill switch and its combination with a tenant's own halt (v0.39 Phase
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Protocol
 
 from infrastructure.database import Database as CoreDatabase
 from infrastructure.time_format import iso as _iso
+from infrastructure.pass_errors import log_fallback
+
+logger = logging.getLogger("ai_coach_keyholder.tenancy.halt")
 
 __all__ = ["PlatformHalt", "CombinedHalt", "HaltSource"]
 
@@ -32,6 +36,7 @@ class PlatformHalt:
                 row = tx.fetch_one("SELECT halted FROM platform_halt WHERE id = 1")
             return True if row is None else bool(row["halted"])
         except Exception:
+            log_fallback(logger, "The platform halt could not be read; it counts as halted.")
             return True
 
     def reason(self) -> str | None:

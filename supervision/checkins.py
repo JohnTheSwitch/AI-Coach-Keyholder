@@ -63,7 +63,7 @@ from supervision.photo_check_ins import (
     photo_prompt,
 )
 
-from infrastructure.pass_errors import log_pass_failure
+from infrastructure.pass_errors import log_fallback, log_pass_failure
 
 logger = logging.getLogger("ai_coach_keyholder.supervision.checkins")
 
@@ -800,6 +800,7 @@ class CheckInService:
             try:
                 verdict = self._evaluate(row["prompt_text"] or "", row["response_text"] or "")
             except Exception:
+                log_fallback(logger, "A check-in answer could not be evaluated; it counts as not evaluated.")
                 verdict = Verdict.NOT_EVALUATED
             common = dict(verdict=verdict.value, rubric_version=RUBRIC_VERSION)
             if row["slot_index"] == RELEASE_SLOT and verdict is not Verdict.SUFFICIENT:      # submitting is what counts: it cannot fail

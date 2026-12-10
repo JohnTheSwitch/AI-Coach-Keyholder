@@ -41,6 +41,11 @@ _STYLES = {"primary": discord.ButtonStyle.primary, "secondary": discord.ButtonSt
            "success": discord.ButtonStyle.success, "danger": discord.ButtonStyle.danger}
 
 
+def _refused(button, interaction: discord.Interaction, why: str) -> None:
+    """D155: a press that did nothing is logged too."""
+    conversation_log("Button refused.", button=button.item.label, id=button.item.custom_id, discord_user=str(interaction.user.id), why=why)
+
+
 class ReviewConsentButton(discord.ui.DynamicItem[discord.ui.Button], template=REVIEW_CONSENT_TEMPLATE):
     def __init__(self, action: str, lock_id: str, *, label: str | None = None, style: str = "secondary") -> None:
         super().__init__(discord.ui.Button(label=label or action.capitalize(), style=_STYLES.get(style, discord.ButtonStyle.secondary),
@@ -55,10 +60,12 @@ class ReviewConsentButton(discord.ui.DynamicItem[discord.ui.Button], template=RE
     async def callback(self, interaction: discord.Interaction) -> None:
         facade = getattr(interaction.client, HANDLER_ATTRIBUTE, None)
         if facade is None:
+            _refused(self, interaction, "review consent is not wired")
             await interaction.response.send_message("Consent changes are not available right now; use the CLI on the bot's machine.",
                                                     ephemeral=True)
             return
         if not facade.is_owner_discord(str(interaction.user.id)):
+            _refused(self, interaction, "not the keyholder")
             await interaction.response.send_message("Only the keyholder can decide this.", ephemeral=True)
             return
         await interaction.response.defer()                     # reading Chaster (and a revert write) can take longer than 3 s
@@ -68,13 +75,13 @@ class ReviewConsentButton(discord.ui.DynamicItem[discord.ui.Button], template=RE
         except Exception:
             logger.exception("The consent button failed for lock %s.", self.lock_id)
             text = "Something went wrong; nothing may have been recorded. Please check with the CLI."
-        conversation_log("Button.", text, button=self.item.label, id=self.item.custom_id)
+        conversation_log("Button.", text, button=self.item.label, id=self.item.custom_id, discord_user=str(interaction.user.id))
         await interaction.followup.send(text)
         if interaction.message is not None:
             try:
                 await interaction.message.edit(view=None)        # one decision per prompt; ask again for a fresh overview
             except Exception:
-                logger.warning("Could not remove the consent buttons from the message.")
+                logger.warning("Could not remove the consent buttons from the message.", exc_info=True)
 
 
 class CoachButton(discord.ui.DynamicItem[discord.ui.Button], template=COACH_TEMPLATE):
@@ -91,6 +98,7 @@ class CoachButton(discord.ui.DynamicItem[discord.ui.Button], template=COACH_TEMP
     async def callback(self, interaction: discord.Interaction) -> None:
         facade = getattr(interaction.client, COACH_ATTRIBUTE, None)
         if facade is None:
+            _refused(self, interaction, "the coach is off")
             await interaction.response.send_message("The coach is switched off right now.", ephemeral=True)
             return
         await interaction.response.defer()
@@ -99,13 +107,13 @@ class CoachButton(discord.ui.DynamicItem[discord.ui.Button], template=COACH_TEMP
         except Exception:
             logger.exception("A coach button failed.")
             text = "Something went wrong; please try again."
-        conversation_log("Button.", text, button=self.item.label, id=self.item.custom_id)
+        conversation_log("Button.", text, button=self.item.label, id=self.item.custom_id, discord_user=str(interaction.user.id))
         await interaction.followup.send(text)
         if interaction.message is not None:
             try:
                 await interaction.message.edit(view=actions_view(remaining_actions(interaction.message, self.ident)))
             except Exception:
-                logger.warning("Could not update the coach buttons on the message.")
+                logger.warning("Could not update the coach buttons on the message.", exc_info=True)
 
 
 class DmActionButton(discord.ui.DynamicItem[discord.ui.Button], template=DM_ACTION_TEMPLATE):
@@ -124,6 +132,7 @@ class DmActionButton(discord.ui.DynamicItem[discord.ui.Button], template=DM_ACTI
     async def callback(self, interaction: discord.Interaction) -> None:
         facade = (getattr(interaction.client, DM_ACTIONS_ATTRIBUTE, None) or {}).get(self.scope)
         if facade is None:
+            _refused(self, interaction, "nothing is registered for it")
             await interaction.response.send_message("This isn't available right now.", ephemeral=True)
             return
         await interaction.response.defer()
@@ -131,10 +140,10 @@ class DmActionButton(discord.ui.DynamicItem[discord.ui.Button], template=DM_ACTI
             reply = await asyncio.to_thread(facade.press, discord_user_id=str(interaction.user.id), action=self.action, ident=self.ident)
         except Exception:
             logger.exception("A DM button failed (%s).", self.scope)
-            conversation_log("Button failed.", button=self.item.label, id=self.item.custom_id)
+            conversation_log("Button failed.", button=self.item.label, id=self.item.custom_id, discord_user=str(interaction.user.id))
             await interaction.followup.send("Something went wrong; please try again.")
             return
-        conversation_log("Button.", reply.text, button=self.item.label, id=self.item.custom_id,
+        conversation_log("Button.", reply.text, button=self.item.label, id=self.item.custom_id, discord_user=str(interaction.user.id),
                          buttons=[a.label for a in reply.actions] if reply.actions else None)
         view = actions_view(reply.actions) if reply.actions else None
         await interaction.followup.send(reply.text, **({"view": view} if view is not None else {}))
@@ -143,7 +152,7 @@ class DmActionButton(discord.ui.DynamicItem[discord.ui.Button], template=DM_ACTI
                 # D147 (live, 2026-12-08): cards sent together share one message; only the pressed card's buttons go away.
                 await interaction.message.edit(view=actions_view(remaining_actions(interaction.message, self.ident)))
             except Exception:
-                logger.warning("Could not remove the buttons from the message.")
+                logger.warning("Could not remove the buttons from the message.", exc_info=True)
 
 
 def remaining_actions(message: discord.Message, ident: str) -> tuple[ActionSpec, ...]:
@@ -173,5 +182,5 @@ def actions_view(actions: tuple[ActionSpec, ...] | list[ActionSpec]) -> discord.
                 view.add_item(factory(match, spec))
                 break
         else:
-            logger.warning("Dropping a button without a registered handler.")
+            logger.warning("Dropping a button without a registered handler: %s (%s).", spec.action_id, spec.label)
     return view if view.children else None

@@ -22,6 +22,10 @@ returns the lines to log.
 """
 
 from __future__ import annotations
+import logging
+from infrastructure.pass_errors import log_fallback
+
+logger = logging.getLogger("ai_coach_keyholder.system.single_account")
 
 __all__ = ["apply", "bot_lock_actions", "bot_extension_writes", "CHECK_COMMAND"]
 
@@ -34,6 +38,7 @@ def _connected_account(connections, user_id: str | None) -> str | None:
     try:
         conn = connections.get(user_id)
     except Exception:
+        log_fallback(logger, "The connected Chaster account could not be read; it counts as not connected.")
         return None
     return getattr(conn, "chaster_account_id", None) if conn is not None else None
 

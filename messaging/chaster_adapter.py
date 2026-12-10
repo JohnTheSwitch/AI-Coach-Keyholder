@@ -106,7 +106,8 @@ class ChasterMessagingAdapter(BaseMessagingAdapter):
             return self._tokens.call_with_token(self._bot_user_id, now=self._clock.now(),
                                                 operation=lambda token: upload(access_token=token, pictures=pictures))
         except Exception as exc:
-            logger.warning("A picture for Chaster chat could not be uploaded (%s); the text goes alone.", type(exc).__name__)
+            logger.warning("A picture for Chaster chat could not be uploaded (%s, status %s: %s); the text goes alone.", type(exc).__name__,
+                           getattr(exc, "status_code", None), str(exc)[:200])
             return None
 
     def _send_sync(self, conversation_id: str, content: str, pictures: tuple[bytes, ...] = ()) -> bool:
@@ -125,5 +126,5 @@ class ChasterMessagingAdapter(BaseMessagingAdapter):
                         access_token=token, conversation_id=conversation_id, message=c, **x))
             return True
         except Exception as exc:
-            logger.warning("Chaster delivery failed (%s).", type(exc).__name__)
+            logger.warning("Chaster delivery failed (%s, status %s: %s).", type(exc).__name__, getattr(exc, "status_code", None), str(exc)[:200])
             return False

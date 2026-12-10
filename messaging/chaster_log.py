@@ -21,9 +21,9 @@ __all__ = ["log_chaster_exchange"]
 
 def log_chaster_exchange(db, *, now: datetime, text: str, reply: str | None, conversation_id: str | None, message_id: str | None) -> None:
     channel = f"chaster:{conversation_id or '?'}"
+    from application.secret_text import KEPT_INSTEAD, looks_like_secret
+    kept = KEPT_INSTEAD if looks_like_secret(text) else (text or "")              # live, 2026-12-05: a pasted token was stored
     try:
-        from application.secret_text import KEPT_INSTEAD, looks_like_secret
-        kept = KEPT_INSTEAD if looks_like_secret(text) else (text or "")          # live, 2026-12-05: a pasted token was stored
         db.save_conversation_message(ConversationMessage(created_at=now, role=MessageRole.USER, content=kept,
                                                          discord_channel_id=channel, discord_message_id=str(message_id or "")))
         if reply:
@@ -31,9 +31,6 @@ def log_chaster_exchange(db, *, now: datetime, text: str, reply: str | None, con
                                                              discord_channel_id=channel, discord_message_id="", from_model=None))
     except Exception:
         logger.exception("A Chaster exchange could not be logged; the reply went out anyway.")
-    try:
-        conversation_log("In (Chaster).")
-        if reply:
-            conversation_log("Reply (Chaster).")
-    except Exception:
-        pass
+    # D155 (2026-12-10): the texts too, as the first paragraph always said; before, only "a message came" was written. Never raises.
+    conversation_log("In (Chaster).", kept)
+    conversation_log("Reply (Chaster)." if reply else "No reply (Chaster).", reply)

@@ -27,14 +27,15 @@ from infrastructure.time_format import iso as _iso
 
 logger = logging.getLogger("ai_coach_keyholder.audit_log")
 
-__all__ = ["record_operator_action", "record_downtime", "get_operator_actions", "get_downtime", "READ_ONLY_COMMANDS"]
+__all__ = ["clean_argv", "record_operator_action", "record_downtime", "get_operator_actions", "get_downtime", "READ_ONLY_COMMANDS"]
 
 # Commands that change nothing: not recorded (a `tamper-review` without --signal-id only lists, and is recorded as such anyway).
 READ_ONLY_COMMANDS = frozenset({"list-locks", "extension-config", "coach-status", "penalty-status", "patterns", "economy", "ai-ideas"})
 _SECRET_FLAGS = ("token", "password", "secret", "key")
 
 
-def _clean_argv(argv: list[str]) -> list[str]:
+def clean_argv(argv: list[str]) -> list[str]:
+    """The arguments with every secret replaced by ***, for the audit log and logs/cli.log."""
     out, hide = [], False
     for a in argv:
         if hide:
@@ -66,7 +67,7 @@ def record_operator_action(core: CoreDatabase, *, argv: list[str], exit_code: in
 
     def write(tx: Transaction, _s: object) -> None:
         tx.execute("INSERT INTO operator_actions (id, command, argv_json, exit_code, created_at) VALUES (?, ?, ?, ?, ?)",
-                   (ident, command, json.dumps(_clean_argv(argv)), int(exit_code), _iso(now)))
+                   (ident, command, json.dumps(clean_argv(argv)), int(exit_code), _iso(now)))
         write_event(tx, DomainEvent(event_type="audit_log.operator_action_recorded", source_module="audit_log", occurred_at=now,
                                     payload={"id": ident, "command": command, "exit_code": int(exit_code)}))
 

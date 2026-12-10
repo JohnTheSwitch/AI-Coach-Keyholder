@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Awaitable, Callable
 
@@ -46,6 +46,7 @@ from tenancy.models import WEARER_HALT_REASON, Tenant
 from tenancy.registry import TenantRegistry, resolve_db_path
 from tenancy.router import RouteKind, TenantRouter
 
+from infrastructure.decision_log import about_wearer, decision
 from infrastructure.pass_errors import log_pass_failure
 
 logger = logging.getLogger("ai_coach_keyholder.system.tenant_gateway")
@@ -139,6 +140,7 @@ class GatewayReply:
     # Owner, 2026-11-14: with multi-wearer on, every DM (the owner's too) comes through here, and buttons and follow-up cards were dropped.
     actions: tuple = ()
     followups: tuple = ()
+    wearer: str | None = None               # D155: the additional wearer's tenant id, for the log lines (None: the owner, or nobody's)
 
 
 def _reply(outgoing: OutgoingMessage, log_db) -> GatewayReply:
@@ -165,6 +167,11 @@ class TenantGateway:
 
     async def handle(self, incoming: IncomingMessage) -> GatewayReply:
         route = self._router.route_discord(incoming.external_user_id)
+        wearer = None if route.tenant is None or route.tenant.is_tenant_zero else route.tenant.id
+        with about_wearer(wearer):
+            return replace(await self._handle(incoming, route), wearer=wearer)
+
+    async def _handle(self, incoming: IncomingMessage, route) -> GatewayReply:
         command = (incoming.text or "").strip().lower()
         if route.kind is RouteKind.UNKNOWN:
             return GatewayReply(TEXTS["stranger"])
@@ -207,6 +214,8 @@ class TenantGateway:
 
     async def _invited(self, tenant: Tenant, command: str, incoming: IncomingMessage) -> GatewayReply:
         now = self._clock.now()
+        decision("join", "An invited person answered on Discord.", name=tenant.display_name,
+                 taken_as=command if command in ("accept", "decline") else "something else: the invitation is sent again")
         if command == "accept":
             accepted = self._registry.accept(discord_id=incoming.external_user_id, now=now)
             if accepted is None:
@@ -226,6 +235,10 @@ class TenantGateway:
         tenant = self._registry.get(tenant_id)
         if tenant is None or tenant.is_tenant_zero:
             return None
+        with about_wearer(tenant_id):
+            return await self._chaster_command(tenant, text)
+
+    async def _chaster_command(self, tenant: Tenant, text: str) -> str | None:
         command = (text or "").strip().lower()
         safety = await self._safety_command(tenant, command)
         if safety is not None:
@@ -266,12 +279,17 @@ class TenantGateway:
         if tenant is None or tenant.status.value != "invited":
             return ""
         command = (text or "").strip().lower().strip("`.! ")
+        # D155: what they wrote is not kept before they accept, only what it was taken for.
+        decision("join", "An invited person answered over Chaster.", tenant=tenant.id, name=tenant.display_name,
+                 taken_as=command if command in ("accept", "decline") else "something else: the invitation is sent again")
         now = self._clock.now()
         if command == "accept":
             accepted = self._registry.accept_chaster(chaster_account_id=account, now=now)
             if accepted is None:
+                logger.warning("The acceptance of %s over Chaster could not be recorded.", tenant.id)
                 return TEXTS["accept_failed"]
             runtime = await self._supervisor.get_or_build(accepted.id)
+            decision("join", "They joined over Chaster.", tenant=accepted.id, started=runtime is not None)
             if runtime is not None:
                 self._record_consent(Database(runtime.db_path, core=runtime.core), now, tenant.display_name)
             return TEXTS["accepted"]
@@ -435,6 +453,7 @@ class InvitationNotifier:
         self._registry = registry
         self._send = send
         self._clock = clock
+        self._failed: set[str] = set()       # logged once, not on every 30-second pass
 
     async def run_once(self) -> int:
         delivered = 0
@@ -446,6 +465,12 @@ class InvitationNotifier:
             except Exception:
                 logger.exception("Delivering an invitation failed.")
                 ok = False
+            if ok:
+                decision("join", "The invitation was sent by DM.", tenant=tenant.id, name=tenant.display_name)
+                self._failed.discard(tenant.id)
+            elif tenant.id not in self._failed:
+                decision("join", "The invitation could not be sent by DM; it is tried again on every pass.", tenant=tenant.id, name=tenant.display_name)
+                self._failed.add(tenant.id)
             if ok and self._registry.mark_invite_notified(tenant.id, now=self._clock.now()):
                 delivered += 1
         return delivered

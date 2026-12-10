@@ -20,6 +20,7 @@ import logging
 from system.tenant_factory import TenantFactory, TenantRuntime
 from tenancy.registry import TenantRegistry
 
+from infrastructure.decision_log import about_wearer
 from infrastructure.pass_errors import log_pass_failure
 
 logger = logging.getLogger("ai_coach_keyholder.system.tenant_loops")
@@ -100,7 +101,8 @@ class TenantLoopSupervisor:
             if runtime is not None:
                 return runtime
             try:
-                runtime = await asyncio.to_thread(self._factory.build, tenant_id)
+                with about_wearer(tenant_id):
+                    runtime = await asyncio.to_thread(self._factory.build, tenant_id)
             except Exception:
                 logger.exception("Tenant %s could not be started.", tenant_id)
                 return None
@@ -122,6 +124,10 @@ class TenantLoopSupervisor:
     # ------------------------------------------------------------------ internals
 
     async def _loop(self, runtime: TenantRuntime, offset: float) -> None:
+        with about_wearer(runtime.tenant_id):                            # D155: every line of this wearer's loop names them
+            await self._run_loop(runtime, offset)
+
+    async def _run_loop(self, runtime: TenantRuntime, offset: float) -> None:
         await asyncio.sleep(offset)
         while True:
             if not self._registry.is_managed(runtime.tenant_id):         # immediate disable: no further cycle for this tenant
@@ -174,5 +180,7 @@ class TenantLoopSupervisor:
             task.cancel()
             try:
                 await task
-            except (asyncio.CancelledError, Exception):
+            except asyncio.CancelledError:
                 pass
+            except Exception:
+                logger.exception("The loop of tenant %s had ended with an error.", tenant_id)

@@ -153,6 +153,9 @@ class SleepPhoto:
             except Exception:
                 logger.exception("A Sleep Score screenshot could not be read.")
                 return "I couldn't read that picture right now. Try again in a few minutes."
+            # D155: what the image model read, whatever is decided from it (his own app's numbers: never a Trust score).
+            decision("health_data", "A picture was read as a Sleep Score." if reading and reading.get("is_sleep_score") is True else "A picture was not read as a Sleep Score.",
+                     reading=None if reading is None else ", ".join(f"{k}: {v}" for k, v in reading.items()), local_date=today.isoformat())
             if not reading or reading.get("is_sleep_score") is not True:
                 continue
             score = reading.get("score")

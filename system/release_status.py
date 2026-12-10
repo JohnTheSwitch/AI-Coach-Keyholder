@@ -22,6 +22,7 @@ from typing import Callable
 from application.models import OutgoingMessage
 from infrastructure.text import plain_text
 from trust_manager.checkin_scoring import SUPERVISION_PHOTO_WEIGHT
+from infrastructure.pass_errors import log_fallback
 
 logger = logging.getLogger("ai_coach_keyholder.release_status")
 
@@ -105,6 +106,7 @@ class ReleaseStatus:
         try:
             return bool(self._photo_mode())
         except Exception:
+            log_fallback(logger, "Whether check-ins need a photo could not be read; the answer speaks of plain check-ins.")
             return False
 
     def _future(self, now: datetime, photos: bool = False) -> list[datetime]:

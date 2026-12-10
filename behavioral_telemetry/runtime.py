@@ -14,9 +14,13 @@ again after the bot's previous reply (`conversation_gap`). `forget` marks a user
 
 from __future__ import annotations
 
+import logging
 import itertools
 from collections import deque
 from datetime import datetime, timedelta
+from infrastructure.pass_errors import log_fallback
+
+logger = logging.getLogger("ai_coach_keyholder.behavioral_telemetry.runtime")
 
 __all__ = ["RuntimeTelemetryBuffer", "DEFAULT_MAXLEN", "MAX_TRACKED_SUBJECTS"]
 
@@ -44,6 +48,7 @@ class RuntimeTelemetryBuffer:
                 self._last_reply_at[subject_key] = at + timedelta(milliseconds=int(metrics.get("latency_ms") or 0))
             self._items.append((seq, subject_key, kind, dict(metrics), at))
         except Exception:
+            log_fallback(logger, "A telemetry sample was dropped.")
             pass
 
     def take(self, limit: int | None = None) -> list[tuple]:

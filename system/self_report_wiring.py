@@ -8,8 +8,12 @@ coming while locked, which is offered only while the wearer is locked (not durin
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Callable
+from infrastructure.pass_errors import log_fallback
+
+logger = logging.getLogger("ai_coach_keyholder.system.self_report_wiring")
 
 __all__ = ["make_self_reports", "offer_tonight_once"]
 
@@ -25,6 +29,7 @@ def make_self_reports(signals, *, hygiene_domain: str, routine_domain: str, rele
         try:
             return not released_now(now)
         except Exception:
+            log_fallback(logger, "Whether the lock is open could not be read; no card is offered for the confession.")
             return False                     # unknown: no card (it never counts by accident)
 
     def offer(user_id, text, now):

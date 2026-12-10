@@ -49,6 +49,7 @@ from trust_manager.models import (
     RepetitionEvidence,
 )
 from trust_manager.repository import TrustManager
+from infrastructure.pass_errors import log_fallback
 
 logger = logging.getLogger("ai_coach_keyholder.system.composition")
 
@@ -120,6 +121,7 @@ class RulesExecutionWiring:
         try:
             held = (self.supervision is not None and self.supervision.is_active()) or (self.penalty_hold is not None and self.penalty_hold.is_active())
         except Exception:
+            log_fallback(logger, "Whether the release is held could not be read; the model is told the requirements are not met.")
             held = True                                     # fail towards the claim that promises nothing
         return "requirements_not_met" if held else phase
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 
 from application.models import OutgoingMessage
+from infrastructure.decision_log import about_wearer
 from tenancy.router import RouteKind, TenantRouter
 
 logger = logging.getLogger("ai_coach_keyholder.system.tenant_dm_actions")
@@ -28,9 +29,12 @@ class _Routed:
 
     def press(self, *, discord_user_id: str, action: str, ident: str):
         facade = self._actions.facade_for(self._scope, discord_user_id)
+        wearer = self._actions.wearer_of(discord_user_id)
         if facade is None:
+            logger.warning("A button of a kind not available for this wearer was pressed (%s:%s, %s).", self._scope, action, wearer or "owner or unknown")
             return NOT_YET
-        return facade.press(discord_user_id=discord_user_id, action=action, ident=ident)
+        with about_wearer(wearer):
+            return facade.press(discord_user_id=discord_user_id, action=action, ident=ident)
 
 
 class TenantAwareActions(dict):
@@ -43,6 +47,11 @@ class TenantAwareActions(dict):
 
     def get(self, scope, default=None):
         return _Routed(scope, self)
+
+    def wearer_of(self, discord_user_id: str) -> str | None:
+        """The additional wearer's tenant id, for the log lines (D155); None for the owner or a stranger."""
+        tenant = self._router.route_discord(str(discord_user_id)).tenant
+        return None if tenant is None or tenant.is_tenant_zero else tenant.id
 
     def facade_for(self, scope: str, discord_user_id: str):
         route = self._router.route_discord(str(discord_user_id))

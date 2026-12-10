@@ -16,11 +16,15 @@ is UNCERTAIN without calling the model, so a safety message can never be penalis
 
 from __future__ import annotations
 
+import logging
 import json
 import re
 import unicodedata
 from enum import StrEnum
 from typing import Callable
+from infrastructure.pass_errors import log_fallback
+
+logger = logging.getLogger("ai_coach_keyholder.supervision.checkin_evaluator")
 
 __all__ = ["Verdict", "RUBRIC_VERSION", "RUBRIC_SYSTEM_PROMPT", "evaluate_check_in", "mentions_safety_issue"]
 
@@ -79,6 +83,7 @@ def evaluate_check_in(prompt_text: str, response_text: str, complete: Callable[[
         raw = complete(RUBRIC_SYSTEM_PROMPT, user_message)
         return _parse(raw)
     except Exception:
+        log_fallback(logger, "The model could not evaluate a check-in answer; it counts as not evaluated.")
         return Verdict.NOT_EVALUATED
 
 
@@ -91,6 +96,7 @@ def _parse(raw: object) -> Verdict:
     try:
         value = json.loads(match.group(0)).get("verdict")
     except Exception:
+        log_fallback(logger, "The model's verdict on a check-in answer was not readable; it counts as uncertain.")
         return Verdict.UNCERTAIN
     if value in (Verdict.SUFFICIENT.value, Verdict.INSUFFICIENT.value, Verdict.UNCERTAIN.value):
         return Verdict(value)

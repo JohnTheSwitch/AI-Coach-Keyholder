@@ -7,11 +7,15 @@ overlaps them. Asked again right before an Incident is registered, so an excuse 
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Callable
 
 from infrastructure.database import Database as CoreDatabase
 from infrastructure.time_format import iso as _iso
+from infrastructure.pass_errors import log_fallback
+
+logger = logging.getLogger("ai_coach_keyholder.infractions.excuses")
 
 __all__ = ["Excuses"]
 
@@ -37,4 +41,5 @@ class Excuses:
                 return "vacation"
             return None
         except Exception:
+            log_fallback(logger, "Whether an exemption, a vacation or an emergency covers it could not be read; it is not counted against them.")
             return "unreadable"

@@ -42,6 +42,14 @@ SEEN_RETENTION = timedelta(days=7)
 MAX_MESSAGE_AGE = timedelta(days=1)      # older messages are never answered (the seen list is pruned after 7 days)
 
 
+def _shape(message: dict) -> str:
+    """The field names of a message, and of what is inside its attachments: never a value (D155; Chaster's attachment format is unknown here)."""
+    def inner(value: object) -> str:
+        item = value[0] if isinstance(value, list) and value else value
+        return "(" + ", ".join(sorted(map(str, item))) + ")" if isinstance(item, dict) else f"({type(item).__name__})"
+    return ", ".join(sorted(f"{k}{inner(v)}" if "attach" in str(k).lower() else str(k) for k, v in message.items()))
+
+
 class ChasterConversationPoller:
     def __init__(
         self, db_path: str | Path, *, core: CoreDatabase | None = None, routes: MessageRouteRepository,
@@ -69,7 +77,8 @@ class ChasterConversationPoller:
             try:
                 out.extend(self._poll_conversation(user_id, conversation_id, now))
             except Exception as exc:
-                logger.warning("Polling a Chaster conversation failed (%s).", type(exc).__name__)
+                logger.warning("Polling a Chaster conversation failed (%s, status %s: %s).", type(exc).__name__,
+                               getattr(exc, "status_code", None), str(exc)[:200])
         self._prune(now)
         return out
 
@@ -87,10 +96,17 @@ class ChasterConversationPoller:
         fresh = [m for m in raw if isinstance(m.get("_id"), str) and m["_id"] not in seen]
         fresh.sort(key=lambda m: str(m.get("createdAt", "")))
         if armed_at is None:                                     # first poll: remember what is there, process nothing
+            logger.info("Started reading a Chaster conversation; %d earlier message(s) are left alone.", len(fresh))
             self._mark_seen(conversation_id, [m["_id"] for m in fresh], now)
             return []
 
-        eligible = [m for m in fresh if self._eligible(m, wearer_chaster_id, armed_at, now)]
+        eligible = []
+        for m in fresh:
+            why = self._refused(m, wearer_chaster_id, armed_at, now)
+            if why is None:
+                eligible.append(m)
+            elif m.get("user") == wearer_chaster_id:             # D155: something of theirs was not handled, and they got no answer
+                logger.warning("A Chaster message from the wearer was not handled: %s. Type %r, fields %s.", why, m.get("type"), _shape(m))
         accepted, dropped = eligible[:MAX_PER_POLL], eligible[MAX_PER_POLL:]
         if dropped:
             logger.warning("Dropped %d Chaster message(s) beyond the per-poll limit.", len(dropped))
@@ -102,17 +118,22 @@ class ChasterConversationPoller:
         return None if connection is None else connection.chaster_account_id
 
     @staticmethod
-    def _eligible(message: dict, wearer_chaster_id: str, armed_at: datetime, now: datetime) -> bool:
+    def _refused(message: dict, wearer_chaster_id: str, armed_at: datetime, now: datetime) -> str | None:
+        """Why this message is not processed, or None when it is."""
         text = message.get("message")
-        if message.get("type") != "message" or message.get("user") != wearer_chaster_id:
-            return False
+        if message.get("user") != wearer_chaster_id:
+            return "not from the wearer"
+        if message.get("type") != "message":
+            return "not an ordinary message"
         if not isinstance(text, str) or not text.strip():
-            return False
+            return "no text (a picture alone is not read over Chaster)"
         try:
             created = _parse_iso(str(message["createdAt"]))
-            return created >= armed_at and now - created <= MAX_MESSAGE_AGE
         except (KeyError, ValueError, TypeError):
-            return False                                          # no trustworthy timestamp: not processed
+            return "no trustworthy time"
+        if created < armed_at:
+            return "sent before this conversation was read"
+        return None if now - created <= MAX_MESSAGE_AGE else "too old"
 
     def _arm(self, user_id: str, conversation_id: str, now: datetime) -> datetime | None:
         """Returns the arming time, or None when this very call armed the conversation."""

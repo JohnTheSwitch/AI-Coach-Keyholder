@@ -17,6 +17,7 @@ from typing import Callable
 from application.models import ActionSpec, OutgoingMessage
 from infrastructure.database import Database as CoreDatabase
 from infrastructure.database import Transaction, apply_transition
+from infrastructure.decision_log import decision
 from infrastructure.outbox import DomainEvent, write_event
 from infrastructure.time_format import iso as _iso
 
@@ -69,10 +70,12 @@ class JoinRequests:
         try:
             self._invite(row["chaster_account_id"], row["username"], now)
         except Exception as exc:
-            logger.warning("Inviting over Chaster was refused (%s).", type(exc).__name__)
+            logger.warning("Inviting %s over Chaster was refused (%s: %s).", row["username"], type(exc).__name__, exc)
             return OutgoingMessage(text=f"Not invited: {exc}")
         self._decide(ident, "approved", now)
         sent = self._send(row["conversation_id"], self._invitation(row["username"]))
+        decision("join", "Approved: the invitation was sent over Chaster." if sent else "Approved, but the invitation could not be sent over Chaster; "
+                 "it goes out when they write next.", name=row["username"], join_request_id=ident)
         return OutgoingMessage(text=f"Invited {row['username']}. The invitation is in their Chaster conversation; they must reply `accept` there."
                                if sent else f"Invited {row['username']}, but the invitation could not be sent on Chaster yet; it is sent again "
                                "when they write next.")

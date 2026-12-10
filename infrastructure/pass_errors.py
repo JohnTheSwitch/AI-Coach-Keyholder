@@ -6,14 +6,25 @@ traceback twice in one evening, beside real defects. A passing network problem (
 the exception's chain) is now one WARNING line naming its type; anything else keeps the full traceback at ERROR, as before.
 
 Only the log level and length change: the loop still continues and retries exactly as it did.
+
+`log_fallback` (D155, owner 2026-12-10: "Make sure that everything has sufficient logs for you to know what happened") is for an `except` that
+answers with a safe default, such as "halted" or "no exemption". Those said nothing, so the default looked like the truth. The first failure
+is logged in full, then at most one an hour for the same message, with how many were left out: some of these run every few seconds.
+`tests/infrastructure/test_no_silent_errors.py` fails for a broad `except` that neither logs nor raises.
 """
 
 from __future__ import annotations
 
 import logging
 import sys
+import threading
+import time
 
-__all__ = ["log_pass_failure", "network_problem"]
+__all__ = ["log_pass_failure", "log_fallback", "network_problem"]
+
+FALLBACK_EVERY_SECONDS = 3600.0
+_fallbacks: dict[tuple[str, str], tuple[float, int]] = {}
+_fallbacks_lock = threading.Lock()
 
 
 def _network_types() -> tuple[type[BaseException], ...]:
@@ -41,6 +52,21 @@ def network_problem(exc: BaseException | None) -> BaseException | None:
             return exc
         exc = exc.__cause__ or exc.__context__
     return None
+
+
+def log_fallback(logger: logging.Logger, message: str, *args: object) -> None:
+    """Call inside `except` before returning the safe default. Never raises."""
+    try:
+        key, now = (logger.name, message), time.monotonic()
+        with _fallbacks_lock:
+            last, left_out = _fallbacks.get(key, (None, 0))
+            if last is not None and now - last < FALLBACK_EVERY_SECONDS:
+                _fallbacks[key] = (last, left_out + 1)
+                return
+            _fallbacks[key] = (now, 0)
+        log_pass_failure(logger, message + (f" ({left_out} more since the last line)" if left_out else ""), *args)
+    except Exception:  # pragma: no cover - a log line never changes the fallback
+        pass
 
 
 def log_pass_failure(logger: logging.Logger, message: str, *args: object) -> None:

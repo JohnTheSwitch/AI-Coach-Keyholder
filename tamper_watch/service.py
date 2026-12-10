@@ -35,6 +35,7 @@ from infrastructure.database import Database as CoreDatabase
 from infrastructure.database import Transaction, apply_transition
 from infrastructure.decision_log import decision
 from infrastructure.time_format import iso as _iso
+from infrastructure.pass_errors import log_fallback
 
 logger = logging.getLogger("ai_coach_keyholder.tamper_watch")
 
@@ -56,6 +57,7 @@ def _git(repo: Path, *args: str) -> str | None:
     try:
         out = subprocess.run(["git", *args], cwd=str(repo), capture_output=True, text=True, timeout=15, check=False)
     except Exception:
+        log_fallback(logger, "git could not be run; this tamper check sees nothing on this pass.")
         return None
     return out.stdout if out.returncode == 0 else None
 

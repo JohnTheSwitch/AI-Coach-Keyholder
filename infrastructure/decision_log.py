@@ -12,7 +12,13 @@ Plain-text files in the log folder, next to bot.log:
   - `conversation.log` (owner, 2026-11-23, the transparency request of 2026-11-10): every DM he sends, every reply, every message the bot
     sends on its own (delivered or failed) and every button he presses, with the button's answer;
   - `toy.log` (owner, 2026-11-23): every session the bot runs on the Deep Diver, and every command it sends to the toy (level, off, pause,
-    continue, stop), so what the toy did can be followed second by second.
+    continue, stop), so what the toy did can be followed second by second;
+  - `cli.log` (owner, 2026-12-10, D155): every owner command with its arguments (secrets as ***), its exit code, and its warnings and errors.
+
+D155 (owner, 2026-12-10: "Make sure that everything has sufficient logs for you to know what happened"): a line written while the bot works
+for an additional wearer names that wearer's tenant (`about_wearer`, `WearerTag`), in bot.log and in every file here; the owner's lines have
+no tag. The CLI is another process: `install_cli_files` appends to the same files, one open and close per line, so it never holds a file the
+bot wants to rotate.
 
 Trust scores are never written: a key containing "score" is replaced by "[hidden]".
 Writing a line never raises; a broken log never stops a decision.
@@ -20,19 +26,22 @@ Writing a line never raises; a broken log never stops a decision.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import json
 import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
-__all__ = ["decision", "release_decision", "log_event", "model_call", "toy_log", "conversation_log", "install_decision_files", "system_version", "log_system_version", "DECISIONS_LOGGER", "RELEASE_LOGGER", "MODEL_LOGGER", "TOY_LOGGER", "CONVERSATION_LOGGER"]
+__all__ = ["about_wearer", "current_wearer", "WearerTag", "install_cli_files", "CLI_LOGGER", "decision", "release_decision", "log_event", "model_call", "toy_log", "conversation_log", "install_decision_files", "system_version", "log_system_version", "DECISIONS_LOGGER", "RELEASE_LOGGER", "MODEL_LOGGER", "TOY_LOGGER", "CONVERSATION_LOGGER"]
 
 DECISIONS_LOGGER = "ai_coach_keyholder.decisions"
 RELEASE_LOGGER = "ai_coach_keyholder.decisions.release"
 MODEL_LOGGER = "ai_coach_keyholder.model_calls"
 TOY_LOGGER = "ai_coach_keyholder.toy_commands"
 CONVERSATION_LOGGER = "ai_coach_keyholder.conversation"
+CLI_LOGGER = "ai_coach_keyholder.cli"
 _MAX_BYTES = 5 * 1024 * 1024
 _BACKUPS = 5
 
@@ -44,6 +53,32 @@ _toy = logging.getLogger(TOY_LOGGER)
 _toy.propagate = False              # a command every half second: toy.log only, never into bot.log
 _conversation = logging.getLogger(CONVERSATION_LOGGER)
 _conversation.propagate = False     # whole messages: conversation.log only
+
+
+_wearer: contextvars.ContextVar[str | None] = contextvars.ContextVar("wearer", default=None)
+
+
+@contextlib.contextmanager
+def about_wearer(tenant_id: str | None) -> Iterator[None]:
+    """Every log line written inside names this wearer's tenant; None (the owner) means no tag. Follows `await` and `asyncio.to_thread`."""
+    token = _wearer.set(tenant_id)
+    try:
+        yield
+    finally:
+        _wearer.reset(token)
+
+
+def current_wearer() -> str | None:
+    return _wearer.get()
+
+
+class WearerTag(logging.Filter):
+    """On a handler: gives each record `%(wearer)s`, "[tenant_...] " or nothing."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        wearer = _wearer.get()
+        record.wearer = f"[{wearer}] " if wearer else ""
+        return True
 
 
 def _clean(value: Any, key: str = "") -> Any:
@@ -146,16 +181,59 @@ def install_decision_files(log_dir: str | Path) -> None:
     """Attaches the rotating files. Idempotent. Decision lines still reach the main log as well; model exchanges do not."""
     folder = Path(log_dir)
     folder.mkdir(parents=True, exist_ok=True)
-    fmt = logging.Formatter("%(asctime)s %(message)s")
-    for logger, name in ((_decisions, "decisions.log"), (_release, "release.log"), (_model, "model.log"), (_toy, "toy.log"), (_conversation, "conversation.log")):
+    fmt = logging.Formatter("%(asctime)s %(wearer)s%(message)s")
+    for logger, name in _FILES:
         path = str((folder / name).resolve())
         if any(isinstance(h, RotatingFileHandler) and getattr(h, "baseFilename", None) == path for h in logger.handlers):
             continue
         handler = RotatingFileHandler(path, maxBytes=_MAX_BYTES, backupCount=_BACKUPS, encoding="utf-8")
         handler.setFormatter(fmt)
         handler.setLevel(logging.INFO)
+        handler.addFilter(WearerTag())
         logger.addHandler(handler)
         logger.setLevel(logging.INFO)
+
+
+class _AppendEachLine(logging.Handler):
+    """Opens, appends and closes for every record: the bot owns and rotates these files, another process must never keep one open."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(logging.INFO)
+        self.path = path
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            with open(self.path, "a", encoding="utf-8") as f:
+                f.write(self.format(record) + chr(10))
+        except Exception:  # pragma: no cover - a log line never stops a command
+            self.handleError(record)
+
+
+def install_cli_files(log_dir: str | Path) -> None:
+    """D155: what an owner command decides or sends reaches the same files as the bot's lines (before, a CLI process wrote nothing at all), marked
+    `(cli)`; everything from INFO up also goes to cli.log. Warnings still reach the console. Idempotent."""
+    folder = Path(log_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    top = logging.getLogger("ai_coach_keyholder")
+    if any(isinstance(h, _AppendEachLine) for h in top.handlers):
+        return
+    for logger, name in _FILES:
+        handler = _AppendEachLine(folder / name)
+        handler.setFormatter(logging.Formatter("%(asctime)s (cli) %(wearer)s%(message)s"))
+        handler.addFilter(WearerTag())
+        logger.addHandler(handler)
+        logger.setLevel(logging.INFO)
+    handler = _AppendEachLine(folder / "cli.log")
+    handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(wearer)s%(name)s: %(message)s"))
+    handler.addFilter(WearerTag())
+    console = logging.StreamHandler()                # without a handler of ours, Python prints warnings itself; with one, it no longer does
+    console.setLevel(logging.WARNING)
+    top.addHandler(handler)
+    top.addHandler(console)
+    top.setLevel(logging.INFO)
+
+
+_FILES = ((_decisions, "decisions.log"), (_release, "release.log"), (_model, "model.log"), (_toy, "toy.log"), (_conversation, "conversation.log"))
 
 
 def system_version(repo: str | Path) -> dict[str, Any]:

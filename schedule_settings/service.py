@@ -28,6 +28,7 @@ from infrastructure.database import Database as CoreDatabase
 from infrastructure.database import Transaction, apply_transition
 from infrastructure.decision_log import decision
 from infrastructure.outbox import DomainEvent, write_event
+from infrastructure.pass_errors import log_fallback
 from infrastructure.time_format import iso as _iso
 
 logger = logging.getLogger("ai_coach_keyholder.schedule_settings")
@@ -126,7 +127,9 @@ def _read(db_path: str, query: str = "SELECT weekday, work_end FROM schedule_wor
             rows = conn.execute(query).fetchall()
         finally:
             conn.close()
-    except Exception:
+    except Exception as exc:
+        if Path(db_path).exists() and "no such table" not in str(exc):
+            log_fallback(logger, "The stored work ends could not be read; the usual end of work is used.")
         return {}                                   # no database or table yet: WORKDAY_END everywhere
     out: dict[int, time] = {}
     for weekday, end in rows:
@@ -168,7 +171,9 @@ def _read_week(db_path: str, kind: str) -> frozenset[int]:
             rows = conn.execute("SELECT weekday FROM schedule_week_days WHERE kind = ? AND is_on = 1", (kind,)).fetchall()
         finally:
             conn.close()
-    except Exception:
+    except Exception as exc:
+        if Path(db_path).exists() and "no such table" not in str(exc):
+            log_fallback(logger, "The stored week days could not be read; none are used.")
         return frozenset()                          # no database or table yet: no such days
     return frozenset(int(r[0]) for r in rows if 0 <= int(r[0]) <= 6)
 

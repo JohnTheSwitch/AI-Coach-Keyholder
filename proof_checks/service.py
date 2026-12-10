@@ -42,6 +42,7 @@ from infrastructure.time_format import parse_iso as _parse_iso
 from notifications.queue import enqueue_in_transaction
 from supervision.checkin_evaluator import mentions_safety_issue
 from supervision.models import TrustLevel, trust_level
+from infrastructure.pass_errors import log_fallback
 
 logger = logging.getLogger("ai_coach_keyholder.proof_checks")
 
@@ -239,6 +240,7 @@ class ProofChecks:
         try:
             entry = self._chaster.task_entry(row["lock_id"], row["task_id"])
         except Exception:
+            log_fallback(logger, "A spot check's task could not be read from Chaster; it is read again on the next pass.")
             since = _parse_iso(row["unknown_since"]) if row["unknown_since"] else now
             if not row["unknown_since"]:
                 self._update(row["id"], unknown_since=_iso(now))

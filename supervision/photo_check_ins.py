@@ -16,6 +16,7 @@ that the wearer was at their phone; a picture with Chaster's code shows the lock
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -25,6 +26,9 @@ from infrastructure.database import Transaction, apply_transition
 from infrastructure.outbox import DomainEvent, write_event
 from infrastructure.time_format import iso as _iso
 from supervision.models import TrustLevel
+from infrastructure.pass_errors import log_fallback
+
+logger = logging.getLogger("ai_coach_keyholder.supervision.photo_check_ins")
 
 __all__ = ["PHOTO_CHECK_INS_PER_WEEK", "PHOTO_RESPONSE_TIMEOUT", "PHOTO_UNKNOWN_LIMIT", "PHOTO_POLL", "PHOTO_SLOT", "PHOTO_CLOCK_SKEW",
            "PhotoCheckInConsent", "PhotoCheckInSwitch", "photo_prompt", "PHOTO_RECEIVED"]
@@ -56,6 +60,7 @@ class PhotoCheckInConsent:
             with self._core.transaction() as tx:
                 row = tx.fetch_one("SELECT consented_at, revoked_at FROM photo_check_in_consent WHERE user_id = ?", (user_id,))
         except Exception:
+            log_fallback(logger, "The photo check-in consent could not be read; it counts as off.")
             return False
         return row is not None and row["consented_at"] is not None and row["revoked_at"] is None
 

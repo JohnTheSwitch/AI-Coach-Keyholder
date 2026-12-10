@@ -73,6 +73,7 @@ WORKING_MEMORY_MAX_AGE = timedelta(hours=36)
 WARMUP_ATTEMPTS = 40                       # 40 x 30 s: Ollama has 20 minutes to come up after a start
 WARMUP_PAUSE_SECONDS = 30.0
 from infrastructure.database import Database as CoreDatabase
+from infrastructure.decision_log import about_wearer, conversation_log
 from bot.checkin_sender import DiscordCheckInSender
 from conversation_engine.context_providers.release_phase_provider import ReleasePhaseContextProvider
 from conversation_engine.model_types import ModelGenerationRequest, ModelMessage, ModelMessageRole
@@ -399,41 +400,72 @@ class CoachKeyholderBot(discord.Client):
     async def _replay_missed_dms(self) -> None:
         """Discord never redelivers a DM sent while the bot was offline. Everything a known user sent after the last message this bot handled
         is handled now, oldest first, at the time it was SENT (a check-in answer before its deadline still counts)."""
-        replayed, holding = 0, False
+        replayed, holding, accounts = 0, False, []
         try:
             await self._replay_lock.acquire()
             holding = True
-            if self.gateway is None:
-                last = await asyncio.to_thread(self._last_handled_message_id)
-                if last is not None:
-                    since = self.clock.now() - REPLAY_MAX_AGE
-                    from messaging.discord_adapter import dm_history_channel
-                    for external_id in await asyncio.to_thread(self._known_discord_ids):
-                        try:                                            # one unknown or closed account never stops the others
-                            channel = await dm_history_channel(self, int(external_id))
-                            async for message in channel.history(after=discord.Object(id=last), oldest_first=True, limit=REPLAY_MAX_MESSAGES):
-                                if (message.author == self.user or message.created_at < since or not (message.content or "").strip()
-                                        or message.id in self._handled_ids):
-                                    continue
-                                await self._handle_dm(message, received_at=message.created_at, late=True)
-                                replayed += 1
-                        except Exception as exc:
-                            # Bug fix 2026-11-16: a leftover test identity ("123", 2026-10-03) logged this on every restart. An account Discord
-                            # does not know has nothing to read; only other failures are worth the log.
-                            (logger.debug if type(exc).__name__ == "NotFound" else logger.info)(
-                                "No missed messages could be read for one account (%s).", type(exc).__name__)
+            # Live, 2026-12-10: with multi-wearer on this was skipped altogether, and a message with only a picture (a Sleep Score or Duolingo
+            # screenshot) was never caught up on either path.
+            since = self.clock.now() - REPLAY_MAX_AGE
+            from messaging.discord_adapter import dm_history_channel
+            accounts = await asyncio.to_thread(self._replay_accounts)
+            for external_id, last in accounts:
+                try:                                                    # one unknown or closed account never stops the others
+                    channel = await dm_history_channel(self, int(external_id))
+                    async for message in channel.history(after=discord.Object(id=last), oldest_first=True, limit=REPLAY_MAX_MESSAGES):
+                        if (message.author == self.user or message.created_at < since or message.id in self._handled_ids
+                                or not ((message.content or "").strip() or _has_picture(message))):
+                            continue
+                        if self.gateway is not None:
+                            await self._on_message_via_gateway(message, received_at=message.created_at, late=True)
+                        else:
+                            await self._handle_dm(message, received_at=message.created_at, late=True)
+                        replayed += 1
+                except Exception as exc:
+                    # Bug fix 2026-11-16: a leftover test identity ("123", 2026-10-03) logged this on every restart. An account Discord
+                    # does not know has nothing to read; only other failures are worth the log.
+                    (logger.debug if type(exc).__name__ == "NotFound" else logger.info)(
+                        "No missed messages could be read for one account (%s).", type(exc).__name__)
         except Exception:
             logger.exception("Catching up on messages sent while offline failed; carrying on.")
         finally:
             if holding:
                 self._replay_lock.release()
-            if replayed:
-                logger.info("Caught up on %d message(s) sent while the bot was offline.", replayed)
+            # D155: always said, also for none: on 2026-12-10 no line at all was the only sign that nothing had been read.
+            logger.info("Caught up on %d message(s) sent while the bot was offline (%d account(s) read%s).", replayed, len(accounts),
+                        ", through the tenant gateway" if self.gateway is not None else "")
             if self._caught_up is not None:
                 self._caught_up.set()
 
-    def _last_handled_message_id(self) -> int | None:
-        with self.application_service._core.transaction() as tx:
+    def _replay_accounts(self) -> list[tuple[str, int]]:
+        """(Discord id, the last message of theirs that was handled) for everyone to catch up with. With multi-wearer on, each wearer's last
+        message is read from their own database; someone invited or without a handled message yet has nothing to catch up on."""
+        if self.gateway is None:
+            last = self._last_handled_message_id()
+            return [] if last is None else [(external_id, last) for external_id in self._known_discord_ids()]
+        from infrastructure.database import Database as TenantCore
+        from tenancy.registry import resolve_db_path
+        found = []
+        for tenant in self.platform.registry.list_tenants():
+            if not tenant.discord_id or (not tenant.is_tenant_zero and tenant.status.value == "invited"):
+                continue
+            try:
+                core = None                                             # the owner: the main database
+                if not tenant.is_tenant_zero:
+                    path = resolve_db_path(tenant, self.platform.tenant_dir)
+                    if not path.exists():
+                        continue
+                    core = TenantCore(path)
+                last = self._last_handled_message_id(core)
+            except Exception:
+                logger.exception("One wearer's last handled message could not be read; nothing is caught up for them.")
+                continue
+            if last is not None:
+                found.append((tenant.discord_id, last))
+        return found
+
+    def _last_handled_message_id(self, core=None) -> int | None:
+        with (core or self.application_service._core).transaction() as tx:
             rows = tx.fetch_all("SELECT discord_message_id FROM conversation_messages WHERE role = 'user' AND discord_message_id IS NOT NULL "
                                 "ORDER BY created_at DESC LIMIT 20")
         ids = [int(r["discord_message_id"]) for r in rows if str(r["discord_message_id"]).isdigit()]
@@ -496,8 +528,7 @@ class CoachKeyholderBot(discord.Client):
             # a worker thread -- never on this event loop. Database is
             # safe to call concurrently from multiple threads now (see
             # infrastructure/database.py's own thread-local guard).
-            from infrastructure.decision_log import conversation_log
-            conversation_log("In.", kept, late=late or None)
+            conversation_log("In.", kept, late=late or None, **_picture_details(message, incoming.images))
             outgoing = await asyncio.to_thread(self.application_service.handle_message, incoming)
             reply_text = outgoing.text
             from_model = bool(getattr(outgoing, "from_model", False))     # restored after a restart only when the model wrote it
@@ -551,12 +582,16 @@ class CoachKeyholderBot(discord.Client):
             except Exception:
                 logger.exception("Failed to send a follow-up card to user_id=%s.", message.author.id)
                 break
+            conversation_log("Card.", followup.text, buttons=[a.label for a in followup.actions] if followup.actions else None)
             self._log_message_best_effort(self.clock.now(), MessageRole.ASSISTANT, followup.text, message.channel.id, extra_sent.id)
 
-    async def _on_message_via_gateway(self, message: discord.Message) -> None:
+    async def _on_message_via_gateway(self, message: discord.Message, *, received_at=None, late: bool = False) -> None:
         """Multi-wearer path (Phase E3): the gateway picks the tenant; the exchange is stored only in THAT tenant's database
-        (never for strangers or invitees)."""
-        now = self.clock.now()
+        (never for strangers or invitees). `late`: sent while the bot was offline, handled at the time it was sent (2026-12-10)."""
+        if message.id in self._handled_ids:
+            return
+        self._handled_ids.append(message.id)
+        now = received_at or self.clock.now()
         # D151: the pictures too (the Sleep Score and Duolingo screenshots of the owner and of every wearer); before, this path dropped them,
         # so turning multi-wearer on would have stopped his screenshots being read.
         incoming = IncomingMessage(channel="discord", external_user_id=str(message.author.id), text=message.content,
@@ -566,13 +601,25 @@ class CoachKeyholderBot(discord.Client):
         except Exception:
             logger.exception("The tenant gateway failed for a DM.")
             reply = None
+        with about_wearer(getattr(reply, "wearer", None)):
+            await self._answer_via_gateway(message, incoming, reply, now=now, late=late)
+
+    async def _answer_via_gateway(self, message: discord.Message, incoming: IncomingMessage, reply, *, now, late: bool) -> None:
         text = reply.text if reply is not None else "Something went wrong handling that. It's been logged."
+        if late:
+            text = f"*(You sent this while I was offline: {discord.utils.format_dt(message.created_at, 't')}.)*\n{text}"
         embed = _build_discord_embed(reply.embed) if reply is not None and reply.embed is not None else None
         log_db = reply.log_db if reply is not None else None
         if log_db is not None:
             from application.secret_text import KEPT_INSTEAD, looks_like_secret
             kept = KEPT_INSTEAD if looks_like_secret(message.content) else message.content
             self._log_message_best_effort(now, MessageRole.USER, kept, message.channel.id, message.id, db=log_db)
+            # D155: this path wrote nothing to conversation.log, so with multi-wearer on no DM was in it (the owner's neither).
+            conversation_log("In.", kept, late=late or None, **_picture_details(message, incoming.images))
+        else:
+            conversation_log("In, from someone who is not a wearer (or the handling failed); the text is not kept.", late=late or None)
+        conversation_log("Reply.", text, written_by="model" if getattr(reply, "from_model", False) else "code",
+                         buttons=[a.label for a in getattr(reply, "actions", ()) or ()] or None)
         actions = tuple(getattr(reply, "actions", ()) or ()) if reply is not None else ()
         view = actions_view(actions) if actions else None
         extra = {"view": view} if view is not None else {}
@@ -592,6 +639,7 @@ class CoachKeyholderBot(discord.Client):
             except Exception:
                 logger.exception("Failed to send a follow-up card through the tenant gateway.")
                 break
+            conversation_log("Card.", followup.text, buttons=[a.label for a in followup.actions] if followup.actions else None)
             if log_db is not None:
                 self._log_message_best_effort(self.clock.now(), MessageRole.ASSISTANT, followup.text, message.channel.id, extra_sent.id, db=log_db)
 
@@ -610,6 +658,20 @@ class CoachKeyholderBot(discord.Client):
 
 
 MAX_DM_IMAGES, MAX_DM_IMAGE_BYTES = 2, 10 * 1024 * 1024
+
+
+def _picture_details(message, images: tuple[bytes, ...]) -> dict:
+    """For conversation.log: how many files came with the message and how many pictures were read from them (a file of another kind, one over
+    10 MB or one that could not be downloaded is not read)."""
+    attachments = getattr(message, "attachments", None)
+    sent = len(attachments) if isinstance(attachments, (list, tuple)) else 0
+    return {"files_sent": sent, "pictures_read": len(images)} if sent else {}
+
+
+def _has_picture(message) -> bool:
+    attachments = getattr(message, "attachments", None)
+    return isinstance(attachments, (list, tuple)) and any(
+        str(getattr(a, "content_type", "") or "").startswith("image/") for a in attachments)
 
 
 async def _dm_images(message) -> tuple[bytes, ...]:
@@ -679,8 +741,11 @@ def build_bot(config: Config, db: Database, clock: Clock, application_service: A
 def main() -> None:
     logging.basicConfig(
         level=logging.INFO,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        format="%(asctime)s [%(levelname)s] %(wearer)s%(name)s: %(message)s",
     )
+    from infrastructure.decision_log import WearerTag
+    for handler in logging.getLogger().handlers:             # D155: a line about an additional wearer names their tenant
+        handler.addFilter(WearerTag())
 
     try:
         config = Config.load()
@@ -1001,6 +1066,7 @@ def main() -> None:
                 # Live, 2026-12-01: only when this message has no reason of its own (a confession 8 minutes earlier became the "reason").
                 earlier = [] if gives_own_reason(text) else [t for t in db.get_user_texts_since(now - timedelta(minutes=15)) if t != text][-3:]
             except Exception:
+                logger.exception("What he wrote just before could not be read; only this message counts as the reason.")
                 earlier = []
             return exemption_dm.service.start(user_id, now, said="\n".join([*earlier, text]))
     application_service = ApplicationService(

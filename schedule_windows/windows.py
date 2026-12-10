@@ -27,6 +27,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from enum import StrEnum
 from functools import lru_cache
 from zoneinfo import ZoneInfo
+from infrastructure.pass_errors import log_fallback
 
 __all__ = ["WindowKind", "WindowConfig", "parse_hhmm", "classify", "discretionary_interval", "is_non_working_day"]
 
@@ -77,6 +78,7 @@ class WindowConfig:
             try:
                 own = self.quiet_ends.get(d.weekday())
             except Exception:
+                log_fallback(logger, "The weekend wake time could not be read; the usual end of quiet hours is used.")
                 own = None
             if own is not None and self.quiet_end < own <= time(12, 0) and own < self.quiet_start:
                 return own
@@ -88,6 +90,7 @@ class WindowConfig:
             try:
                 own = self.work_ends.get(d.weekday())
             except Exception:
+                log_fallback(logger, "The day's own end of work could not be read; the usual one is used.")
                 own = None
             if own is not None and self.work_start < own < self.quiet_start:
                 return own

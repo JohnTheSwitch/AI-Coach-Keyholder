@@ -301,6 +301,26 @@ event after it was published, so a rolled-back event never appears. `decision()`
 modules that decide (the release engine and tick, the detector judge). A key containing "score" is written as `[hidden]`. A failing log never
 stops a decision.
 
+## Where to look (D155, owner 2026-12-10: "Make sure that everything has sufficient logs for you to know what happened")
+
+| Question | File |
+|---|---|
+| What did they send, what was answered, which button was pressed (or refused), how many pictures came and were read | `conversation.log` |
+| What was decided and why: findings, reviews, exemptions, what a screenshot was read as, what a day counted for, who joined | `decisions.log` |
+| Release decisions (holds the secret time) | `release.log` |
+| What the model was given and what it answered | `model.log` |
+| Which owner command ran, with its arguments, exit code and warnings | `cli.log`; its decisions also in `decisions.log`, marked `(cli)` |
+| Errors, failed reads, loops, what was caught up after downtime | `bot.log` |
+
+- **Whose line it is:** inside `about_wearer(tenant_id)` every line, in every file, starts with `[tenant_...]`. Set for a wearer's loop, their
+  messages, their buttons and the building of their runtime; it follows `await` and `asyncio.to_thread`. The owner's lines have no tag.
+- **The CLI** is another process. `install_cli_files` opens, appends and closes for every line, so the bot can rotate its files at any moment.
+- **What is not written:** a Trust score, the token pool, a secret argument (`***`), a pasted password or token, the text of someone who is not
+  a wearer (or has not accepted yet), the content of a Chaster message that could not be handled (only its field names).
+- **No silent default:** an `except` that answers with a safe default calls `log_fallback` (`pass_errors.py`): the first failure in full, then at
+  most one line an hour. `tests/infrastructure/test_no_silent_errors.py` fails for a broad `except` that neither logs, raises nor passes the
+  error on; its few exceptions are listed there with the reason.
+
 ## The version in every log (owner, 2026-11-12)
 
 At start the bot writes one "System started." line to bot.log, decisions.log, release.log and model.log: the git commit (12 characters), its date

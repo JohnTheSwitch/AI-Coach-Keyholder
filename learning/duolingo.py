@@ -93,6 +93,9 @@ class DuolingoStreak:
             except Exception:
                 logger.exception("A Duolingo screenshot could not be read.")
                 return "I couldn't read that picture right now. Try again in a few minutes."
+            # D155: what the image model read, whatever is decided from it (his own app's numbers: never a Trust score).
+            decision("learning", "A picture was read as a Duolingo streak." if reading and reading.get("is_duolingo") is True else "A picture was not read as a Duolingo streak.",
+                     reading=None if reading is None else ", ".join(f"{k}: {v}" for k, v in reading.items()), local_date=today.isoformat())
             if not reading or reading.get("is_duolingo") is not True:
                 continue
             streak = reading.get("streak")

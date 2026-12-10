@@ -18,11 +18,15 @@ picture (`picture_for`, visuals.cards.render), and the embed's fields as text li
 
 from __future__ import annotations
 
+import logging
 from typing import Callable
 
 from messaging.discord_adapter import DmOutcome
 from messaging.models import ChannelType
 from notifications.queue import DeliveryResult, Notification
+from infrastructure.pass_errors import log_fallback
+
+logger = logging.getLogger("ai_coach_keyholder.notifications.delivery")
 
 __all__ = ["NotificationDelivery"]
 
@@ -64,6 +68,7 @@ class NotificationDelivery:
         try:
             return self._router.channel_for(notification.user_id) is ChannelType.DISCORD
         except Exception:
+            log_fallback(logger, "The wearer's channel could not be read; the notice keeps its usual path.")
             return False                         # unknown: the plain notice keeps its usual path
 
     def _on_chaster(self, notification: Notification) -> bool:
@@ -73,6 +78,7 @@ class NotificationDelivery:
         try:
             return router.channel_for(notification.user_id) is ChannelType.CHASTER
         except Exception:
+            log_fallback(logger, "Whether the notice goes over Chaster could not be read; it goes by Discord.")
             return False
 
     async def __call__(self, notification: Notification) -> DeliveryResult:
