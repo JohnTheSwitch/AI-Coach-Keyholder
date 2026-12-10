@@ -34,6 +34,13 @@ _CLEAN_SELF = re.compile(r"\b((clean|wash|rinse|shave) (up|myself|down there|und
 _WITH_PARTNER = re.compile(r"\b(wife|husband|spouse|partner|girlfriend|boyfriend|fiancee?|gf|bf|sex|intima\w*|make love|date night)\b")
 _HEALTH = re.compile(r"\b(doctor\w*|medical|hospital|scan|mri|x-?ray|surgery|physio\w*|hurt\w*|pain\w*|sore\w*|swollen|swell\w*|numb\w*|bleed\w*|blood|"
                      r"infect\w*|injur\w*|rash|emergency|appointment)\b")
+# D166: time with a partner comes with little warning, so plain words for it show the card too; it opens nothing by itself.
+_WHO = r"(?:my )?(?:wife|husband|spouse|partner|girlfriend|boyfriend|fiancee?|gf|bf)"
+_PARTNER_TIME = re.compile(rf"^(?:please |sir |ok |okay )*(?:open|unlock|release|free)(?: me| up| my (?:cage|lock|device))?(?: up)?(?: please)?(?: now)? for {_WHO}\b|"
+                           r"\b(?:my|the|this|a|our)(?: free)? (?:weekend|partner|weekly) release\b|\bmy free release\b|^(?:free |weekend )+release\b|"
+                           rf"\b{_WHO} (?:is|'s) (?:in the mood|ready for (?:me|sex))\b|\b{_WHO} (?:really )?(?:wants?|needs?|asked for) (?:(?:to have )?sex|me (?:out|unlocked|uncaged|free))\b|"
+                           rf"\b(?:we|i|{_WHO} and i)(?:'re|'m| are| am) (?:about to|going to|gonna|ready to) (?:have sex|make love)\b")
+_NOT_NOW = re.compile(r"\b(might|maybe|perhaps|had|last|yesterday|never|if|used|when|how|what|why|didn't|doesn't|don't|won't|not)\b")
 _A_WHILE = re.compile(r"\bfor (a |an |the )?(little |short )?(while|bit|moment|minute\w*|sec\w*|hour\w*|day|night|evening|now|today|tonight|me|good)\b")
 _EVENT = re.compile(r"\b(for|because|since|so (that )?i|to (go|travel|fly|play|swim|see|visit|do|work)|tomorrow|airport|flight|wedding|party|gym|swim\w*|sports?|event|"
                     r"meeting|trip|work|school|class)\b")
@@ -46,6 +53,8 @@ def let_out_request(message: str) -> str | None:
     text = plain_text(message)
     if _HOW.search(text) is not None:
         return WAYS
+    if _PARTNER_TIME.search(text) is not None and _NOT_NOW.search(text) is None:
+        return PARTNER
     short = _SHORT.match(text.strip(" .!?")) is not None
     if _NOT_A_REQUEST.search(text) is not None or (_ASKS.search(text) is None and not short):
         return None

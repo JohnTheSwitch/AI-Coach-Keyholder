@@ -570,7 +570,7 @@ class TestParity10Switches:
         service = runtime.application_service
         assert "Your features:" in service.features_command(runtime.wearer_user_id, "features", NOW)
         reply = service.features_command(runtime.wearer_user_id, "lines off", NOW)
-        assert reply.startswith("Noted.") or reply.startswith("Lines is off.")      # locked or not, never an error
+        assert reply.startswith("Noted.") or reply.startswith("Lines are off.")      # locked or not, never an error
         runtime.cycle()                                                                   # the opt-out tick runs in the tenant's cycle
         with w.main.transaction() as tx:
             assert tx.fetch_one("SELECT COUNT(*) AS n FROM opt_out_requests")["n"] == 0
@@ -640,7 +640,7 @@ class TestParity12Obedience:
         assert runtime.features.is_on(user, "workouts")
         runtime.custom_tasks.propose(text="10 minutes of edging, no cumming.", now=NOW, kind="temptation")
         service.custom_tasks_command(user, "task approve 1", NOW)
-        assert runtime.features.command(user, "temptations on", NOW) in ("Temptations is on again.", "Temptations is on.")
+        assert runtime.features.command(user, "temptations on", NOW) in ("Temptations are on again.", "Temptations are on.")
         assert runtime.features.command(user, "erotic tasks on", NOW).startswith("Erotic tasks aren't")  # a temptation is not a task
 
     def test_their_erotic_tasks_are_their_own_approved_ones(self, w) -> None:
@@ -653,7 +653,7 @@ class TestParity12Obedience:
         assert service.custom_tasks_command(user, "limits hard no pain", NOW).startswith("Saved.")
         runtime.custom_tasks.propose(text="Task one. Photo of the cage only.", now=NOW)
         service.custom_tasks_command(user, "task approve 1", NOW)
-        assert runtime.features.command(user, "erotic tasks on", NOW) == "Erotic tasks is on again."
+        assert runtime.features.command(user, "erotic tasks on", NOW) == "Erotic tasks are on again."
 
     def test_with_spot_checks_and_detectors_the_gear_list_starts_empty(self, w) -> None:
         from types import SimpleNamespace as NS
@@ -737,7 +737,7 @@ class TestEverythingAvailableIfTheyChoose:
         user = runtime.wearer_user_id
         assert "health pattern" in [name for name, _ in runtime.extra_ticks]
         assert not runtime.features.is_on(user, "recovery_tasks")
-        assert runtime.features.command(user, "recovery tasks on", NOW) in ("Recovery tasks is on again.", "Recovery tasks is on.")
+        assert runtime.features.command(user, "recovery tasks on", NOW) in ("Recovery tasks are on again.", "Recovery tasks are on.")
         runtime.cycle()                                                                              # the extra passes run without error
 
     def test_duolingo_is_wired_and_starts_off(self, w) -> None:
@@ -898,7 +898,7 @@ class TestD152KinkProfile:
         assert "Rate the kink areas first" in runtime.features.command(user, "erotic tasks on", NOW)
         assert runtime.kinks.ask_tick(NOW) is True and runtime.kinks.ask_tick(NOW) is False
         assert service.custom_tasks_command(user, "kinks love discipline", NOW).startswith("Done.")
-        assert runtime.features.command(user, "erotic tasks on", NOW) in ("Erotic tasks is on again.", "Erotic tasks is on.")
+        assert runtime.features.command(user, "erotic tasks on", NOW) in ("Erotic tasks are on again.", "Erotic tasks are on.")
         assert "Tasks that fit you now" in service.custom_tasks_command(user, "kink tasks", NOW)
         with w.main.transaction() as tx:                                                       # never the owner's database
             assert tx.fetch_one("SELECT COUNT(*) AS n FROM kink_profile")["n"] == 0

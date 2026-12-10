@@ -107,15 +107,22 @@ def get_partner_releases(core: CoreDatabase, user_id: str, lo: str, hi: str) -> 
             "ORDER BY created_at", (user_id, lo, hi, user_id, lo, hi))]
 
 
-# D153 (owner, 2026-12-09, for a wearer whose weekend with their partner "needs to be assured"; he chose "Fri 17:00 to Sun night" and "Never,
-# it stays free"): with the switch on, a partner release from Friday 17:00 to Sunday 23:59 local time costs nothing, also during a Penalty
-# Window. Other releases stay earned. Off unless the owner turns it on (`py -m cli tenants partner-weekend`).
-WEEKEND_FROM = (4, time(17, 0))                     # Friday 17:00; it runs to the end of Sunday
+# D153 (owner, 2026-12-09, for a wearer whose weekend with their partner "needs to be assured"); D166 (owner, 2026-12-10: "partner release (the one
+# that is free) once a week on Saturday or Sunday and allowed for 3 hours"): with the switch on, ONE partner release of WEEKEND_HOURS between Saturday
+# 00:00 and Sunday 23:59 local time costs nothing, also during a Penalty Window. Other releases stay earned. Off unless the owner turns it on
+# (`py -m cli tenants partner-weekend`).
+WEEKEND_DAYS = (5, 6)
+WEEKEND_HOURS = 3
+SAME_SELF_OPENING = timedelta(minutes=2)
 
 
 def in_partner_weekend(local: datetime) -> bool:
-    day, start = WEEKEND_FROM
-    return local.weekday() > day or (local.weekday() == day and local.time() >= start)
+    return local.weekday() in WEEKEND_DAYS
+
+
+def weekend_start(local: datetime) -> datetime:
+    """Saturday 00:00 of the weekend `local` lies in."""
+    return (local - timedelta(days=local.weekday() - WEEKEND_DAYS[0])).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
 def set_partner_weekend(core: CoreDatabase, user_id: str, on: bool, now: datetime) -> None:
@@ -391,15 +398,76 @@ class ExemptionService:
     partner_spend = None
 
     def partner_free(self, user_id: str, now: datetime) -> bool:
-        """D153: their free partner weekend is on and it is the weekend in their own time zone."""
+        """D153, D166: their free partner release is on, it is the weekend in their own time zone, and this weekend's one is not used yet."""
+        return self._weekend(user_id, now) == "free"
+
+    def _weekend(self, user_id: str, now: datetime) -> str | None:
+        """"free", "used" (this weekend's free one was taken), or None on any other day or without the switch. One that never opened the lock
+        is not used up."""
         if self.local_zone is None:
-            return False
+            return None
         try:
-            on = get_partner_weekend(self._core, user_id)
+            here = now.astimezone(self.local_zone)
+            if not get_partner_weekend(self._core, user_id) or not in_partner_weekend(here):
+                return None
+            with self._core.transaction() as tx:
+                used = tx.fetch_one("SELECT COUNT(*) AS n FROM partner_free_releases f JOIN wear_exemptions e ON e.id = f.exemption_id WHERE f.user_id = ? AND f.created_at >= ? "
+                                    "AND (? OR e.opened_at IS NOT NULL OR e.status = 'approved')",
+                                    (user_id, _iso(weekend_start(here).astimezone(timezone.utc)), self._opening is None))["n"]
         except Exception:
-            logger.exception("Could not read the partner weekend switch; the release is paid as usual.")
+            logger.exception("Could not read the free partner weekend; the release is paid as usual.")
+            return None
+        return "used" if used else "free"
+
+    def weekend_opens_at(self, user_id: str, now: datetime) -> datetime | None:
+        """D167: from when the wearer may open the lock themselves: Saturday 00:00 in their time, of this weekend while its free release is unused, else
+        of the next. None without the switch or their time zone."""
+        if self.local_zone is None or not get_partner_weekend(self._core, user_id):
+            return None
+        here = now.astimezone(self.local_zone)
+        start = weekend_start(here) if in_partner_weekend(here) else (here + timedelta(days=(WEEKEND_DAYS[0] - here.weekday()) % 7)).replace(
+            hour=0, minute=0, second=0, microsecond=0)
+        return (start + timedelta(days=7) if self._weekend(user_id, now) == "used" else start).astimezone(timezone.utc)
+
+    def last_opening(self, lock_id: str) -> datetime | None:
+        """Read-only (D167): when this lock was last opened for anything this service knows."""
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT MAX(opened_at) AS at FROM wear_exemptions WHERE opening_lock_id = ? AND opened_at IS NOT NULL", (lock_id,))
+        return parse_iso(row["at"]) if row is not None and row["at"] else None
+
+    def adopt_self_opening(self, user_id: str, lock_id: str, opened: datetime, now: datetime) -> bool:
+        """D167: the wearer opened the lock themselves in Chaster on the weekend, as agreed: it becomes this weekend's free partner release, followed like
+        one the bot opened (the relock, the Penalty Window's pause). False when it is no such opening (known already, another day, or the free one is
+        used): then the hygiene watch asks about it as before."""
+        if self._opening is None or self.partner_spend is None or opened > now or self._weekend(user_id, opened) != "free":
             return False
-        return on and in_partner_weekend(now.astimezone(self.local_zone))
+        new_id, window = str(uuid4()), self._penalties.get_active_or_frozen_penalty_window()
+        ends, lo, hi = opened + timedelta(hours=WEEKEND_HOURS), _iso(opened - SAME_SELF_OPENING), _iso(opened + SAME_SELF_OPENING)
+        clock = opened.astimezone(self.local_zone).strftime("%A %H:%M")
+
+        def write(tx: Transaction, _s: object) -> bool:
+            if (tx.fetch_one("SELECT 1 FROM wear_exemptions WHERE (opening_lock_id = ? AND opened_at >= ? AND opened_at <= ?) OR (user_id = ? AND status = 'approved')",
+                             (lock_id, lo, hi, user_id)) is not None
+                    or tx.fetch_one("SELECT 1 FROM hygiene_openings WHERE lock_id = ? AND opened_at >= ? AND opened_at <= ?", (lock_id, lo, hi)) is not None):
+                return False
+            tx.execute("INSERT INTO wear_exemptions (id, user_id, status, created_at, requested_at, decided_at, decided_by, expires_at, hours, category, kind, opening_claimed_at, "
+                       "opened_at, opening_outcome, opening_lock_id) VALUES (?, ?, 'approved', ?, ?, ?, 'partner', ?, ?, 'other', 'exemption', ?, ?, 'opened_by_wearer', ?)",
+                       (new_id, user_id, _iso(opened), _iso(opened), _iso(opened), _iso(ends), WEEKEND_HOURS, _iso(opened), _iso(opened), lock_id))
+            tx.execute("INSERT INTO partner_free_releases (exemption_id, user_id, hours, in_penalty_window, created_at) VALUES (?, ?, ?, ?, ?)",
+                       (new_id, user_id, WEEKEND_HOURS, int(window is not None), _iso(opened)))
+            write_event(tx, DomainEvent(event_type="exemptions.partner_release_approved", source_module="exemptions", occurred_at=now,
+                                        payload={"exemption_id": new_id, "hours": WEEKEND_HOURS, "cost": 0, "in_penalty_window": window is not None, "free_weekend": True,
+                                                 "opened_by_wearer": True}))
+            left = f" Relock in Chaster before {ends.astimezone(self.local_zone):%H:%M}." if ends > now else ""
+            enqueue_in_transaction(tx, user_id=user_id, kind="exemption_decision", dedupe_key=f"exemption:self_opened:{new_id}", now=now, immediate=True,
+                                   text=f"You opened your lock yourself on {clock}, as agreed. That was this weekend's free release.{left}",
+                                   actions=self._back_button(new_id) if ends > now else ())
+            return True
+
+        done = bool(apply_transition(self._core, write=write))
+        if done:
+            decision("exemptions", "The wearer opened the lock themselves on the weekend: their free partner release.", exemption_id=new_id, lock_id=lock_id, opened_at=_iso(opened))
+        return done
 
     def start_partner(self, user_id: str, now: datetime) -> OutgoingMessage:
         if self.partner_spend is None:
@@ -407,8 +475,13 @@ class ExemptionService:
         running = self.in_force(user_id)
         if running is not None:
             return self._running_card(running)
-        paid = ("It's your weekend, so this one is free." if self.partner_free(user_id, now)
-                else "It's paid from your releases, and an advance is possible once.")
+        weekend = self._weekend(user_id, now)
+        if weekend == "free":                       # D166: one length, so one button opens it
+            return OutgoingMessage(
+                text=(f"Your release with your partner: it's the weekend, so this one is free. I open your lock for {_hours(WEEKEND_HOURS)} as soon as you press the button, "
+                      "so press it when it's time. Relock in Chaster before the time is up."),
+                actions=(ActionSpec(action_id=f"exemption:p{WEEKEND_HOURS}:new", label=f"Open for {_hours(WEEKEND_HOURS)}", style="primary"),))
+        paid = ("You've had this weekend's free one, so this one is paid" if weekend == "used" else "It's paid") + " from your releases, and an advance is possible once."
         return OutgoingMessage(
             text=(f"A release with your partner: pick how long the lock opens. {paid} "
                   "A Penalty Window, if there is one, pauses meanwhile. Relock in Chaster before the time is up."),
@@ -420,6 +493,8 @@ class ExemptionService:
         window = self._penalties.get_active_or_frozen_penalty_window()
         from release_engine.partner import partner_cost
         free = self.partner_free(user_id, now)
+        if free and hours != WEEKEND_HOURS and self.in_force(user_id) is None:
+            return self.start_partner(user_id, now)          # an old card with another length: never paid by accident while a free one is there
         cost = 0 if free else partner_cost(window is not None)
         new_id = str(uuid4())
 

@@ -31,10 +31,10 @@ def test_everything_is_on_by_default_and_listed(tmp_path) -> None:
 
 def test_unlocked_switches_at_once_and_back_on(tmp_path) -> None:
     db, features, _ = wired(tmp_path, locked=False)
-    assert features.command(U, "Workouts off", NOW).startswith("Workouts is off.")
+    assert features.command(U, "Workouts off", NOW).startswith("Workouts are off.")
     assert not get_feature_on(db, U, "workouts") and get_feature_on(db, "someone else", "workouts")
-    assert features.command(U, "workouts off", NOW) == "Workouts is already off."
-    assert features.command(U, "workouts on", NOW) == "Workouts is on again."
+    assert features.command(U, "workouts off", NOW) == "Workouts are already off."
+    assert features.command(U, "workouts on", NOW) == "Workouts are on again."
     assert get_feature_on(db, U, "workouts")
 
 
@@ -53,7 +53,7 @@ def test_locked_switch_off_waits_and_is_asked_about(tmp_path) -> None:
 def test_switching_on_withdraws_a_waiting_switch_off(tmp_path) -> None:
     db, features, _ = wired(tmp_path)
     features.command(U, "lines off", NOW)
-    assert features.command(U, "lines on", NOW) == "Lines is already on."
+    assert features.command(U, "lines on", NOW) == "Lines are already on."
     with db.transaction() as tx:
         assert tx.fetch_one("SELECT status FROM opt_out_requests")["status"] == "withdrawn"
 

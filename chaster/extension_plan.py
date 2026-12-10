@@ -162,9 +162,10 @@ WEARER_TASK_SETTINGS = {"allowWearerToEditTasks": False, "allowWearerToConfigure
                         "allowWearerToChooseTasks": False}
 
 
-def plan_wearer_lock(config: LockConfiguration, *, photos: bool) -> ReviewPlan:
+def plan_wearer_lock(config: LockConfiguration, *, photos: bool, opening: dict | None = None) -> ReviewPlan:
     """Another wearer's paired lock as it must be: WEARER_TASK_SETTINGS on the tasks extension and, when the owner switched their photos off (D162),
-    no verification pictures and no community vote, exactly as `plan_review_revert`. Everything else is sent back as read."""
+    no verification pictures and no community vote, exactly as `plan_review_revert`. `opening` (D167, exemptions/self_opening.py): the hygiene opening's
+    settings and waiting time that let them open it themselves on the weekend; None leaves them as read. Everything else is sent back as read."""
 
     def settings(ext, cfg: dict) -> list[FieldChange]:
         changes = [] if photos else _no_photos(ext, cfg)
@@ -173,9 +174,29 @@ def plan_wearer_lock(config: LockConfiguration, *, photos: bool) -> ReviewPlan:
                 if cfg.get(name) != required:
                     changes.append(FieldChange(slug=ext.slug, field=name, before=str(cfg.get(name)), after=str(required)))
                     cfg[name] = required
+        if ext.slug == OPENING_SLUG and opening is not None:
+            for name, required in opening["config"].items():
+                if cfg.get(name) != required:
+                    changes.append(FieldChange(slug=ext.slug, field=name, before=str(cfg.get(name)), after=str(required)))
+                    cfg[name] = required
         return changes
 
-    return _plan(config, settings, remove=() if photos else (PICTURE_EXTENSION,), require_review_extensions=False)
+    plan = _plan(config, settings, remove=() if photos else (PICTURE_EXTENSION,), require_review_extensions=False)
+    return plan if opening is None else _with_regularity(config, plan, opening["regularity"])
+
+
+OPENING_SLUG = "temporary-opening"
+
+
+def _with_regularity(config: LockConfiguration, plan: ReviewPlan, regularity) -> ReviewPlan:
+    """The plan with the hygiene opening's waiting time changed as well."""
+    extension = config.extension(OPENING_SLUG)
+    if extension is None or plan.refusal is not None or extension.regularity == regularity:
+        return plan
+    body = copy.deepcopy(plan.body)
+    next(e for e in body["extensions"] if e["slug"] == OPENING_SLUG)["regularity"] = int(regularity) if float(regularity).is_integer() else regularity
+    return ReviewPlan(lock_id=plan.lock_id, plan_id=canonical_digest(body), unchanged=plan.unchanged, refusal=None, body=body,
+                      changes=(*plan.changes, FieldChange(slug=OPENING_SLUG, field="regularity", before=str(extension.regularity), after=str(regularity))))
 
 
 # What must hold on Chaster, by the owner's decision (docs/architecture/chaster_capability_map.md 6). chaster_execution/extension_guard.py keeps it true.
@@ -226,14 +247,7 @@ def plan_opening_settings(config: LockConfiguration, *, opening_seconds, regular
                 cfg[name] = value
         return changes
 
-    plan = _plan(config, settings, require_review_extensions=False)
-    extension = config.extension("temporary-opening")
-    if extension is None or plan.refusal is not None or extension.regularity == regularity:
-        return plan
-    body = copy.deepcopy(plan.body)
-    next(e for e in body["extensions"] if e["slug"] == "temporary-opening")["regularity"] = int(regularity) if float(regularity).is_integer() else regularity
-    return ReviewPlan(lock_id=plan.lock_id, plan_id=canonical_digest(body), unchanged=plan.unchanged, refusal=None, body=body,
-                      changes=(*plan.changes, FieldChange(slug="temporary-opening", field="regularity", before=str(extension.regularity), after=str(regularity))))
+    return _with_regularity(config, _plan(config, settings, require_review_extensions=False), regularity)
 
 
 def _plan(config: LockConfiguration, transform, *, remove: tuple[str, ...] = (), require_review_extensions: bool = True) -> ReviewPlan:

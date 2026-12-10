@@ -287,6 +287,31 @@ class TestShapedAroundThem:
         assert day.ask("Yes") == "Added: treadmill and rowing machine. Tasks can use them from now on." and gear == {"treadmill", "rower"}
         assert day.svc.noticed(day.user, "Back from my home gym, treadmill done", NOW) is None
 
+    def test_the_agreed_partner_weekend_is_told_once(self, day, monkeypatch) -> None:
+        """D166, D167: only to a wearer who has it, and that they can open it alone only once their lock is set for it."""
+        import system.composition as composition
+        from exemptions.service import set_partner_weekend
+        state, built = {"holds": False, "problems": []}, {}
+        monkeypatch.setattr(composition, "build_wearer_lock_guard", lambda cfg, core, **kw: built.update(kw) or SimpleNamespace(
+            run=lambda at: state["problems"], has_corrected=lambda lock: False, holds=lambda lock, at: state["holds"]))
+        exemptions = SimpleNamespace(partner_possible=True, in_force=lambda user: None, weekend_opens_at=lambda user, at: None, last_opening=lambda lock: None)
+        factory = day.e.supervisor._factory
+        factory._shared = replace(factory._shared, keyholder_token_manager=object(), lock_client=object())
+        day.rt.extra_ticks.clear()
+        factory._lock_setup(day.rt, day.rt.core, None, SimpleNamespace(held_lock_id=lambda now=None: "lock-1"), exemptions, day.user)
+        [(_name, tick)] = day.rt.extra_ticks
+
+        def told():
+            with day.rt.core.transaction() as tx:
+                return [r["text"] for r in tx.fetch_all("SELECT text FROM notifications WHERE dedupe_key = 'settings:partner_weekend:once'")]
+
+        set_partner_weekend(day.rt.core, day.user, True, NOW)
+        tick(NOW)
+        assert told() == [] and built["opening"](object(), NOW) is None          # halted: nothing yet; no weekend: the lock stays as it is
+        state["holds"] = True
+        tick(NOW + timedelta(minutes=16)), tick(NOW + timedelta(minutes=32))
+        assert len(told()) == 1 and "a free release of 3 hours" in told()[0] and "If I don't answer on the weekend, open it without me" in told()[0]
+
     def test_gear_that_was_refused_is_saved_once(self, day) -> None:
         self.with_tasks(day)
         db = SimpleNamespace(get_user_messages_between=lambda a, b: [(NOW, "Gear add blindfold.  Gear add leash"), (NOW, "I have a collar"), (NOW, "gear add wand")])

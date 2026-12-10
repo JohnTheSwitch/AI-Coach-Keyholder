@@ -74,12 +74,18 @@ balance may go down to minus the cost, so a second advance waits until the first
 From there it is an exemption: the lock opens, the relock is checked, a late relock goes the infraction way, and a Penalty Window pauses with
 `partnered_intimacy_authorization` (its id as the authorization; philosophy 4.4). Nothing about the partner is asked, mentioned or stored.
 
-## A free partner weekend (D153, owner 2026-12-09; migration 120)
+## A free partner release each weekend (D153, D166; owner 2026-12-09 and 2026-12-10; migration 120)
 
-For a wearer whose weekend with their partner "needs to be assured" (a married wearer; releases at other times stay "an excellent incentive
-for completing tasks"). The owner chose "Fri 17:00 to Sun night" and "Never, it stays free". With the switch on, a partner release from Friday
-17:00 to the end of Sunday in the wearer's own time zone (`local_zone`) costs nothing, as often as asked, also during a Penalty Window (which
-still pauses with the partner reason). The card says "It's your weekend, so this one is free." Outside it, a release is paid as above.
+For a wearer whose weekend with their partner "needs to be assured" (releases at other times stay "an excellent incentive for completing tasks"). With the switch
+on, one partner release of 3 hours (`WEEKEND_HOURS`) on Saturday or Sunday in the wearer's own time zone (`local_zone`) costs nothing, also during a Penalty Window
+(which still pauses with the partner reason). The card has one button, "Open for 3 hours". A release that never opened the lock is not used up. Another one the same
+weekend, or one on any other day, is paid as above. Before D166 it was free from Friday 17:00, as often as asked.
+
+**Without the bot (D167).** The bot answers only while its PC is on, so the wearer may also open the lock themselves in Chaster. `self_opening.wanted_settings` sets the
+hygiene opening so that it is possible from Saturday 00:00 in their time: not keyholder-only, 3 hours long, and a waiting time (`regularity`, counted by Chaster from the last
+opening) that ends then; the extension guard writes it and reads it back. It works on a frozen lock. When the watch finds such an opening, live or in the lock history,
+`adopt_self_opening` makes it this weekend's free release (`opening_outcome` `opened_by_wearer`), so the relock and the pause of a Penalty Window follow as usual. Once it is
+used, the waiting time ends at the next Saturday. Any other opening of their own is asked about as before.
 
 The switch is the owner's: `py -m cli tenants partner-weekend <tenant> --on|--off|--status --owner-id <you>` (table `partner_weekend`,
 event `exemptions.partner_weekend_changed`). Off by default; without a time zone it is never free. A free release is kept in

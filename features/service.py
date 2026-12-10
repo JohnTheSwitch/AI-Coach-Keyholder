@@ -65,6 +65,10 @@ def get_feature_on(core: CoreDatabase, user_id: str, feature: str) -> bool:
         return True
 
 
+def _is(words: str) -> str:
+    return "are" if words.endswith("s") else "is"                # "Erotic tasks are on again", "The task board is off"
+
+
 class Features:
     def __init__(self, core: CoreDatabase) -> None:
         self._core = core
@@ -130,7 +134,7 @@ class Features:
 
     def apply_off(self, user_id: str, feature: str, now: datetime) -> str:
         self.set(user_id, feature, False, now)
-        return f"{FEATURES[feature][0].capitalize()} is off. `{FEATURES[feature][0]} on` starts it again."
+        return f"{FEATURES[feature][0].capitalize()} {_is(FEATURES[feature][0])} off. `{FEATURES[feature][0]} on` starts it again."
 
     # ------------------------------------------------------------------ the command
 
@@ -160,11 +164,11 @@ class Features:
             except Exception:
                 logger.exception("A waiting switch-off could not be withdrawn; it is switched on anyway.")
         changed = self.set(user_id, key, True, now)
-        return f"{FEATURES[key][0].capitalize()} {'is on again' if changed else 'is already on'}."
+        return f"{FEATURES[key][0].capitalize()} {_is(FEATURES[key][0])} {'on again' if changed else 'already on'}."
 
     def _switch_off(self, user_id: str, key: str, now: datetime) -> str:
         if not self.is_on(user_id, key):
-            return f"{FEATURES[key][0].capitalize()} is already off."
+            return f"{FEATURES[key][0].capitalize()} {_is(FEATURES[key][0])} already off."
         if self.request_off is not None:
             try:
                 waiting = self.request_off(user_id, f"feature:{key}", now)

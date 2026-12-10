@@ -22,7 +22,7 @@ def ways_out(*, allowance: tuple[int, int] | None, partner: bool, free_weekend: 
     lines.append("- For your health, an event, work or travel: say `wear exemption` and tell me why.")
     if partner:
         lines.append("- For time with your partner: say `partner release`. " +
-                     ("Free from Friday 17:00 to Sunday night; at other times it costs a release token." if free_weekend else "It costs a release token."))
+                     ("Once a weekend, on Saturday or Sunday, it's free and lasts 3 hours. If I don't answer, you can open it yourself then with the hygiene opening in Chaster. Another one, or one on a weekday, costs a release token." if free_weekend else "It costs a release token."))
     lines.append("- An earned release comes by itself: I tell you and open your lock" +
                  (f" for {RELEASE_HOURS} hours." if relock_rule else ". You relock when you like."))
     lines.append("Your own words work too. In an emergency don't wait for me: Chaster's emergency unlock is always yours, and a health or safety need "

@@ -113,6 +113,8 @@ class HygieneWatch:
         self._history = read_history
         self._clock_text = local_clock or (lambda t: t.strftime("%a %d %b %H:%M UTC"))
         self._history_at: datetime | None = None
+        # D167: (lock_id, opened_at, now) -> True when the wearer's own opening was agreed (their free weekend release): it is followed there, not asked about.
+        self.agreed: Callable[[str, datetime, datetime], bool] | None = None
 
     def poll(self, now: datetime) -> list[str]:
         """Returns the problems of this pass. A lock that could not be read is simply not updated: an unread state never closes an opening."""
@@ -128,6 +130,8 @@ class HygieneWatch:
             except Exception as exc:
                 problems.append(f"{lock.lock_id}: {type(exc).__name__}")
                 continue
+            if opened_at is not None:
+                self._is_agreed(lock.lock_id, parse_iso(opened_at), now)
             self._observe(lock.lock_id, opened_at, now)
             if self._history is not None and (self._history_at is None or now - self._history_at >= HISTORY_EVERY):
                 try:
@@ -155,9 +159,21 @@ class HygieneWatch:
                 continue
             if open_now is not None and abs(parse_iso(open_now) - at) <= SAME_OPENING:
                 continue                                        # still open: the live watch has it
+            if self._is_agreed(lock_id, at, now):
+                continue
             relock = next((t for k, t in events[i + 1:] if k.startswith(LOCKED_EVENT)), None)
             found += apply_transition(self._core, write=lambda tx, _s, at=at, relock=relock: self._record_missed(tx, lock_id, at, relock, now))
         return found
+
+    def _is_agreed(self, lock_id: str, opened: datetime, now: datetime) -> bool:
+        """Never raises; a failure leaves the opening to be asked about."""
+        if self.agreed is None:
+            return False
+        try:
+            return self.agreed(lock_id, opened, now)
+        except Exception:
+            logger.exception("Could not tell whether an opening was agreed; it is asked about.")
+            return False
 
     def _record_missed(self, tx: Transaction, lock_id: str, opened: datetime, relocked: datetime | None, now: datetime) -> int:
         lo, hi = _iso(opened - SAME_OPENING), _iso(opened + SAME_OPENING)

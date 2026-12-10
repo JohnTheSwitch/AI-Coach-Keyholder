@@ -77,7 +77,7 @@ def test_erotic_tasks_wait_for_the_first_approved_task(tmp_path) -> None:
     assert features.command(U, "erotic tasks on", NOW) == NOT_YET and not features.is_on(U, "erotic_tasks")
     custom.propose(text="Task one. Photo of the cage only.", now=NOW)
     custom.command(U, "task approve 1", NOW)
-    assert features.command(U, "erotic tasks on", NOW) in ("Erotic tasks is already on.", "Erotic tasks is on again.")
+    assert features.command(U, "erotic tasks on", NOW) in ("Erotic tasks are already on.", "Erotic tasks are on again.")
     assert features.is_on(U, "erotic_tasks")
 
 

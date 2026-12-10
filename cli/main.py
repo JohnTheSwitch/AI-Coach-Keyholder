@@ -1110,8 +1110,8 @@ def _tenant_custom_tasks(args, services, out, now) -> int:
         if args.on or args.off:
             set_partner_weekend(core, user, bool(args.on), now())
         state = "on" if get_partner_weekend(core, user) else "off"
-        print(f"Free partner weekend for {tenant.id}: {state}. When on, a partner release from Friday 17:00 to Sunday night in their time zone "
-              "costs nothing, also during a Penalty Window; at other times it is paid as usual.", file=out)
+        print(f"Free partner weekend for {tenant.id}: {state}. When on, one partner release of 3 hours each weekend (Saturday or Sunday in their time "
+              "zone) costs nothing, also during a Penalty Window; any other one is paid as usual.", file=out)
         return 0
     if args.tenant_command == "task-photos":          # D162 (owner, 2026-12-10): "Just turn off picture verification for him"
         from obedience.service import set_task_photos, task_photos_on
@@ -1596,8 +1596,8 @@ def main(argv: list[str], *, out: TextIO | None = None,
     group.add_argument("--status", action="store_true")
     lim = tsub.add_parser("limits", help="Owner, 2026-11-17: READ-ONLY: a wearer's limits, gear and their own tasks with each one's status.")
     lim.add_argument("tenant_id")
-    pw = tsub.add_parser("partner-weekend", help="D153 (owner, 2026-12-09): a wearer's partner releases are free from Friday 17:00 to Sunday "
-                                                 "night in their time zone, also during a Penalty Window.")
+    pw = tsub.add_parser("partner-weekend", help="D153, D166 (owner, 2026-12-10): one partner release of 3 hours each weekend (Saturday or Sunday in "
+                                                 "their time zone) is free, also during a Penalty Window.")
     pw.add_argument("tenant_id")
     group = pw.add_mutually_exclusive_group(required=True)
     group.add_argument("--on", action="store_true")

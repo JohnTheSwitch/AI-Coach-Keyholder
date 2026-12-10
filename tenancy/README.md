@@ -157,7 +157,7 @@ for them (`custom_tasks/`). The questionnaire is sent once while their profile i
 
 ## A free partner weekend (D153)
 
-The owner can make a wearer's partner releases free from Friday 17:00 to Sunday night in their time zone, also during a Penalty Window:
+The owner can give a wearer one free partner release of 3 hours each weekend (Saturday or Sunday in their time zone, D166), also during a Penalty Window:
 `py -m cli tenants partner-weekend <tenant> --on --owner-id <you>` (`exemptions/README.md`).
 
 ## Any wording (D164)

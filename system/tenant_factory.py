@@ -679,6 +679,25 @@ class TenantFactory:
             logger.exception("What the wearer had written could not be read again; their tasks stay as they were.")
 
     @staticmethod
+    def _tell_partner_weekend(core: CoreDatabase, wearer: str, now, *, alone: bool) -> None:
+        """D166, D167, once: their free release each weekend and, when their lock is set for it (`alone`), that they can open it without the bot. Never raises."""
+        try:
+            from exemptions.service import WEEKEND_HOURS, get_partner_weekend
+            from infrastructure.database import apply_transition
+            from notifications.queue import enqueue_in_transaction
+            if not get_partner_weekend(core, wearer):
+                return
+            text = (f"Your time with your partner, as agreed: once a weekend, on Saturday or Sunday, you get a free release of {WEEKEND_HOURS} hours. You don't have to plan it: "
+                    "tell me when it's time, for example \"partner release\" or \"open me for my partner\", press the button, and your lock opens through Chaster's hygiene opening. "
+                    "Relock there when you're done. Friday evening doesn't count any more, and another one the same weekend costs a release token.")
+            if alone:
+                text += ("\nI'm not always online. If I don't answer on the weekend, open it without me: in Chaster, on your lock, with the hygiene opening. From Saturday 00:00 your time "
+                         f"it works by itself, for {WEEKEND_HOURS} hours, and I count it as your free release when I'm back. You don't have to explain it.")
+            apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=wearer, kind="settings", dedupe_key="settings:partner_weekend:once", text=text, now=now))
+        except Exception:
+            logger.exception("The new partner weekend could not be told; `ways out` shows it.")
+
+    @staticmethod
     def _gear_again(runtime, core: CoreDatabase, db, tenant, now) -> None:
         """D165, once: gear they had sent with `gear add` and that was refused is saved and told. Never raises."""
         from system.wearer_own_words import LOOK_BACK
@@ -721,12 +740,27 @@ class TenantFactory:
             apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=wearer, kind="settings", text=said, now=at,
                                                                               dedupe_key=f"lock_setup:{lock_id}:{int(asks)}"))
 
+        opening = None
+        if exemptions is not None and exemptions.partner_possible:
+            from exemptions.self_opening import wanted_settings
+            from exemptions.service import WEEKEND_HOURS
+
+            def opening(extension, at):
+                """D167: on the weekend they may open the lock themselves; None (the lock stays as it is) without the owner's switch."""
+                opens_at = exemptions.weekend_opens_at(wearer, at)
+                return None if opens_at is None else wanted_settings(extension, opens_at=opens_at, hours=WEEKEND_HOURS, last_opening=exemptions.last_opening(source.held_lock_id()))
+
+            hygiene = getattr(getattr(runtime, "detectors", None), "hygiene", None)
+            if hygiene is not None:
+                hygiene.agreed = lambda lock_id, opened, at: exemptions.adopt_self_opening(wearer, lock_id, opened, at)
+
         guard = build_wearer_lock_guard(cfg, core, token_manager=s.keyholder_token_manager, lock_client=s.lock_client, lock_of=source.held_lock_id, photos=photos,
                                         busy=lambda: exemptions is not None and exemptions.in_force(wearer) is not None, notify=None,
-                                        halt_source=s.platform_halt, clock=s.clock)
+                                        halt_source=s.platform_halt, clock=s.clock, opening=opening)
         if guard is None:
             return
         last: list = [None]
+        weekend_told = [False]
 
         def tick(at) -> None:
             if last[0] is not None and (at - last[0]).total_seconds() < self.LOCK_SETUP_EVERY_SECONDS:
@@ -738,6 +772,11 @@ class TenantFactory:
             lock_id = source.held_lock_id()
             if not problems and lock_id is not None and guard.has_corrected(lock_id):
                 tell(lock_id, at)                                        # queued once per lock; also after a pass that could not queue it
+            if lock_id is not None and opening is not None and not weekend_told[0] and exemptions.in_force(wearer) is None:
+                alone = guard.holds(lock_id, at)
+                if alone or problems:                                    # halted: nothing is said until the lock is set for it
+                    weekend_told[0] = True
+                    self._tell_partner_weekend(core, wearer, at, alone=alone)
 
         runtime.extra_ticks.append(("lock setup", tick))
 
