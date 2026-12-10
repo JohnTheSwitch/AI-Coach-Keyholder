@@ -82,7 +82,7 @@ class TestSaving:
         assert "neighbours" in limits["hard"] and "Sundays" in limits["likes"]
 
     def test_it_works_from_their_message_and_only_for_them(self, w) -> None:
-        assert w.rt.application_service.custom_tasks_command(w.user, PROSE, NOW).startswith("Saved, from your own words:")
+        assert w.rt.application_service.everyday(w.user, PROSE, NOW).startswith("Saved, from your own words:")
         assert w.own.command("somebody-else", PROSE, NOW) is None and w.own.command(w.user, "Good morning, all fine here", NOW) is None
 
     def test_tasks_come_from_the_system(self, w) -> None:

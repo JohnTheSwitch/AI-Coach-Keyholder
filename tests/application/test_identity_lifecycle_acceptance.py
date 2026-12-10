@@ -202,7 +202,7 @@ class TestIdentityPersistsAcrossMessages:
         service.handle_message(_incoming("message one", external_message_id="m1"))
         service.handle_message(_incoming("message two", external_message_id="m2"))
         service.handle_message(_incoming("message three", external_message_id="m3"))
-        assert len(model.calls) == 3
+        assert len(model.calls) >= 3            # the fake always says the same words, so a repeat is written once more (D161)
         for call in model.calls:
             assert "identity: Scarlett" in call.messages[0].content
 

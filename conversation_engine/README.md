@@ -733,3 +733,8 @@ prompt is an `LLMGenerationError`, so a model failure is never a verdict. Tell a
 explanations and lock state go to that provider, and providers' usage policies may refuse explicit content.
 
 D132 (live, 2026-12-06): guardrail 8, "PRIVATE, ALWAYS": the device and everything erotic stay between the model and the user; never encourage letting anyone see, notice, feel or find out about it. `application/reply_guard.py` enforces it after the model (a reply that does is replaced whole), so it never depends on the model obeying.
+
+## A reply that misses the point (D161, 2026-12-10)
+
+`refusals.misses_the_point`: the same words as one of the last three replies, or a "no" to a release that neither this message nor the one before it asked
+for. The engine asks for one more draft with `MISSED_RETRY` and uses it. Two certain cases only; a similar reply is left alone.

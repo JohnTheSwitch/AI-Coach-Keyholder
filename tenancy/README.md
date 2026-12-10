@@ -217,3 +217,16 @@ refuses a lock worn by somebody else's account.
 Gear lists, kinks in full sentences and "should I add tasks?" are read by `system/wearer_words.py` after the commands and before the model, and
 saved through the modules that own them. The reply lists what is stored. A sentence can set or add a limit, never lift one. Gear words never rate a
 kink. The model gets the saved profile read-only (`wearer_profile`) with who gives the tasks, and may not claim to have saved anything.
+
+## Everyday requests (D161, 2026-12-10)
+
+`system/wearer_requests.py` reads whole messages, `system/wearer_everyday.py` carries them out through the commands that exist; a model is never involved.
+
+- **A safeword** (`red`, "safeword") comes before everything else: today's open tasks end as a health need, with no consequence.
+- **Switches in any polite form**, "can I have a task?", "I'm back" (only while the lock is open), "I want to stop" (every way to stop).
+- **Hours** mentioned in any message are kept and confirmed in one line under the reply.
+- **Questions about the rules** (`system/wearer_rules.py`) get fixed answers; no release time, score or pool figure is in them.
+- **Consent to the photo vote.** `erotic tasks on` first says that Chaster's community votes on the photos and starts only after a yes. Somebody who
+  switched them on before that was asked once, and the tasks were off until the answer.
+- **The lock of a wearer who joined over Chaster** is read by the keyholder: they have no connection of their own, need none, and the model gets no
+  status tool that would send them to `chaster connect` (`lock_read_by_keyholder`).

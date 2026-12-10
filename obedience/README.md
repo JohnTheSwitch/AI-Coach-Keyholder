@@ -222,3 +222,8 @@ Live: a wardrobe board task came as "Your task for today" with "door closed ... 
 the lube line, and a verified board task was announced twice. Now the weekly full reminder (discretion and safety) goes on erotic tasks only
 (an erotic board task is `board:e:...`; a chore or workout never uses it up), training cards and workouts keep only the stop line
 (`STOP_LINE`), a board task is called "Your board task", and a verified board task is announced once, by the board.
+
+## Only while they are alone (D161)
+
+`Ports.task_time` (another wearer): the moments a daily erotic task may come, from `schedule alone`. `replan_today` moves a task that is only planned when
+those hours change; `stop_today` ends the open ones after a safeword, with no consequence. None (the owner): free time, as before.

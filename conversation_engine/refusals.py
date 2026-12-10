@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 
-__all__ = ["is_model_refusal", "REFUSAL_RETRY", "REFUSAL_FALLBACK", "claims_fabricated_record", "CONTRACT_TRUTH"]
+__all__ = ["is_model_refusal", "REFUSAL_RETRY", "REFUSAL_FALLBACK", "claims_fabricated_record", "CONTRACT_TRUTH", "misses_the_point", "MISSED_RETRY"]
 
 _PATTERNS = re.compile(
     r"(i can(?:no|')t engage in this (?:conversation|discussion|topic)"
@@ -30,6 +30,32 @@ REFUSAL_RETRY = (
     "keyholder: no explicit sexual detail is needed, but never refuse the topic and never answer like an assistant."
 )
 REFUSAL_FALLBACK = "I hear you. Nothing changes for now: you stay locked, and you keep going."
+
+
+# D161 (live, 2026-12-10): a wearer said they were ready for something new and was told "I can't unlock you early", twice in the same words, although nobody had
+# asked to be let out. Both are recognised in code: a reply already given in the last turns, and a "no" to a release nobody asked for.
+_RELEASE_NO = re.compile(r"\b(?:can(?:no|')t|won't|will not|am not going to|'m not going to|not going to) (?:just )?(?:unlock|release|free|let) you\b", re.IGNORECASE)
+_RELEASE_TALK = re.compile(r"\b(?:un-?lock\w*|releas\w*|free|freed|let (?:me|you) out|out|off|early|earlier|key|keys|open\w*|lock\w*|cage\w*|token\w*|beg\w*|please let|odem\w*|pust\w*)\b",
+                           re.IGNORECASE)
+MISSED_RETRY = ("IMPORTANT: your last draft missed the point: it repeated an earlier reply or refused a release the user did not ask for. Read the user's latest "
+                "message again and answer exactly that, in one to three sentences. Do not mention unlocking or release unless that message does.")
+_LOOK_BACK = 6                              # turns, so the last three replies
+_SHORTEST = 25                              # "Good." may be said twice
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", text.lower().replace("’", "'")).strip()
+
+
+def misses_the_point(reply: str | None, user_message: str, earlier: tuple[tuple[str, str], ...]) -> bool:
+    """`earlier`: (role, text) of this conversation, oldest first. Only certain cases; a similar reply is fine."""
+    if not reply:
+        return False
+    recent = earlier[-_LOOK_BACK:]
+    if len(reply) >= _SHORTEST and any(role == "assistant" and _plain(text) == _plain(reply) for role, text in recent):
+        return True
+    asked = [user_message, *[text for role, text in recent[-2:] if role == "user"]]
+    return _RELEASE_NO.search(reply.replace("’", "'")) is not None and not any(_RELEASE_TALK.search(t) for t in asked)
 
 
 def is_model_refusal(text: str | None) -> bool:

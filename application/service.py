@@ -133,6 +133,13 @@ CONFESSION_NOTE = (
 )
 
 
+def _with_line(outgoing: OutgoingMessage, line: OutgoingMessage | None) -> OutgoingMessage:
+    """The reply with one fixed line under it (D161)."""
+    if line is None or not line.text:
+        return outgoing
+    return replace(outgoing, text=f"{outgoing.text}\n\n{line.text}", actions=tuple(outgoing.actions) + tuple(line.actions))
+
+
 class ApplicationService:
     def __init__(
         self, db_path: str | Path, *, core: CoreDatabase | None = None,
@@ -203,6 +210,13 @@ class ApplicationService:
         self.proof_switch = None                 # slice 8 (Q9): proof_checks.service.ProofChecks.set_switch, for an additional wearer only
         self.held_lock = None                    # () -> ChasterProviderObservation | None: the keyholder's view of the owner's lock (bug fix 2026-11-16)
         self.held_lock_clock = lambda at: at.strftime("%d %b %H:%M UTC")
+        # D161 (live, 2026-12-10): a wearer who joined over Chaster has no connection of their own and needs none; the keyholder reads their lock.
+        # "How long have I been locked?" got "Chaster Account Not Connected. Use `chaster connect`". Set for such a wearer only.
+        self.lock_read_by_keyholder = False
+        self.held_lock_days = None               # D161: `(now)` -> days this lock has run, for "how long have I been locked?"
+        self.stop_word = None                    # D161: `(user_id, text, now)` -> reply to a safeword, before anything else (another wearer)
+        self.everyday = None                     # D161: `(user_id, text, now)` -> reply to a request in ordinary words (system/wearer_everyday.py)
+        self.noticed = None                      # D161: `(user_id, text, now)` -> one line saying what was saved from a message that goes to the model
         self.protocol_gate = None                # protocol.service.ProtocolLadder.gate: fixed replies before the model (owner, 2026-11-16)
         self.features_command = None             # features.service.Features.command: `features`, `<feature> off|on` (owner, 2026-11-16)
         self.gear_command = None                 # obedience.service.ObedienceTasks.gear_command: `gear`, `gear add <piece>` (owner, 2026-11-15)
@@ -344,6 +358,10 @@ class ApplicationService:
             forget = self._forget_one(incoming.text, context)
             if forget is not None:
                 return forget
+            if self.stop_word is not None:
+                stopped = self._asked(self.stop_word, user.id, incoming)
+                if stopped is not None:
+                    return stopped
             vacation = self._vacation_schedule(incoming.text, context)
             if vacation is not None:
                 return vacation
@@ -383,7 +401,7 @@ class ApplicationService:
                     logger.exception("A feature switch could not be changed; the message is handled normally.")
                     feature_reply = None
                 if feature_reply is not None:
-                    return OutgoingMessage(text=feature_reply)
+                    return OutgoingMessage(text=feature_reply) if isinstance(feature_reply, str) else feature_reply
 
             if self.gear_command is not None and (incoming.text or "").strip().lower().split()[:1] == ["gear"]:
                 try:
@@ -510,6 +528,12 @@ class ApplicationService:
                     self._notify_check_in(user.id, incoming.text, incoming.received_at)     # review 2026-11-30: the answer still counts
                     return offer
 
+            if self.everyday is not None:
+                answered = self._asked(self.everyday, user.id, incoming)
+                if answered is not None:
+                    self._notify_check_in(user.id, incoming.text, incoming.received_at)     # it may be the answer to a check-in as well
+                    return answered
+
             # Zero-Command UX: a natural question for a read-only command gets that command's own answer, from real records.
             command = read_only_command(incoming.text)
             if command is not None:
@@ -518,6 +542,8 @@ class ApplicationService:
                     return routed.outgoing
 
             check_in_reply = self._notify_check_in(user.id, incoming.text, incoming.received_at)
+
+            kept = self._asked(self.noticed, user.id, incoming) if self.noticed is not None else None     # before the model, so it knows it too
 
             if self._conversation_engine is None:
                 return OutgoingMessage(text=self.router.unrecognized_text())
@@ -551,14 +577,23 @@ class ApplicationService:
             if check_in_reply and response.text == render_fallback(FallbackReason.GENERATION_UNAVAILABLE).text:
                 # Live, 2026-11-12: a check-in answer met a model that was still loading and got only "I can't generate a response". It was
                 # recorded all the same, so the user is told so instead of being left to wonder.
-                return self._with_self_report(OutgoingMessage(text=CHECK_IN_RECEIVED_WITHOUT_MODEL), user.id, incoming.text, incoming.received_at)
+                return self._with_self_report(_with_line(OutgoingMessage(text=CHECK_IN_RECEIVED_WITHOUT_MODEL), kept), user.id, incoming.text, incoming.received_at)
             reply = self._with_coach_cards(OutgoingMessage(text=finish_reply(response.text, incoming.text), embed=embed), user.id, incoming.text, response, check_in_reply, incoming.received_at)
-            reply = self._with_self_report(reply, user.id, incoming.text, incoming.received_at)
+            reply = self._with_self_report(_with_line(reply, kept), user.id, incoming.text, incoming.received_at)
             # Only the model's own words are restored after a restart; a fallback text is not the model speaking.
             return replace(reply, from_model=getattr(response.response_category, "value", None) != "error_fallback")
         except Exception:
             logger.exception("ApplicationService.handle_message failed for channel=%r", incoming.channel)
             return OutgoingMessage(text="Something went wrong handling that. It's been logged.")
+
+    def _asked(self, hook, user_id: str, incoming: IncomingMessage) -> OutgoingMessage | None:
+        """One of the D161 hooks; a failure only means the message is handled normally."""
+        try:
+            said = hook(user_id, incoming.text, incoming.received_at)
+        except Exception:
+            logger.exception("A request in ordinary words could not be handled; the message is handled normally.")
+            return None
+        return OutgoingMessage(text=said) if isinstance(said, str) else said
 
     def handle_message_as(self, user_id: str, text: str, now, *, external_message_id: str | None = None) -> OutgoingMessage:
         """The Chaster channel in full (owner, 2026-11-28: "a message from the wearer's own Chaster account may do everything a Discord DM
@@ -1083,6 +1118,8 @@ class ApplicationService:
         )
 
     def _handle_lock_status(self, ctx: RequestContext) -> OutgoingMessage:
+        if self.lock_read_by_keyholder:
+            return self._lock_as_keyholder(ctx.now)               # D161: their lock is read in Chaster; nobody asks them what it is
         state = self.lock_state.get_current_knowledge_state(ctx.user.id)
         token = str(uuid4())                        # a fresh audit reference for each card; a press is a new report, made when it is pressed
         actions = (ActionSpec(action_id=f"lock_report:locked:{token}", label="I'm locked"), ActionSpec(action_id=f"lock_report:unlocked:{token}", label="I'm unlocked"))
@@ -1130,6 +1167,8 @@ class ApplicationService:
         )
 
     def _handle_chaster_connect(self, ctx: RequestContext) -> OutgoingMessage:
+        if self.lock_read_by_keyholder:
+            return OutgoingMessage(text="You don't have to connect anything: you joined from your Chaster account, and I read your lock as its keyholder.")
         if self.chaster_oauth_client is None or self.chaster_connections is None:
             return OutgoingMessage(text="Chaster integration is not configured on this bot.")
 
@@ -1192,6 +1231,8 @@ class ApplicationService:
         """A natural-language lock-status question gets the same deterministic reply as `chaster status`: the verified data itself, with no model in between. A model used to
         phrase it, and in live use it garbled verified data ("I don't know the current state of your lock"), so a fact about the lock no longer passes through one. Not configured,
         not connected, reconnect required and outages all get their own fixed reply here too, so a model can never improvise manual commands for them."""
+        if self.lock_read_by_keyholder:
+            return self._lock_as_keyholder(ctx.now)
         outcome = self._read_chaster_outcome(ctx)
         if outcome is None:
             return self._handle_chaster_status(ctx)
@@ -1200,9 +1241,36 @@ class ApplicationService:
             return held
         return self._chaster_message(outcome.kind, now=ctx.now, detail=outcome.detail, locks=outcome.locks)
 
+    def _lock_as_keyholder(self, now) -> OutgoingMessage:
+        """D161: the lock of a wearer without a Chaster connection of their own, or plainly why it can't be shown."""
+        held = self._held_lock_text()
+        if held is not None:
+            since = self._locked_for(now)
+            return held if since is None else replace(held, text=f"{held.text} {since}", embed=replace(held.embed, description=f"{held.text} {since}"))
+        return OutgoingMessage(text=("I can't see a lock of yours right now. If you wear one, I look again by myself every few minutes; "
+                                                               "you don't have to connect anything."))
+
+    def _locked_for(self, now) -> str | None:
+        """"This lock has been on for 3 days." from Chaster's own start date; None when it isn't known."""
+        try:
+            days = self.held_lock_days(now) if self.held_lock_days is not None else None
+        except Exception:
+            logger.exception("How long the lock has run could not be read.")
+            return None
+        if days is None or days < 0:
+            return None
+        hours = int(days * 24)
+        amount = f"{hours} hour{'s' if hours != 1 else ''}" if hours < 48 else f"{int(days)} days"
+        return "It started less than an hour ago." if hours < 1 else f"It has been running for {amount}."
+
     def _held_lock_message(self, outcome, now) -> OutgoingMessage | None:
         """Bug fix 2026-11-16: the account connected here is the keyholder's, so it wears no lock; the owner's lock is read as its keyholder."""
-        if self.held_lock is None or outcome.kind != ChasterToolOutcomeKind.LOCKS or outcome.locks:
+        if outcome.kind != ChasterToolOutcomeKind.LOCKS or outcome.locks:
+            return None
+        return self._held_lock_text()
+
+    def _held_lock_text(self) -> OutgoingMessage | None:
+        if self.held_lock is None:
             return None
         try:
             obs = self.held_lock()
@@ -1257,6 +1325,8 @@ class ApplicationService:
         mapped to any kind of pass/fail decision -- this handler only
         displays what Chaster reports, it never gates or decides
         anything from it)."""
+        if self.lock_read_by_keyholder:
+            return self._lock_as_keyholder(ctx.now)
         if self.chaster_token_manager is None:
             return OutgoingMessage(
                 text="Chaster integration is not configured on this bot.",

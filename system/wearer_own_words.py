@@ -31,6 +31,7 @@ class OwnWords:
     def __init__(self, *, user_id: str, obedience, kinks, custom, features) -> None:
         """`obedience` may be None (no tasks possible): then no gear is taken."""
         self.user_id = user_id
+        self.alone = None                        # D161: `()` -> (hours or None) they are alone today, for the model; None when never said
         self._obedience, self._kinks, self._custom, self._features = obedience, kinks, custom, features
 
     def attach(self, obedience) -> None:
@@ -99,12 +100,13 @@ class OwnWords:
         if self._features is None or self._obedience is None:
             return said
         if not self._tasks_off():
-            return f"{said} I give you one a day in your free time. It shows up in Chaster, and you finish it with a photo."
+            when = "while you're alone" if self.alone is not None and self.alone() is not None else "in your free time"
+            return f"{said} I give you one a day {when}. It shows up in Chaster, and you finish it with a photo that Chaster's community votes on."
         why = self._features.why_unavailable(self.user_id, "erotic_tasks")
         if why:
             return f"{said} {why}"
         return (f"{said} They're still switched off: say `erotic tasks on` and I give you one a day, from what you love or like and the gear you own. "
-                "It shows up in Chaster, and you finish it with a photo.")
+                "It shows up in Chaster, and you finish it with a photo that Chaster's community votes on.")
 
     # ------------------------------------------------------------------ for the conversation (read-only)
 
@@ -116,7 +118,8 @@ class OwnWords:
         by = {level: [AREAS[a][0] for a in AREAS if levels.get(a) == level] for level in _LEVEL_WORDS}
         gear = [self._obedience.gear_name(g) for g in sorted(self._obedience.owned_gear())] if self._obedience is not None else []
         return {"loves": by["love"], "likes": by["like"], "care": by["maybe"], "never": by["limit"], "hard": limits["hard"], "soft": limits["soft"],
-                "words": limits["likes"], "gear": gear, "tasks_on": self._obedience is not None and not self._tasks_off()}
+                "words": limits["likes"], "gear": gear, "tasks_on": self._obedience is not None and not self._tasks_off(),
+                "alone": self.alone() if self.alone is not None else None}
 
     # ------------------------------------------------------------------ once: what was missed before
 

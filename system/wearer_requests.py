@@ -1,0 +1,228 @@
+"""
+system/wearer_requests.py
+
+D161 (live, 2026-12-10): another wearer writes "Yes Sir, erotic tasks on please", "can I have a task?", "I'm back" or "red", not the exact command,
+and the model answered something friendly that did nothing. These are the readers for such everyday requests: pure text, no database, no model.
+
+- `switch_request`: turning one of their features on or off, politely and in any usual word order;
+- `wants_a_task`, `wants_to_stop`, `says_back`, `safeword`: whole messages only, so talking about a task or a break stays a conversation;
+- `alone_from_words`: "home alone until 3", "on my own on weekdays from 9 to 3";
+- `work_hours_from_words`: "I work from 8 to 4".
+
+Wired for other wearers only (system/wearer_everyday.py); the owner's commands are unchanged.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+
+from features.service import FEATURES
+from infrastructure.text import plain_text
+from schedule_settings.alone import CLOCK, DAY_NAMES, Hours, read_hours
+
+__all__ = ["switch_request", "wants_a_task", "wants_to_stop", "says_back", "safeword", "alone_from_words", "work_hours_from_words", "hours_alone",
+           "AloneWords"]
+
+_POLITE = (r"(?:yes|yeah|yep|ok|okay|sure|alright|of course|please|pls|sir|mistress|miss|madam|ma'?am|master|coach|hi|hello|hey|thank you|thanks|and|so|then|"
+           r"well|now|good (?:morning|afternoon|evening)|for me|if i may|if you (?:don't|do not) mind|i think)")
+_LEAD = re.compile(rf"^(?:{_POLITE}\b[\s,.!:;-]*)+")
+_TAIL = re.compile(rf"(?:[\s,.!:;-]*\b(?:{_POLITE}|i'm ready|i am ready))+$")
+_EDGE = " \t\n.,!?:;'\"()*-"
+
+
+def _bare(text: str) -> str:
+    """The request without greetings, "please" and titles."""
+    said = " ".join(plain_text(text).replace("`", "").split()).strip(_EDGE).replace("''", "")
+    for _ in range(3):
+        before = said
+        said = _TAIL.sub("", _LEAD.sub("", said)).strip(_EDGE)
+        if said == before:
+            break
+    return said
+
+
+def _whole(pattern: re.Pattern, text: str, limit: int = 120) -> bool:
+    return isinstance(text, str) and len(text) <= limit and pattern.fullmatch(_bare(text)) is not None
+
+
+# ---------------------------------------------------------------- a feature on or off
+
+_WORDS = {words: words for _key, (words, _about) in FEATURES.items()}
+_WORDS |= {w: "erotic tasks" for w in ("tasks", "task", "daily tasks", "daily task", "erotic task", "kinky tasks", "kink tasks", "daily erotic tasks", "daily erotic task")}
+_WORDS |= {w: "workouts" for w in ("workout", "workout tasks", "training", "training plan")}
+_WORDS |= {"reminders for duolingo": "duolingo", "morning reports": "morning report", "taskboard": "task board", "temptation": "temptations"}
+_F = r"(?:(?:the|my|your|some|these|those|with|with the) )*(?P<f>" + "|".join(sorted((re.escape(w) for w in _WORDS), key=len, reverse=True)) + ")"
+_ASK = (r"(?:(?:can|could|will|would) (?:you|we|i)(?: please)? |let's |let us |i(?:'d| would) (?:like|love)(?: you)? to |i want(?: you)? to |i'm ready to |i am ready to |"
+        r"may i |go ahead and |please |you (?:can|may) )?")
+_ON = tuple(re.compile(_ASK + p) for p in (
+    rf"{_F} on", rf"(?:turn|switch|put) on {_F}", rf"(?:turn|switch|put) {_F} (?:back )?on", rf"(?:start|begin|activate|enable) {_F}",
+    rf"(?:i'm |i am )?ready for {_F}", rf"i (?:want|accept|would like|would love) {_F}", rf"i'd (?:like|love) {_F}", rf"bring on {_F}",
+    rf"(?:i want|i'd like|i would like|i need) {_F} on"))
+_OFF = tuple(re.compile(_ASK + p) for p in (
+    rf"{_F} off", rf"(?:turn|switch|put) off {_F}", rf"(?:turn|switch|put) {_F} off", rf"(?:stop|disable|deactivate|end) {_F}", rf"no more {_F}",
+    rf"(?:i want|i'd like|i would like|i need) {_F} off"))
+
+
+# "I was saying that I'm ready for tasks from you" (live, 2026-12-10): a wish to start, wherever it stands in the sentence.
+_READY = re.compile(r"(?P<before>(?:\S+ ){0,4})\b(?:i'm|i am|im) (?:now |so |very |more than |all |really )*ready for (?:(?:the|my|your|some|any|more) )*"
+                    r"(?P<f>erotic tasks?|daily tasks?|(?:daily )?erotic tasks?|tasks|workouts?|temptations)\b")
+_NOT_YET = re.compile(r"\b(?:not|when|once|until|if|whether|don't|think|soon|almost|unsure|sure)\b")
+
+
+def switch_request(text: str) -> tuple[str, str] | None:
+    """(the feature's own words, "on" | "off") when a whole clause of the message asks for it; None otherwise."""
+    if not isinstance(text, str) or len(text) > 400:
+        return None
+    folded = plain_text(text)
+    for clause in [folded, *re.split(r"[.!\n;,]+", folded)]:
+        said = _bare(clause)
+        for patterns, verb in ((_ON, "on"), (_OFF, "off")):
+            for p in patterns:
+                m = p.fullmatch(said)
+                if m is not None:
+                    if m.group("f") == "task" and " on" not in f" {said}" and " off" not in f" {said}":
+                        continue                                    # "I want a task" asks for one task, see wants_a_task
+                    return _WORDS[m.group("f")], verb
+    ready = _READY.search(" ".join(folded.split()))
+    if ready is not None and _NOT_YET.search(ready.group("before")) is None and "?" not in folded:
+        return _WORDS[ready.group("f")], "on"
+    return None
+
+
+# ---------------------------------------------------------------- whole messages
+
+_A_TASK = r"(?:a|an|another|one|my|the|some|today's|my next|the next|an extra|a new)(?: more)?(?: (?:new|erotic|daily|extra|other|kinky|fun|small|first|next))* tasks?"
+_WHEN = r"(?: (?:now|today|tonight|right now|at once|this morning|this evening))?"
+_WANTS_TASK = re.compile(
+    rf"(?:(?:can|could|may|might) i (?:please )?(?:have|get|do|receive) {_A_TASK}|(?:(?:can|could|will|would) you )?(?:please )?(?:give|send|assign|set) me {_A_TASK}|"
+    rf"i(?:'d| would) (?:like|love) {_A_TASK}|i (?:want|need) {_A_TASK}|(?:do you have|have you got|is there|any) (?:a |any )?tasks?(?: for me)?|"
+    rf"(?:i'm |i am )?ready for {_A_TASK}|got a task for me){_WHEN}")
+_STOPS = re.compile(
+    r"(?:i (?:want|would like|wish) to |i'd like to |how (?:do|can|could) i |can i |may i |let me )(?:quit|leave|stop|cancel|end|get out of)"
+    r"(?: (?:this|it|that|everything|all(?: of)? (?:this|it)|it all|now|the (?:bot|program|programme|arrangement|agreement|membership|whole thing)|my membership|completely|"
+    r"altogether|doing this|being locked))*|i quit|i'm out|i am out|i'm done with (?:this|it all|everything)|i don't want (?:this|to do this) any ?more|i no longer want (?:this|to do this)")
+_BACK = re.compile(
+    r"(?:i'm|i am|im) (?:back(?: home| now)?|home(?: again| now)?|(?:all )?(?:locked|caged)(?: back)?(?: up)?(?: in)?(?: again| now)?|relocked|back (?:in|locked)(?: (?:the|my) (?:cage|device|belt))?)"
+    r"|i(?:'ve| have)?(?: just)? (?:relocked|re-locked|locked|put)(?: (?:it|myself|my (?:cage|device|lock|belt)|the (?:cage|device|lock|belt)))?(?: back)?(?: (?:up|on|in))?(?: again| now)?(?: in chaster)?"
+    r"|back|relocked|locked again|(?:all )?locked (?:back )?up(?: again)?|the (?:cage|device|belt) is (?:back )?on(?: again)?|it's (?:back )?on again")
+_SAFEWORD = re.compile(r"(?:(?:red|safe ?word|stop now|stop everything)[\s,.!]*)+|(?:i'm |i am )?(?:using|calling|saying) (?:my |the |a )?safe ?word|i safe ?word(?:ed)?|my safe ?word|i call red")
+
+
+def wants_a_task(text: str) -> bool:
+    return _whole(_WANTS_TASK, text)
+
+
+def wants_to_stop(text: str) -> bool:
+    """Leaving, or ending all of it; "I want to stop" alone counts too."""
+    return _whole(_STOPS, text)
+
+
+def says_back(text: str) -> bool:
+    """Only meaningful while their lock is open (the caller checks)."""
+    return _whole(_BACK, text)
+
+
+def safeword(text: str) -> bool:
+    return _whole(_SAFEWORD, text, 60)
+
+
+# ---------------------------------------------------------------- when they are alone
+
+_ALONE = re.compile(r"\b(?:home alone|alone|(?:on|by) my ?(?:own|self)|the (?:house|flat|place|apartment|home) (?:is )?(?:all )?(?:to|for) myself|"
+                    r"(?:nobody|no one|no-one)(?: else)?(?:'s| is| will be) (?:home|here|around|in))\b")
+_NOT_ALONE = re.compile(r"\b(?:not|never|isn't|won't|can't|wasn't|don't|was|were|had|yesterday|last (?:night|week)|if|when(?:ever)?|wish|hate|hated|leave|let|feel\w*|lonely|sleep\w*|live|"
+                        r"living|travel\w*|train\w*|unless|until)\b[^.,;]{0,18}$")
+_RANGE = re.compile(rf"(?:\b(?:from|between)\s+)?(?:about |around )?(?P<a>{CLOCK})\s*(?:-|–|\bto\b|\buntil\b|\btill?\b|\band\b)\s*(?:about |around )?(?P<b>{CLOCK})")
+_UNTIL = re.compile(rf"\b(?:until|till?|before|up to)\b(?P<how>[^.;!?\n]{{0,60}}?)(?P<b>{CLOCK})")
+_HALF = re.compile(r"\s*(in the morning|in the afternoon|in the evening|at night)\b")
+_WORK = re.compile(rf"\bi(?:'m| am)?(?: (?:usually|normally|always|typically|mostly))? work(?:ing)?(?: from)? (?P<a>{CLOCK})\s*(?:-|–|\bto\b|\buntil\b|\btill?\b)\s*(?P<b>{CLOCK})")
+_WEEKDAYS = re.compile(r"\b(?:week ?days|mon(?:day)?\s*(?:-|–|to|through|till?|until)\s*fri(?:day)?|during the week|work(?:ing)? ?days)\b")
+_EVERY_DAY = re.compile(r"\b(?:every ?day|daily|each day|all week)\b")
+_USUALLY = re.compile(r"\b(?:usually|normally|typically|generally|most days|always|as a rule)\b")
+_DAY = re.compile(r"\b(" + "|".join(n.lower() for n in DAY_NAMES) + r"|mon|tues?|wed|thurs?|fri|sat|sun)(s?)\b")
+_NUMBER = {n.lower()[:3]: i for i, n in enumerate(DAY_NAMES)}
+
+
+@dataclass(frozen=True)
+class AloneWords:
+    days: tuple[str, ...]                       # '0'..'6' or ISO dates, as schedule_settings.alone keeps them
+    hours: Hours
+    weekly: bool
+
+
+def _days(sentence: str, here: datetime) -> tuple[tuple[str, ...], bool]:
+    """(day keys, whether they repeat every week)"""
+    if _EVERY_DAY.search(sentence) is not None:
+        return tuple(str(d) for d in range(7)), True
+    if _WEEKDAYS.search(sentence) is not None:
+        return ("0", "1", "2", "3", "4"), True
+    named = [(m.group(1), bool(m.group(2))) for m in _DAY.finditer(sentence)]
+    usually = _USUALLY.search(sentence) is not None or re.search(r"\b(?:every|each|on all)\b", sentence) is not None
+    if named:
+        numbers = list(dict.fromkeys(_NUMBER[n[:3]] for n, _s in named))
+        if usually or any(plural for _n, plural in named):
+            return tuple(str(d) for d in sorted(numbers)), True
+        return tuple((here.date() + timedelta(days=(d - here.weekday()) % 7)).isoformat() for d in numbers), False
+    if "tomorrow" in sentence:
+        return ((here.date() + timedelta(days=1)).isoformat(),), False
+    if usually and "today" not in sentence:
+        return ("0", "1", "2", "3", "4"), True
+    return (here.date().isoformat(),), False
+
+
+def _hours_in(sentence: str, here: datetime, days: tuple[str, ...], day_start: time) -> Hours | None:
+    today_only = days == (here.date().isoformat(),)
+    now = here.time().replace(second=0, microsecond=0, tzinfo=None) if today_only else None
+    m = _RANGE.search(sentence) or _UNTIL.search(sentence)
+    if m is None:
+        return None
+    half = _HALF.match(sentence, m.end())
+    end = m.group("b") + ("" if half is None or re.search(r"[a-z]", m.group("b")) is not None else "am" if half.group(1) == "in the morning" else "pm")
+    hours = read_hours(m.groupdict().get("a"), end, now=now, day_start=day_start)
+    return None if hours is None or (now is not None and hours[1] <= now) else hours
+
+
+def hours_alone(text: str, here: datetime, *, day_start: time = time(7, 0)) -> AloneWords | None:
+    """The hours in a text that is known to be about being alone ("weekdays 9 to 3", the answer to the question)."""
+    if not isinstance(text, str) or len(text) > 1500:
+        return None
+    sentence = " ".join(plain_text(text).split())
+    days, weekly = _days(sentence, here)
+    hours = _hours_in(sentence, here, days, day_start)
+    return None if hours is None else AloneWords(days, hours, weekly)
+
+
+def alone_from_words(text: str, here: datetime, *, day_start: time = time(7, 0)) -> AloneWords | None:
+    """When they say they are alone, from the first sentence that names both being alone and a time; `here` is their local time."""
+    if not isinstance(text, str) or len(text) > 2500:
+        return None
+    for sentence in re.split(r"(?<=[.!?;])\s+|\n+", plain_text(text)):
+        if sentence.rstrip().endswith("?"):
+            continue
+        sentence = _WORK.sub(" ", sentence)                              # "I work from 8 to 5 but I'm home alone until 3"
+        m = _ALONE.search(sentence)
+        if m is None or _NOT_ALONE.search(sentence[:m.start()]) is not None:
+            continue
+        days, weekly = _days(sentence, here)
+        hours = _hours_in(sentence[m.start():], here, days, day_start) or _hours_in(sentence[:m.start()], here, days, day_start)
+        if hours is not None:
+            return AloneWords(days, hours, weekly)
+    return None
+
+
+# ---------------------------------------------------------------- their work hours
+
+_ONE_DAY = re.compile(r"\b(?:today|tomorrow|tonight|this (?:week|month|weekend)|next week|on (?:mon|tues|wednes|thurs|fri|satur|sun)day\w*|yesterday|used to)\b")
+
+
+def work_hours_from_words(text: str) -> Hours | None:
+    """"I work from 8 to 4" as a standing thing; None when it is about one day or not certain."""
+    if not isinstance(text, str) or len(text) > 2500:
+        return None
+    for sentence in re.split(r"(?<=[.!?;])\s+|\n+", plain_text(text)):
+        m = _WORK.search(sentence)
+        if m is not None and _ONE_DAY.search(sentence) is None and not sentence.rstrip().endswith("?"):
+            return read_hours(m.group("a"), m.group("b"))
+    return None

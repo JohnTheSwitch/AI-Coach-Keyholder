@@ -52,8 +52,16 @@ _SEEN = re.compile(
 _PHOTO = re.compile(r"\b(photo\w*|picture\w*|pics?|image|screenshot|fotk\w*)\b")
 
 
+# D161: "my skin is sore under the ring" named no word of the list above. Only together with the device or the skin there: sore legs are training.
+_SORE = re.compile(r"\b(sore\w*|chaf\w*|rash|blister\w*|burn(s|ing)|irritat\w*|pinch\w*|swell\w*|raw|bruis\w*|infect\w*|turning (blue|purple)|cut off|cuts? into)\b")
+_THERE = re.compile(r"\b(cage\w*|ring|device|belt|lock|skin|balls|testicles?|scrotum|penis|cock|dick|underneath|down there|plug|clamps?|cuffs?|straps?|collar)\b")
+
+
 def needs_care_line(user_message: str) -> bool:
-    return isinstance(user_message, str) and (_PLEA.search(plain_text(user_message)) is not None or mentions_safety_issue(user_message))
+    if not isinstance(user_message, str):
+        return False
+    folded = plain_text(user_message)
+    return _PLEA.search(folded) is not None or mentions_safety_issue(user_message) or (_SORE.search(folded) is not None and _THERE.search(folded) is not None)
 
 
 def reveals_internals(reply: str) -> bool:

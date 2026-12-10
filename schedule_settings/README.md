@@ -32,3 +32,10 @@ change applies at once. His install seeds his days once (PE Wed/Fri, no task Tue
 (`is_on` 0), so the seed never brings it back. Another wearer starts with none. While locked, adding a PE day or a task-free day makes the
 week easier and waits 24 hours like a switch-off (`schedule:week:<kind>:<days>`); removing one, and any change to optional days (they only
 add a task), applies at once.
+
+## The hours a wearer is alone (D161, 2026-12-10; `alone.py`, migration 121)
+
+Free time is not the same as being alone. `schedule alone weekdays 9:00-15:00`, `schedule alone today until 15:00`, `schedule alone none`, or the same
+in ordinary words ("I'm home alone until 3"). A date wins over its weekday; `today none` means not alone today. On a day with such hours the daily
+erotic task is planned only inside them (also during the work day, never in quiet hours); with none left that day there is no task and no
+consequence. A workout may come in free time or in those hours. Another wearer only: the owner's tasks are planned as before.

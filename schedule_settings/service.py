@@ -237,6 +237,7 @@ class ScheduleSettings:
         # Owner, 2026-11-25 ("make it wait 24 hours"): `(user_id, key, now) -> reply | None` (opt_outs.request_off): a change that ends a
         # day EARLIER waits 24 hours while locked; None means it applies at once. A later end (less free time) is always at once.
         self.request_change: Callable[[str, str, datetime], str | None] | None = None
+        self.alone = None                             # D161: schedule_settings.alone.AloneSettings (another wearer), for `schedule alone ...`
 
     def listing(self) -> str:
         ends = self.ends.all()
@@ -260,6 +261,8 @@ class ScheduleSettings:
             return None
         if len(words) == 1:
             return self.listing()
+        if self.alone is not None and words[1] == "alone":
+            return self.alone.command(words[2:], now)
         week = _week_kind(words[1:])
         if week is not None:
             return self._week_command(user_id, week[0], week[1], now)

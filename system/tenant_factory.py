@@ -342,6 +342,9 @@ class TenantFactory:
         def todays_tasks(user_id, at, c=window):
             return get_obedience_today(core, user_id, c.local(at).date().isoformat())
 
+        # D161: a wearer who joined over Chaster has no connection of their own: the status tool would only tell the model to send them to
+        # `chaster connect`. The keyholder's view of their lock is in the context above instead.
+        by_keyholder = bool(tenant.chaster_account_id) and not tenant.discord_id
         providers = providers + (HeldLockContextProvider(get_latest=source.get_latest), ObedienceTodayContextProvider(read=todays_tasks))
         # D160: what they told the system about themselves and who gives the tasks (filled once the runtime below exists).
         from conversation_engine.context_providers.wearer_profile_provider import WearerProfileContextProvider
@@ -359,7 +362,7 @@ class TenantFactory:
             from conversation_engine.context_providers.coach_provider import CoachContextProvider
             providers = providers + (CoachContextProvider(read=coach_dm.context),)
         tool_executor = None
-        if getattr(s.config, "chaster_llm_tools_enabled", False) and tokens is not None:
+        if getattr(s.config, "chaster_llm_tools_enabled", False) and tokens is not None and not by_keyholder:
             # Owner, 2026-11-17: the read-only `get_chaster_status` over THIS wearer's own Chaster connection, as the owner's.
             from chaster.llm_tools import ChasterToolExecutor
             tool_executor = ChasterToolExecutor(token_manager=tokens, lock_client=s.lock_client)
@@ -454,7 +457,12 @@ class TenantFactory:
         about["words"] = runtime.own_words
         if recovered is not None:
             self._tell_recovered(core, wearer.id, recovered, service.next_steps() or "", now)
+        self._everyday(runtime, service, core, window, exemptions)
+        service.lock_read_by_keyholder = by_keyholder
+        service.held_lock_days = lambda now, src=source: (found[1] if (found := src.lock_days(now)) is not None else None)
         self._recover_own_words(runtime, core, db, tenant, now)
+        self._ask_about_photos(runtime, core, tenant, now)
+        self._recover_hours(runtime, core, db, tenant, now)
         if getattr(wiring, "daily", None) is not None and tenant.accepted_at is not None:
             wiring.daily.first_day = window.local(tenant.accepted_at).date()         # D157: never a day before they joined
         logger.info("Tenant %s is ready (%d note(s)).", tenant.id, len(runtime.notes))
@@ -536,6 +544,86 @@ class TenantFactory:
         task.release_outcome = exemptions.release_outcome
         if task.notifier is not None:
             task.notifier.check_in_prompt = OPENING_PROMPT
+
+    def _everyday(self, runtime, service, core: CoreDatabase, window, exemptions) -> None:
+        """D161 (live, 2026-12-10): what this wearer asks for or mentions in ordinary words, over the commands they already have."""
+        schedule, features = getattr(runtime, "schedule", None), runtime.features
+        if schedule is None or features is None or schedule.alone is None:
+            return
+        from system.wearer_everyday import Everyday
+        wearer = runtime.wearer_user_id
+        day = runtime.everyday = Everyday(user_id=wearer, features=service.features_command, feature_on=lambda f: features.is_on(wearer, f), own=runtime.own_words,
+                                          schedule=schedule, alone=schedule.alone, local=window.local, day_start=window.quiet_end,
+                                          why_no_tasks=lambda: features.why_unavailable(wearer, "erotic_tasks"))
+        day.set_tasks = lambda on, at: features.set(wearer, "erotic_tasks", on, at)
+        day.release_status = service.release_status
+        checks, words = getattr(runtime.wiring, "check_ins", None), runtime.own_words
+
+        def rules():
+            from system.wearer_rules import RuleFacts
+            minutes = int(checks._response_timeout().total_seconds() // 60) if checks is not None else 60
+            relock = features.is_on(wearer, "release_relock")
+            return RuleFacts(quiet=f"{window.quiet_start:%H:%M} and {window.quiet_end:%H:%M}", answer_minutes=minutes, release_hours=2 if relock else 24,
+                             tasks=words.about_tasks() if words is not None else "Tasks come from me.")
+
+        day.rules = rules
+        from system.dm_actions import ObedienceDm, discord_user_resolver
+        runtime.dm_actions["wearer"] = ObedienceDm(day, resolve_user=discord_user_resolver(core), now=self._shared.clock.now)
+        day.obedience, day.exemptions = runtime.obedience, exemptions
+        service.features_command, service.stop_word, service.everyday, service.noticed = day.command, day.stop_word, day.answer, day.notice
+        if runtime.obedience is not None:
+            schedule.alone.changed = runtime.obedience.replan_today
+        if runtime.own_words is not None:
+            def alone_today(clock=self._shared.clock, hours=schedule.alone.hours):
+                today = hours.get(window.local(clock.now()).date())
+                return f"from {today[0]:%H:%M} to {today[1]:%H:%M}" if today is not None else None
+
+            runtime.own_words.alone = alone_today
+
+    @staticmethod
+    def _ask_about_photos(runtime, core: CoreDatabase, tenant, now) -> None:
+        """D161, once: a wearer who switched erotic tasks on before the question about the photos existed is asked it now. Until they say yes the
+        tasks are off: nobody's photo is shown to others on a yes that did not name it. Never raises."""
+        from system.wearer_everyday import HOURS_FIXED_AT
+        day, features, wearer = getattr(runtime, "everyday", None), runtime.features, runtime.wearer_user_id
+        if day is None or tenant.accepted_at is None or tenant.accepted_at >= HOURS_FIXED_AT or not features.is_on(wearer, "erotic_tasks"):
+            return
+        try:
+            from datetime import timedelta
+            from infrastructure.database import apply_transition
+            from notifications.queue import enqueue_in_transaction
+            key = "settings:photos"
+            with core.transaction() as tx:
+                if tx.fetch_one("SELECT 1 FROM notifications WHERE dedupe_key = ?", (key,)) is not None:
+                    return
+            features.set(wearer, "erotic_tasks", False, now)
+            card = day.ask_about_photos("You're ready for your tasks, and I should have told you this before: ")
+            apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=wearer, kind="settings", dedupe_key=key, text=card.text,
+                                                                              actions=card.actions, now=now + timedelta(seconds=1)))
+        except Exception:
+            logger.exception("The question about the task photos could not be asked; erotic tasks stay off until it is.")
+
+    @staticmethod
+    def _recover_hours(runtime, core: CoreDatabase, db, tenant, now) -> None:
+        """D161, once: the hours they had already mentioned (alone, at work) are saved and told, with the question for the rest of the week."""
+        from system.wearer_own_words import LOOK_BACK
+        from system.wearer_everyday import HOURS_FIXED_AT
+        if (getattr(runtime, "everyday", None) is None or tenant.accepted_at is None or tenant.accepted_at >= HOURS_FIXED_AT
+                or now >= HOURS_FIXED_AT + LOOK_BACK):
+            return
+        try:
+            from infrastructure.database import apply_transition
+            from notifications.queue import enqueue_in_transaction
+            key = "settings:hours"
+            with core.transaction() as tx:
+                if tx.fetch_one("SELECT 1 FROM notifications WHERE dedupe_key = ?", (key,)) is not None:
+                    return
+            text = runtime.everyday.recover(db.get_user_messages_between(tenant.accepted_at, min(now, HOURS_FIXED_AT)), now)
+            if text is not None:
+                apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=runtime.wearer_user_id, kind="settings", dedupe_key=key,
+                                                                                  text=text, now=now))
+        except Exception:
+            logger.exception("The hours the wearer had mentioned could not be recovered; they can say them again.")
 
     @staticmethod
     def _recover_own_words(runtime, core: CoreDatabase, db, tenant, now) -> None:
@@ -654,6 +742,8 @@ class TenantFactory:
         schedule = ScheduleSettings(core, db_path=core.db_path, user_id=runtime.wearer_user_id, default_end=window.work_end, valid=end_fits)
         opt_outs.register_schedule(schedule.apply_change, label=schedule.describe)
         schedule.request_change = opt_outs.request_off
+        from schedule_settings.alone import AloneSettings
+        schedule.alone = AloneSettings(core, db_path=core.db_path, user_id=runtime.wearer_user_id, local=window.local)      # D161
         runtime.schedule = schedule
         service.opt_outs = opt_outs
         service.features_command = lambda user_id, text, now, f=features.command, sc=schedule.command: f(user_id, text, now) or sc(user_id, text, now)
@@ -797,10 +887,9 @@ class TenantFactory:
         from system.wearer_own_words import OwnWords
         own = runtime.own_words = OwnWords(user_id=runtime.wearer_user_id, obedience=None, kinks=kinks, custom=custom, features=runtime.features)
 
-        def settings_and_words(user_id, text, now):         # D160: the commands first, then the same things said in ordinary sentences
-            return custom.command(user_id, text, now) or kinks.command(user_id, text, now) or own.command(user_id, text, now)
-
-        service.custom_tasks_command = settings_and_words
+        # D160's ordinary sentences come later in the message path (system/wearer_everyday.py, D161): a finding's explanation, an exemption's
+        # reason and an open check-in are heard first.
+        service.custom_tasks_command = lambda user_id, text, now: custom.command(user_id, text, now) or kinks.command(user_id, text, now)
 
         def erotic_not_yet(user_id=None, c=custom, k=kinks):
             if c.not_yet(user_id) is None or k.not_ready() is None:
@@ -821,7 +910,8 @@ class TenantFactory:
         from system.obedience_wiring import build_obedience
         obedience = build_obedience(cfg, core, proof_checks=runtime.proof_checks, signals=runtime.detectors.signals,
                                     window_cfg=window_config_from(cfg), notes=runtime.notes, exemptions=runtime.exemptions,
-                                    features=runtime.features, training_plan=custom.training_plan)
+                                    features=runtime.features, training_plan=custom.training_plan,
+                                    alone=runtime.schedule.alone.hours if getattr(runtime, "schedule", None) is not None else None)
         if obedience is None:
             return
         obedience.default_owned = frozenset()

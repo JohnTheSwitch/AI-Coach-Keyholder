@@ -342,6 +342,8 @@ def _render_wearer_profile(data: object) -> str:
         lines.append(f"- In their own words: {_quoted(data['words'])}.")
     lines.append("Tasks: only the system gives them; the user never sets, adds, writes or chooses them, so never tell them to. The daily task is "
                  + ("on: it appears in Chaster by itself." if data["tasks_on"] else "still switched off; the user starts it themselves when they want it."))
+    if data.get("alone"):
+        lines.append(f"Today the user is alone {data['alone']}. The daily task comes only in that time.")
     lines.append("The system saves what the user tells it and confirms that in its own message. Never claim that you saved, noted, set or added anything.")
     return "\n".join(lines)
 

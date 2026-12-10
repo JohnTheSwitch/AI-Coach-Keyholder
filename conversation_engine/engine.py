@@ -214,7 +214,7 @@ class ConversationEngine:
                         request, subject_key=subject_key, now=now, allow_side_data=allow_side_data, user_message=current_user_message)
                 else:
                     raw_text = self._model.generate(request=request)
-                raw_text = self._unrefused(raw_text, request)
+                raw_text = self._on_the_point(self._unrefused(raw_text, request), request, current_user_message, working_memory_snapshot)
             except LLMGenerationError as exc:
                 logger.warning(
                     "Conversation Engine generation failed",
@@ -274,6 +274,21 @@ class ConversationEngine:
             return retry
         logger.warning("The model refused again; the fixed in-character line is used.", extra={"error_code": "model_refusal_fallback"})
         return REFUSAL_FALLBACK
+
+    def _on_the_point(self, raw_text: str, request: ModelGenerationRequest, user_message: str, memory: WorkingMemorySnapshot) -> str:
+        """D161 (live, 2026-12-10): a reply that repeats an earlier one, or refuses a release nobody asked for, is written once more. The second
+        draft is used whatever it says; without one the first stays."""
+        from conversation_engine.refusals import MISSED_RETRY, is_model_refusal, misses_the_point
+        earlier = tuple((getattr(t.role, "value", str(t.role)), t.content) for t in memory.turns)
+        if not misses_the_point(raw_text, user_message, earlier):
+            return raw_text
+        logger.warning("The reply repeated itself or refused a release nobody asked for; written once more.", extra={"error_code": "missed_the_point"})
+        try:
+            retry = self._model.generate(request=ModelGenerationRequest(messages=self._with_tool_guidance(request.messages, MISSED_RETRY),
+                                                                        max_output_characters=request.max_output_characters))
+        except LLMGenerationError:
+            return raw_text
+        return retry if retry and not is_model_refusal(retry) else raw_text
 
     def _started(self) -> float | None:
         if self._runtime_sink is None:

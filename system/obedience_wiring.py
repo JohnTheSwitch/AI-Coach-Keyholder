@@ -56,8 +56,10 @@ def build_task_board(core, obedience: ObedienceTasks, window_cfg, *, generic: bo
 
 
 def build_obedience(config, core, *, proof_checks, signals, window_cfg, notes: list, exemptions=None, features=None,
-                    training_plan=None) -> ObedienceTasks | None:
-    """`training_plan`: another wearer's approved plan (a callable, owner 2026-11-17); None means the owner's own plan."""
+                    training_plan=None, alone=None) -> ObedienceTasks | None:
+    """`training_plan`: another wearer's approved plan (a callable, owner 2026-11-17); None means the owner's own plan. `alone`: the hours another
+    wearer is alone (schedule_settings.alone.AloneHours, D161): on such a day the daily task comes only then, and those hours count as free time
+    for a task or a workout even during the work day (never in quiet hours)."""
     if proof_checks is None or signals is None:
         notes.append("Daily obedience tasks are NOT active: they need the spot checks' Chaster task setup and the detector questions.")
         return None
@@ -66,7 +68,13 @@ def build_obedience(config, core, *, proof_checks, signals, window_cfg, notes: l
     domain = getattr(config, "check_in_trust_domain", None) or "routine"
 
     def free_time(at: datetime) -> bool:
-        return classify(window_cfg, at) is WindowKind.DISCRETIONARY
+        kind = classify(window_cfg, at)
+        return kind is WindowKind.DISCRETIONARY or (alone is not None and kind is not WindowKind.QUIET and alone.covers(window_cfg.local(at)))
+
+    def task_time(at: datetime) -> bool:
+        if not alone.known(window_cfg.local(at).date()):
+            return classify(window_cfg, at) is WindowKind.DISCRETIONARY
+        return classify(window_cfg, at) is not WindowKind.QUIET and alone.covers(window_cfg.local(at))
 
     def raise_failure(row: dict, reason: str, now: datetime) -> None:
         why = _REASONS.get(reason, reason)
@@ -81,6 +89,7 @@ def build_obedience(config, core, *, proof_checks, signals, window_cfg, notes: l
             TrainingPlan(core, user_id=user_id, free_time=free_time, today=p.today, plan=training_plan))
     tasks = ObedienceTasks(core, user_id=user_id, chaster=proof_checks.chaster,
                            ports=Ports(lock_id=p.lock_id, halted=p.halted, paused=p.paused, free_time=free_time, today=p.today,
+                                       task_time=None if alone is None else task_time,
                                        local_clock=p.local_clock, slot_taken=lambda: proof_checks.get_open_check() is not None,
                                        raise_failure=raise_failure,
                                        in_exemption=(lambda: False) if exemptions is None else (lambda: exemptions.wear_exemption_in_force(user_id)),
