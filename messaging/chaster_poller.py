@@ -37,7 +37,7 @@ logger = logging.getLogger("ai_coach_keyholder.messaging.chaster_poller")
 
 __all__ = ["ChasterConversationPoller", "MAX_PER_POLL", "SEEN_RETENTION", "MAX_MESSAGE_AGE"]
 
-MAX_PER_POLL = 3
+MAX_PER_POLL = 10                        # D171: was 3; after a night with the PC off the rest of their messages was dropped unread
 SEEN_RETENTION = timedelta(days=7)
 MAX_MESSAGE_AGE = timedelta(days=1)      # older messages are never answered (the seen list is pruned after 7 days)
 
@@ -68,15 +68,17 @@ class ChasterConversationPoller:
         self._bot_user_id = bot_user_id
         self._clock = clock
         self._account_of = chaster_account_of or self._own_connection_account
+        self.read_ok = True                  # D171: whether the last round could read every conversation (deadlines wait for that at a start)
 
     def poll_once(self) -> list[UnifiedMessage]:
         """Blocking (HTTP + SQLite): call it from a worker thread. Returns the new messages to handle, oldest first."""
         out: list[UnifiedMessage] = []
-        now = self._clock.now()
+        now, self.read_ok = self._clock.now(), True
         for user_id, conversation_id in self._routes.list_chaster_conversations():
             try:
                 out.extend(self._poll_conversation(user_id, conversation_id, now))
             except Exception as exc:
+                self.read_ok = False
                 logger.warning("Polling a Chaster conversation failed (%s, status %s: %s).", type(exc).__name__,
                                getattr(exc, "status_code", None), str(exc)[:200])
         self._prune(now)

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime
 from typing import Awaitable, Callable
 from urllib.parse import urlsplit
 
@@ -28,6 +29,7 @@ from chaster.conversation_client import MESSAGING_SCOPE, ChasterConversationClie
 from chaster.repository import ChasterConnectionRepository
 from chaster.token_manager import ChasterTokenManager
 from infrastructure.clock import Clock
+from infrastructure.time_format import parse_iso
 from messaging.adapter import BaseMessagingAdapter
 from messaging.chaster_reply import ChasterReply
 from messaging.discord_adapter import FAILURE_REPLY, split_message
@@ -39,6 +41,13 @@ __all__ = ["ChasterMessagingAdapter", "CHASTER_CHUNK_CHARS", "MAX_PICTURES", "pi
 
 CHASTER_CHUNK_CHARS = 1500           # conservative: the OpenAPI document gives no maximum
 MAX_PICTURES = 2                     # read per message, as on Discord
+
+
+def _sent_at(message: dict) -> datetime | None:
+    try:
+        return parse_iso(str(message["createdAt"]))
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def picture_urls(message: dict) -> tuple[str, ...]:
@@ -77,7 +86,7 @@ class ChasterMessagingAdapter(BaseMessagingAdapter):
         return UnifiedMessage(
             user_id=user_id, channel_type=ChannelType.CHASTER, content=text if isinstance(text, str) else "",
             raw_payload={"chaster_conversation_id": conversation_id, "chaster_message_id": str(message.get("_id", ""))},
-            _responder=respond, pictures=picture_urls(message),
+            _responder=respond, pictures=picture_urls(message), sent_at=_sent_at(message),
         )
 
     def fetch_pictures(self, unified: UnifiedMessage) -> tuple[bytes, ...]:

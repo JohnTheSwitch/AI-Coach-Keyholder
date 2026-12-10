@@ -84,3 +84,10 @@ forwarded. Both failing still fails the pass, and the first pass ever is the bas
 D138 (the same day): both lists kept failing with 403 while the Chaster app showed the account's messages as usual; the token still
 holds `messaging:read` and the public spec is unchanged. A refusal now carries Chaster's own reason, or says it was an HTML page from a
 proxy (`chaster/conversation_client.py::_why`).
+
+## Sent while the PC was off, over Chaster (D171)
+
+`system/tenant_loops.py` reads a wearer's chat before each cycle, so nothing is judged as missed while its answer waits there; right after a start the first cycle waits up to
+`START_TRIES` rounds for a chat that can't be read yet. `messaging/late.py`: a message older than 5 minutes is handled at the time it was sent (as on Discord since 2026-11-10) and the
+reply says so. The one exception is opening a lock: an option or a reason sent hours ago opens nothing, because nobody may be there to relock; the wearer is told to ask again.
+The poller reads up to 10 messages per round; more than that is dropped with a warning in the log.

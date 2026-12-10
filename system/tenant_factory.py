@@ -1560,7 +1560,11 @@ class TenantFactory:
 
         def turn(unified):
             user_id, text, message_id = unified.user_id, unified.content, (unified.raw_payload or {}).get("chaster_message_id")
-            reply = _turn(user_id, text, message_id, unified)
+            from messaging.chaster_reply import ChasterReply
+            from messaging.late import SENT_OFFLINE, moment_of
+            reply, late = _turn(user_id, text, message_id, unified), moment_of(unified, s.clock.now())[1]
+            if late and reply is not None:
+                reply = replace(reply, text=f"{SENT_OFFLINE}\n{reply.text}") if isinstance(reply, ChasterReply) else f"{SENT_OFFLINE}\n{reply}"
             from database.database import Database as _Db
             from messaging.chaster_log import log_chaster_exchange
             said = getattr(reply, "text", reply)
@@ -1570,7 +1574,9 @@ class TenantFactory:
         def _turn(user_id: str, text: str, message_id: str | None, unified):
             # The Chaster channel in full (owner, 2026-11-28): as for the owner, a typed answer presses the option in THIS tenant's runtime,
             # anything else is handled like a Discord DM, and buttons in the reply become numbered options.
+            from messaging.late import NOT_OPENED, moment_of, too_late_to_open
             now, done = s.clock.now(), None
+            moment, late = moment_of(unified, now)                 # D171: one sent while the PC was off counts at the time it was sent
             runtime = holder.get("runtime")
             pre = s.chaster_pre.get("fn")
             if pre is not None:
@@ -1583,12 +1589,18 @@ class TenantFactory:
                     done, text = said
                 elif said:
                     return said
-            picked = typed.match(user_id, text, now)
-            if picked is not None and runtime is not None:
+            picked = typed.match(user_id, text, moment)
+            exemptions, obedience = getattr(runtime, "exemptions", None), getattr(runtime, "obedience", None)
+            if late and ((picked is not None and too_late_to_open(picked)) or (picked is None and exemptions is not None and exemptions.awaiting_reason(user_id))):
+                out = OutgoingMessage(text=NOT_OPENED)
+            elif late and picked is not None and picked.startswith("obedience:done:") and obedience is not None:
+                said = obedience.press(user_id=user_id, row_id=picked.rpartition(":")[2], action="done", now=moment)
+                out = said if isinstance(said, OutgoingMessage) else OutgoingMessage(text=said)
+            elif picked is not None and runtime is not None:
                 out = ActionDispatcher(lambda: runtime.dm_actions).press(user_id, picked)
             else:
                 images = adapter.fetch_pictures(unified)           # D168: read by the seal check, the Sleep Score and Duolingo only
-                out = holder["service"].handle_message_as(user_id, text, now, external_message_id=message_id, images=images, pictures_unread=len(unified.pictures) - len(images))
+                out = holder["service"].handle_message_as(user_id, text, moment, external_message_id=message_id, images=images, pictures_unread=len(unified.pictures) - len(images))
             # D117: the follow-ups and their buttons in the same message, the cards (charts, task cards) as pictures.
             from messaging.chaster_reply import chaster_reply
             from visuals.cards import render

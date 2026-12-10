@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
 from typing import Any, Awaitable, Callable
 
@@ -33,6 +34,7 @@ class UnifiedMessage:
     channel_type: ChannelType
     content: str
     raw_payload: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+    sent_at: datetime | None = field(default=None, repr=False, compare=False)     # D171: when the channel says it was sent
     pictures: tuple[str, ...] = field(default=(), repr=False, compare=False)      # D168: the addresses of attached files; never logged
     _responder: Callable[[str], Awaitable[bool]] | None = field(default=None, repr=False, compare=False)
 

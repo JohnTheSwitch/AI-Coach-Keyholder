@@ -144,32 +144,45 @@ class TenantLoopSupervisor:
 
     async def _run_loop(self, runtime: TenantRuntime, offset: float) -> None:
         await asyncio.sleep(offset)
+        waited = 0
         while True:
             if not self._registry.is_managed(runtime.tenant_id):         # immediate disable: no further cycle for this tenant
                 logger.info("Tenant %s is no longer managed; its loop ends.", runtime.tenant_id)
                 return
+            # D171: what they sent while the PC was off is handled BEFORE any deadline is judged (the owner's own rule since 2026-11-10, on Discord). Before, the
+            # first cycle judged a check-in or a task as missed although the answer was waiting in the chat.
+            read = await self._poll_chat(runtime)
+            if asyncio.current_task() in self._ending:
+                return
+            if not read and waited is not None and waited < self.START_TRIES:
+                waited += 1
+                await asyncio.sleep(self._interval)
+                continue
+            if waited:
+                logger.warning("Tenant %s: their chat could be read only after %d tries%s.", runtime.tenant_id, waited, "" if read else ", and still can't be; deadlines go on")
+            waited = None
             try:
                 await asyncio.to_thread(runtime.cycle)
             except asyncio.CancelledError:
                 raise
             except Exception:
                 logger.exception("A cycle of tenant %s failed; will retry next interval.", runtime.tenant_id)
-            await self._poll_chat(runtime)
-            if asyncio.current_task() in self._ending:
-                return
             await self._deliver_notifications(runtime)
             await asyncio.sleep(self._interval)
 
-    async def _poll_chat(self, runtime: TenantRuntime) -> None:
-        """Phase E5: the tenant's own Chaster chat, polled once per cycle (so it inherits the stagger). A failure stays in this tenant."""
+    START_TRIES = 5                    # rounds the first cycle waits for a chat that can't be read yet (no network right after the PC starts)
+
+    async def _poll_chat(self, runtime: TenantRuntime) -> bool:
+        """Phase E5: the tenant's own Chaster chat, polled once per cycle (so it inherits the stagger). A failure stays in this tenant. False only when the chat
+        could not be read."""
         poller = getattr(runtime, "chat_poller", None)
         adapter = getattr(runtime, "chat_adapter", None)
         if poller is None or adapter is None or not self._registry.is_managed(runtime.tenant_id):
-            return
+            return True
         try:
             for message in await asyncio.to_thread(poller.poll_once):
                 if not self._registry.is_managed(runtime.tenant_id):           # they left with an earlier message of this poll
-                    return
+                    return True
                 self._answering.add(runtime.tenant_id)
                 try:
                     await adapter.handle_incoming_message(message)
@@ -181,6 +194,8 @@ class TenantLoopSupervisor:
             raise
         except Exception:
             logger.exception("Chaster chat polling of tenant %s failed.", runtime.tenant_id)
+            return False
+        return getattr(poller, "read_ok", True)
 
     async def _deliver_notifications(self, runtime: TenantRuntime) -> None:
         """Parity 3: the tenant's own notification queue, delivered once per cycle (so it inherits the stagger). Nothing goes out for a tenant
