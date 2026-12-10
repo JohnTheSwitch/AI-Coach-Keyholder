@@ -57,6 +57,8 @@ def _started(raw: dict) -> str:
 class OwnerLockResolver:
     # D156: `wearer_of(chaster_account)` -> the tenant (tenancy.models.Tenant) or None, set in the wiring when multi-wearer is on.
     wearer_of: Callable[[str], object | None] | None = None
+    # D158: `pair_proven(tenant_id, lock_id, wearer_account)` -> a pairing result or None (system/lock_pairing.py); None here: nobody pairs by itself.
+    pair_proven: Callable[[str, str, str], object | None] | None = None
 
     def __init__(self, core: CoreDatabase, *, owner_chaster_id: str, keyholder_user_id: str, keyholder_tokens, lock_client,
                  clock, notify: Callable[[str, str], None] | None = None, single_account: bool = False) -> None:
@@ -127,19 +129,23 @@ class OwnerLockResolver:
         raws = self._tokens.call_with_token(self._kh_user, now=now, operation=lambda token: self._client.search_keyholder_locks(access_token=token, status="locked"))
         self._searched = True
         mine: list[tuple[str, str]] = []
+        others: list[tuple[str, object]] = []
         for raw in raws or []:
             lock = parse_lock(raw, LockRole.KEYHOLDER)
             if lock is None:
                 continue
             if lock.wearer_chaster_id != self._owner:
-                self._someone_else(lock)
+                others.append((_started(raw), lock))
                 continue
             if lock.is_test_lock is True:
                 continue
             mine.append((_started(raw), lock.lock_id))
+        held = {lock.lock_id for _start, lock in others}
+        for _start, lock in sorted(others, key=lambda o: o[0], reverse=True):            # the newest first: that one is paired
+            self._someone_else(lock, held)
         self._choose(mine)
 
-    def _someone_else(self, lock) -> None:
+    def _someone_else(self, lock, held: set[str]) -> None:
         tenant = None
         if self.wearer_of is not None and lock.wearer_chaster_id:
             try:
@@ -155,10 +161,25 @@ class OwnerLockResolver:
             self._tell(f"owner_lock:invited:{lock.lock_id}",
                        f"{tenant.display_name} is locked in a lock your keyholder account holds, but hasn't accepted the invitation yet, so "
                        "nothing acts on that lock. They need to reply `accept` to the invitation; then the lock can be paired.")
-        elif tenant.lock_id != lock.lock_id:
+        elif tenant.lock_id != lock.lock_id and not self._paired_by_itself(tenant, lock, held):
             self._tell(f"owner_lock:unpaired:{lock.lock_id}",
                        f"{tenant.display_name} is locked in a lock your keyholder account holds that isn't paired with them, so nothing acts on it. "
                        f"Pair it with `py -m cli tenants pair {tenant.id} {lock.lock_id}`; they confirm it with `confirm lock`.")
+
+    def _paired_by_itself(self, tenant, lock, held: set[str]) -> bool:
+        """D158: the wearer's own lock is paired without anybody's command when Chaster proves it is theirs. A lock still held stays paired."""
+        if self.pair_proven is None or lock.is_test_lock is True or tenant.status.value != "active" or tenant.lock_id in held:
+            return False
+        try:
+            result = self.pair_proven(tenant.id, lock.lock_id, lock.wearer_chaster_id)
+        except Exception:
+            logger.warning("Pairing lock %s by itself failed.", lock.lock_id, exc_info=True)
+            return False
+        if result is None or result.outcome.value != "paired_confirmed":
+            return False
+        self._tell(f"owner_lock:paired:{lock.lock_id}", f"{tenant.display_name}'s lock is paired with them now; they don't have to confirm anything. "
+                                                        "Lock actions for them still need your clearance, once per person.")
+        return True
 
     def _choose(self, mine: list[tuple[str, str]]) -> None:
         if not mine:

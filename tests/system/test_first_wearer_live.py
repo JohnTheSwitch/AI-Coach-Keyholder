@@ -74,11 +74,11 @@ class TestOverChasterFromTheFirstMessage:
         for text in ("hi", "english", "neutral"):
             e.say(text)
         done = e.say("alex")
-        assert "`timezone eastern USA`" in done and "`holidays US`" in done and "keyholder pairs it" in done
+        assert "`timezone eastern USA`" in done and "`holidays US`" in done and "I connect it by myself" in done
         assert "`timezone eastern USA`" in e.say("So what should I do next?")
         e.say(THEIRS)
         left = e.say("what now")
-        assert "timezone" not in left and "limits hard" not in left and "keyholder pairs it" in left
+        assert "timezone" not in left and "limits hard" not in left and "I connect it by myself" in left
         e.runtime.application_service.next_steps.open_steps = lambda: []
         assert e.say("what now") == "a reply"
 
@@ -208,7 +208,7 @@ class TestSettingsDroppedBefore:
         assert WearerLocaleStore(runtime.core).get() == WearerLocale("America/Los_Angeles", "CA")
         assert runtime.kinks.levels()["cbt"] == "limit" and runtime.custom_tasks.limits()["hard"] == "needles tickling"
         [text] = self.notices(e)
-        assert "weren't saved" in text and "America/Los_Angeles" in text and "needles tickling" in text and "keyholder pairs it" in text
+        assert "weren't saved" in text and "America/Los_Angeles" in text and "needles tickling" in text and "I connect it by myself" in text
         assert "`timezone eastern USA`" not in text                                  # what is saved is no open step
         runtime.kinks.command(runtime.wearer_user_id, "kinks limit bondage", e.w.clock.now())
         again = e.supervisor._factory.build(e.tenant_id)

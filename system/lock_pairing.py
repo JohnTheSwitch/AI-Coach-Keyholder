@@ -8,6 +8,9 @@ LockPairingService (v0.39 Phase E4): binds ONE managed Chaster lock to a tenant,
 2. The pairing only becomes usable once it is CONFIRMED:
    - automatically, when the wearer has connected their own Chaster account and it IS the lock's wearer (proof by OAuth), or
    - by the wearer in their own DM: `lock` shows what was paired, `confirm lock` confirms it, `reject lock` removes the pairing.
+3. By itself (D158, owner 2026-12-10: "I don't wanna text him to do anything. Just make sure the system does it on it's own"): `pair_proven`,
+   asked by system/owner_lock.py when it sees a wearer's lock. Only when Chaster itself proves the lock is theirs: they accepted the invitation
+   from the very account that wears it, or their own connected account is that one. Never a lock they rejected or the owner unpaired.
 Until then (and after `reject lock` or a re-pairing) the tenant's observation source returns nothing, so nothing can act on the lock.
 """
 
@@ -51,6 +54,10 @@ def wearer_account_lookup(tenant_dir) -> Callable[[Tenant], str | None]:
     return lookup
 
 
+def _who(tenant: Tenant) -> str:
+    return f"wearer:{tenant.discord_id}" if tenant.discord_id else f"wearer:chaster:{tenant.chaster_account_id}"
+
+
 class PairOutcome(StrEnum):
     PAIRED_AWAITING_WEARER = "paired_awaiting_wearer"
     PAIRED_CONFIRMED = "paired_confirmed"            # the wearer's own connected account proved it
@@ -58,6 +65,7 @@ class PairOutcome(StrEnum):
     UNAVAILABLE = "unavailable"                      # the keyholder search could not be done
     NOT_MANAGED = "not_managed"                      # the lock is not a locked lock held by the bot
     ALREADY_PAIRED_ELSEWHERE = "already_paired_elsewhere"
+    SOMEONE_ELSES = "someone_elses"                  # D158: the tenant joined from another Chaster account than the one wearing this lock
     INVALID = "invalid"
 
 
@@ -94,17 +102,32 @@ class LockPairingService:
         if lock is None or not lock.wearer_chaster_id:
             return PairResult(PairOutcome.NOT_MANAGED)
         now = self._clock.now()
+        own_account = self._proven_account(tenant)                     # read BEFORE the pairing writes the lock's wearer into the same column
+        if tenant.discord_id is None and own_account != lock.wearer_chaster_id:
+            return PairResult(PairOutcome.SOMEONE_ELSES, lock.title, lock.wearer_username)     # it would replace who this wearer is
         try:
             self._registry.pair_lock(tenant_id, lock_id=lock_id, chaster_account_id=lock.wearer_chaster_id, actor=actor, now=now)
         except sqlite3.IntegrityError:
             return PairResult(PairOutcome.ALREADY_PAIRED_ELSEWHERE)
         except InvalidTenantInput:
             return PairResult(PairOutcome.INVALID)
-        own_account = self._safe_wearer_account(self._registry.get(tenant_id))
         if own_account is not None and own_account == lock.wearer_chaster_id:
-            self._registry.confirm_pairing(tenant_id, actor="wearer_oauth", now=now)
+            self._registry.confirm_pairing(tenant_id, actor="wearer_oauth" if tenant.discord_id else "wearer_chaster_account", now=now)
             return PairResult(PairOutcome.PAIRED_CONFIRMED, lock.title, lock.wearer_username)
         return PairResult(PairOutcome.PAIRED_AWAITING_WEARER, lock.title, lock.wearer_username)
+
+    def pair_proven(self, tenant_id: str, lock_id: str, wearer_chaster_id: str) -> PairResult | None:
+        """D158: pairs a wearer's lock without anybody's command, only when it is proven to be theirs. None: not proven, so nothing was done."""
+        tenant = self._registry.get(tenant_id)
+        if tenant is None or not wearer_chaster_id or self._proven_account(tenant) != wearer_chaster_id:
+            return None
+        if self._registry.was_unpaired(tenant_id, lock_id):
+            return None
+        return self.pair(tenant_id, lock_id, actor="system")
+
+    def _proven_account(self, tenant: Tenant) -> str | None:
+        """The Chaster account this wearer proved to be theirs: the one they accepted from over Chaster, else their own connected one."""
+        return tenant.chaster_account_id if tenant.discord_id is None else self._safe_wearer_account(tenant)
 
     def describe(self, tenant: Tenant) -> PairResult | None:
         """What the wearer is asked to confirm: the paired lock's title and Chaster username, read live. None if nothing is paired."""
@@ -122,10 +145,10 @@ class LockPairingService:
         return PairResult(PairOutcome.PAIRED_AWAITING_WEARER, lock.title, lock.wearer_username)
 
     def confirm_by_wearer(self, tenant: Tenant) -> bool:
-        return self._registry.confirm_pairing(tenant.id, actor=f"wearer:{tenant.discord_id}", now=self._clock.now())
+        return self._registry.confirm_pairing(tenant.id, actor=_who(tenant), now=self._clock.now())
 
     def reject_by_wearer(self, tenant: Tenant) -> bool:
-        return self._registry.unpair(tenant.id, actor=f"wearer:{tenant.discord_id}", now=self._clock.now())
+        return self._registry.unpair(tenant.id, actor=_who(tenant), now=self._clock.now())
 
     # ------------------------------------------------------------------ internals
 

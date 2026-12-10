@@ -223,16 +223,32 @@ class TenantRegistry:
         return bool(apply_transition(self._core, write=write))
 
     def unpair(self, tenant_id: str, *, actor: str, now: datetime) -> bool:
+        """Bug fix 2026-12-10 (D158): a wearer who joined over Chaster IS their Chaster account; it was cleared with the pairing, so after
+        `reject lock` nobody knew them any more and `halt` did nothing. The audit names the lock, so it is never paired by itself again."""
         def write(tx: Transaction, _s: object) -> bool:
-            cur = tx.execute("UPDATE tenants SET lock_id = NULL, chaster_account_id = NULL, pairing_confirmed_at = NULL, updated_at = ? "
-                             "WHERE id = ? AND lock_id IS NOT NULL", (_iso(now), tenant_id))
-            if cur.rowcount:
-                self._audit(tx, tenant_id, "unpaired", actor, "", now)
-            return cur.rowcount > 0
+            row = tx.fetch_one("SELECT lock_id FROM tenants WHERE id = ? AND lock_id IS NOT NULL", (tenant_id,))
+            if row is None:
+                return False
+            tx.execute("UPDATE tenants SET lock_id = NULL, chaster_account_id = CASE WHEN discord_id IS NULL THEN chaster_account_id END, "
+                       "pairing_confirmed_at = NULL, updated_at = ? WHERE id = ?", (_iso(now), tenant_id))
+            self._audit(tx, tenant_id, "unpaired", actor, row["lock_id"], now)
+            return True
 
         return bool(apply_transition(self._core, write=write))
 
     # ------------------------------------------------------------------ reads
+
+    def was_unpaired(self, tenant_id: str, lock_id: str) -> bool:
+        """True when this very lock was taken off this tenant before (`reject lock`, or the owner's `unpair`)."""
+        with self._core.transaction() as tx:
+            return tx.fetch_one("SELECT 1 FROM tenant_events WHERE tenant_id = ? AND event = 'unpaired' AND detail = ?", (tenant_id, lock_id)) is not None
+
+    def get_pairing_actor(self, tenant_id: str) -> str | None:
+        """Who confirmed the current pairing (the audit's actor), or None."""
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT actor FROM tenant_events WHERE tenant_id = ? AND event = 'pairing_confirmed' ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                               (tenant_id,))
+        return None if row is None else row["actor"]
 
     def get(self, tenant_id: str) -> Tenant | None:
         with self._core.transaction() as tx:

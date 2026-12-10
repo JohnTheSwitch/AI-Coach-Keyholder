@@ -1243,15 +1243,18 @@ def main() -> None:
         check_in_sender.chaster_send = _checkin_on_chaster
     if platform is not None and bot.tenant_supervisor is not None:
         # Phase E3: every DM goes through the tenant gateway (routing by author, invitations, wearer safety commands).
+        lock_pairing = LockPairingService(
+            registry=platform.registry, lock_client=chaster_lock_client, keyholder_tokens=chaster_token_manager,
+            keyholder_connections=chaster_connections, keyholder_user_id=config.chaster_execution_keyholder_user_id, clock=clock,
+            wearer_account_of=wearer_account_lookup(platform.tenant_dir))
+        if getattr(wiring, "owner_lock", None) is not None:
+            wiring.owner_lock.pair_proven = lock_pairing.pair_proven             # D158: a wearer's own lock is paired by itself
         bot.gateway = TenantGateway(
             registry=platform.registry, supervisor=bot.tenant_supervisor,
             admin=TenantAdmin(registry=platform.registry, halt=platform.halt, owner_user_id=config.owner_user_id, clock=clock),
             owner_user_id=config.owner_user_id, tenant_zero_handler=application_service.handle_message, tenant_zero_db=db,
             tenant_dir=platform.tenant_dir, clock=clock,
-            pairing=LockPairingService(
-                registry=platform.registry, lock_client=chaster_lock_client, keyholder_tokens=chaster_token_manager,
-                keyholder_connections=chaster_connections, keyholder_user_id=config.chaster_execution_keyholder_user_id, clock=clock,
-                wearer_account_of=wearer_account_lookup(platform.tenant_dir)))
+            pairing=lock_pairing)
         bot.invitations = InvitationNotifier(registry=platform.registry, send=discord_adapter.send_message, clock=clock)
         # A wearer's gateway commands over Chaster (halt, resume, leave, timezone, lock, ...; owner 2026-11-28) never depend on the inbox
         # watch below (2026-12-05: `halt` must always work).

@@ -40,7 +40,7 @@ Before allowing any real lock action, do the live test-lock verification (exhaus
 | Invitation delivered | bot | a DM within about 30 s explaining what accepting means, `halt` and `leave` |
 | Accept | wearer | DM `accept` (or `decline`). Acceptance writes a consent record into the wearer's own database |
 | Onboarding | wearer | any message starts it (language, voice, personality) |
-| Pair the lock | owner | `python -m cli tenants pair <tenant id> <lock id> --owner-id <you>`; the lock must be locked and held by the bot |
+| Pair the lock | by itself within ten minutes (D158) when the wearer joined over Chaster from the account that wears the lock, or connected that account; otherwise owner | `python -m cli tenants pair <tenant id> <lock id> --owner-id <you>`; the lock must be locked and held by the bot |
 | Confirm the lock | wearer | DM `lock` (shows title and Chaster username), then `confirm lock` (or `reject lock`). Automatic if the wearer connected their own Chaster account and it is this lock's wearer |
 | Allow lock actions | owner | `python -m cli tenants execution <tenant id> clear --reason "<why>" --owner-id <you>` (a new tenant starts halted) |
 | Chaster chat (optional) | wearer | message the bot's Chaster account once, then DM `channel chaster`; `channel discord` switches back |

@@ -430,12 +430,34 @@ class TenantFactory:
             runtime.chat_adapter, runtime.chat_poller = chat[1], chat[2]
         from system.wearer_next_steps import WearerNextSteps
         service.next_steps = WearerNextSteps(runtime, self._registry)                # D157: what is still open, said by code
+        runtime.extra_ticks.append(("lock pairing", self._pairing_notice(tenant.id, wearer.id, core)))
         if recovered is not None:
             self._tell_recovered(core, wearer.id, recovered, service.next_steps() or "", now)
         if getattr(wiring, "daily", None) is not None and tenant.accepted_at is not None:
             wiring.daily.first_day = window.local(tenant.accepted_at).date()         # D157: never a day before they joined
         logger.info("Tenant %s is ready (%d note(s)).", tenant.id, len(runtime.notes))
         return runtime
+
+    def _pairing_notice(self, tenant_id: str, user_id: str, core: CoreDatabase):
+        """D158: a lock paired without the wearer's `confirm lock` is told to them once, with the two ways to stop it."""
+        told: set[str] = set()
+
+        def tick(now) -> bool:
+            tenant = self._registry.get(tenant_id)
+            if tenant is None or not tenant.lock_ready or tenant.lock_id in told:
+                return False
+            told.add(tenant.lock_id)
+            if self._registry.get_pairing_actor(tenant_id) != "wearer_chaster_account":
+                return False                                                        # they confirmed it themselves: they know
+            from infrastructure.database import apply_transition
+            from notifications.queue import enqueue_in_transaction
+            return bool(apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(
+                tx, user_id=user_id, kind="lock_pairing", dedupe_key=f"lock_pairing:{tenant.lock_id}", now=now,
+                text="Your lock is connected now; you don't have to do anything. I know it's yours because you joined from the same Chaster account "
+                     "that wears it. I'm its keyholder from now on: I may freeze it, and then I decide when it opens, within the rules you accepted. "
+                     "`halt` stops every lock action at once, `reject lock` disconnects the lock, and Chaster's own emergency unlock always stays yours.")))
+
+        return tick
 
     @staticmethod
     def _tell_recovered(core: CoreDatabase, user_id: str, text: str, steps: str, now) -> None:

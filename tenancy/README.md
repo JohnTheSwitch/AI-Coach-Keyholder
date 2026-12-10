@@ -188,3 +188,15 @@ lock that isn't his: an invited person needs to accept, a wearer needs the pairi
   inside its own loop. That loop now answers the messages it already took and then ends by itself; nothing else of it runs.
 - **Their first day** is the one they accepted on (`DailyEvaluationTask.first_day`). The day before was once evaluated as clean and fully caged
   for the first wearer (a small head start in their pool); it was left as it is.
+
+## Pairing by itself (D158, owner 2026-12-10)
+
+`system/owner_lock.py` sees every lock the keyholder account holds (at most every ten minutes). A lock worn by an active wearer is paired and
+confirmed by `LockPairingService.pair_proven` without `tenants pair` and without `confirm lock`, only when Chaster proves it is theirs: they
+accepted the invitation from the account that wears it, or their own connected account is that one. Never a test lock, never a lock they rejected
+or the owner unpaired (the audit in `tenant_events` names it), and never instead of a paired lock that is still held. The wearer is told once, with
+`halt` and `reject lock`; the owner is told once. A pairing allows nothing by itself: a new wearer's execution stays halted until the owner clears it
+(`tenants execution <id> clear`).
+
+A wearer who joined over Chaster keeps their account when a pairing is removed (before, `reject lock` made them a stranger), and `tenants pair`
+refuses a lock worn by somebody else's account.

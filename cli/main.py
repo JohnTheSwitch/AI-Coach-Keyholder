@@ -1021,6 +1021,7 @@ _PAIR_TEXT = {
     "not_managed": "Refused: that lock is not a locked lock held by the bot's keyholder account.",
     "already_paired_elsewhere": "Refused: that lock or that Chaster account is already paired with another tenant.",
     "invalid": "Refused: invalid lock id.",
+    "someone_elses": "Refused: this wearer joined from another Chaster account than the one wearing that lock.",
 }
 
 
