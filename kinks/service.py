@@ -266,6 +266,10 @@ class KinkProfile:
             decision("kinks", "The wearer rated kink areas.", areas=changed, level=level)
         return bool(changed)
 
+    def reject(self, key: str, now: datetime) -> str | None:
+        """D164: never that task again, by its key; None when it is no catalogue task."""
+        return self._decide(True, _NUMBER[key], now) if key in _NUMBER else None
+
     def _decide(self, reject: bool, number: int, now: datetime) -> str:
         if not 1 <= number <= len(CATALOGUE):
             return f"There's no task {number}. `kink tasks` lists them."

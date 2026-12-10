@@ -559,6 +559,7 @@ class TenantFactory:
                                           why_no_tasks=lambda: features.why_unavailable(wearer, "erotic_tasks"))
         day.set_tasks = lambda on, at: features.set(wearer, "erotic_tasks", on, at)
         day.release_status = service.release_status
+        self._meaning(day, core, exemptions, wearer)
         if runtime.proof_checks is not None:
             day.photos = runtime.proof_checks.photos
             if runtime.own_words is not None:
@@ -585,6 +586,23 @@ class TenantFactory:
                 return f"from {today[0]:%H:%M} to {today[1]:%H:%M}" if today is not None else None
 
             runtime.own_words.alone = alone_today
+
+    def _meaning(self, day, core: CoreDatabase, exemptions, wearer: str) -> None:
+        """D164: for a wording no reader knows, the local model names what it may ask for; the wearer is asked before anything happens."""
+        s = self._shared
+        if s.model is not None:
+            from conversation_engine.model_types import ModelGenerationRequest, ModelMessage, ModelMessageRole
+            from system.wearer_intent import PROMPT, read_label
+
+            def meaning(text: str, model=s.model) -> str | None:
+                return read_label(model.generate(request=ModelGenerationRequest(
+                    messages=(ModelMessage(role=ModelMessageRole.SYSTEM, content=PROMPT), ModelMessage(role=ModelMessageRole.USER, content=text)),
+                    max_output_characters=60, deterministic=True)))
+
+            day.meaning = meaning
+        if exemptions is not None and exemptions.opens_locks:
+            from application.models import OutgoingMessage
+            day.let_out = lambda _now: OutgoingMessage(text=self._ways_out(core, wearer, exemptions))
 
     @staticmethod
     def _tell_no_photos(core: CoreDatabase, wearer: str, now) -> None:

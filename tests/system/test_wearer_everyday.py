@@ -15,8 +15,9 @@ from chaster.models import ChasterProviderStatus
 from obedience.service import ASK_KEY, ObedienceTasks, Ports
 from schedule_settings.alone import AloneHours, AloneSettings, alone_hours_for, read_hours
 from system.wearer_everyday import ABOUT_PHOTOS, ASK_WHEN_ALONE, HOURS_FIXED_AT
-from system.wearer_words import gym_from_words, kinks_from_prose
-from system.wearer_requests import (says_done, says_not_alone, alone_from_words, hours_alone, safeword, says_back, switch_request, wants_a_task, wants_to_stop, work_hours_from_words)
+from system.wearer_intent import may_be_a_request, read_label
+from system.wearer_words import gym_from_words, kinks_from_prose, new_gear_from_words
+from system.wearer_requests import (never_again, says_done, says_not_alone, alone_from_words, hours_alone, safeword, says_back, switch_request, wants_a_task, wants_to_stop, work_hours_from_words)
 from system.tenant_factory import TenantFactory
 from system.wearer_rules import rule_answer, rule_question
 from tests.system.test_chaster_wearer_e2e import E2E
@@ -344,6 +345,69 @@ class TestShapedAroundThem:
         day.rt.kinks.command(day.user, "kinks maybe humiliation", NOW)
         text = _render_wearer_profile(day.rt.own_words.facts())
         assert "Teasing: gentle and warm" in text and "Never an insult" in text and "No slogans" in text
+
+
+class TestAnyWording:
+    """D164 (a wearer's feedback, 2026-12-10: they thought a request had to be "as simple as possible")."""
+
+    @pytest.mark.parametrize("text, switch", [
+        ("I'd like to start doing erotic tasks if that's okay with you Sir", ("erotic tasks", "on")), ("Hi Sir, can we start with the tasks today?", ("erotic tasks", "on")),
+        ("Can you turn off the tasks for now, I'm too busy this week", ("erotic tasks", "off")), ("I would like to pause the workouts", ("workouts", "off")),
+        ("Let's do workouts as well", ("workouts", "on")), ("I have tasks at work today", None), ("My boss wants to start the tasks on Monday", None)])
+    def test_switching(self, text, switch) -> None:
+        assert switch_request(text) == switch
+
+    def test_more_than_the_bare_words(self) -> None:
+        assert all(wants_a_task(t) for t in ("Sir, may I have another task? I really enjoyed the last one", "Do you have anything else for me to do today?"))
+        assert all(says_done(t) for t in ("I finished the task you gave me, it was great", "Done! That was hard", "Sir, I did exactly what you asked", "The task is done, Sir. Thank you"))
+        assert not any(says_done(t) for t in ("I'm done, I need a coffee", "I finished work, finally", "If I finished the task, what happens?", "I haven't done the task yet, sorry"))
+        assert says_back("I'm locked again, thank you for the break") and not says_back("I'm home, making dinner for everybody")
+        assert says_not_alone("I have visitors now") and says_not_alone("I can't do it right now, someone is at home")
+        assert never_again("I'm not into that, please don't give it to me again") and not never_again("I don't want to wait for that again")
+
+    def test_new_gear(self) -> None:
+        assert new_gear_from_words("I bought clothespins and I now own a blindfold too") == ["clothespins", "blindfold"]
+        assert not any(new_gear_from_words(t) for t in ("The dog has a collar", "I want a blindfold", "I don't have a dildo", "I have a band practice"))
+
+    @pytest.mark.parametrize("text, topic", [("Can I skip today's task?", "skip"), ("How long do I have for a task?", "time"), ("What can I say to you?", "help"),
+                                             ("When will I be released, Sir?", "release"), ("Do I have to use exact words?", "help")])
+    def test_more_questions(self, day, text, topic) -> None:
+        assert rule_question(text) == topic and len(rule_answer(topic, day.rt.everyday.rules())) > 80
+
+    def test_only_one_certain_label_counts(self) -> None:
+        assert read_label("TASKS_ON") == "TASKS_ON" and read_label(" task_done.") == "TASK_DONE"
+        assert read_label("NONE") is None and read_label("TASKS_ON or TASKS_OFF") is None and read_label("I think so") is None and read_label(None) is None
+        assert may_be_a_request("Could something naughty start soon?") and not may_be_a_request("Good morning Sir, I slept well") and not may_be_a_request("Yes")
+
+    def test_a_guess_is_asked_and_only_a_yes_does_it(self, day) -> None:
+        TestAsking().ready(day)
+        day.rt.everyday.photos = lambda: False
+        day.rt.everyday.meaning = lambda text: "TASKS_ON"
+        for text in ("hi", "english", "male", "1"):
+            day.e.say(text)
+        asked = day.e.say("I was hoping the naughty part could begin")
+        assert "Do you want your erotic tasks to start?" in asked and "1 = Yes" in asked and not day.rt.features.is_on(day.user, "erotic_tasks")
+        assert "Good. Erotic tasks are on" in day.e.say("1") and day.rt.features.is_on(day.user, "erotic_tasks")
+        assert day.ask("I was hoping the naughty part could begin") is None                # already on: nothing to ask
+
+    def test_a_no_a_doubt_and_a_failure(self, day) -> None:
+        TestAsking().ready(day)
+        day.rt.everyday.meaning = lambda text: "TASKS_ON"
+        assert day.ask("I was hoping the naughty part could begin") and day.ask("No") == "Then I misread you. Tell me in other words."
+        assert day.ask("I was hoping the naughty part could begin")
+        day.rt.everyday.meaning = lambda text: None
+        assert day.ask("By the way, what a start of the week") is None and day.ask("Yes") is None         # another message in between closes the question
+        def broken(text):
+            raise RuntimeError("no model")
+        day.rt.everyday.meaning = broken
+        assert day.ask("I was hoping the naughty part could begin") is None and not day.rt.features.is_on(day.user, "erotic_tasks")
+
+    def test_never_that_one_again(self, day) -> None:
+        day.rt.kinks.command(day.user, "kinks love nudity", NOW)
+        day.rt.everyday.obedience = SimpleNamespace(last_task_key=lambda: "kink:nudity:1", has_task_now=lambda: False, open_task=lambda: None)
+        assert day.ask("Please don't give me that one again, Sir").startswith("Gone for good") and "kink:nudity:1" in day.rt.kinks.rejected()
+        day.rt.everyday.obedience = SimpleNamespace(last_task_key=lambda: None, has_task_now=lambda: False, open_task=lambda: None)
+        assert day.ask("Please don't give me that one again, Sir") is None
 
 
 class TestMentioning:

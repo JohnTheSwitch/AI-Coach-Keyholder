@@ -1527,6 +1527,12 @@ class ObedienceTasks:
         end = self._ports.alone_until(at)
         return None if end is None else int((end - at).total_seconds() // 60)
 
+    def last_task_key(self) -> str | None:
+        """Read-only (D164): the latest task that was given ("not that one again"), or None."""
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT catalog_key FROM obedience_tasks WHERE user_id = ? AND task_id IS NOT NULL ORDER BY local_date DESC, slot DESC LIMIT 1", (self.user_id,))
+        return None if row is None else row["catalog_key"]
+
     def has_task_now(self) -> bool:
         """Read-only (D163): a task is asked about or out."""
         with self._core.transaction() as tx:

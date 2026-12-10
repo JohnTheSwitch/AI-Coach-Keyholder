@@ -23,11 +23,13 @@ from uuid import uuid4
 
 from application.models import ActionSpec, OutgoingMessage
 from infrastructure.decision_log import decision
+from infrastructure.pass_errors import log_fallback
 from infrastructure.text import plain_text
 from schedule_settings.alone import DAY_NAMES
 from system.wearer_rules import rule_answer, rule_question
-from system.wearer_words import gym_from_words
-from system.wearer_requests import (AloneWords, alone_from_words, hours_alone, safeword, says_back, says_done, says_not_alone, switch_request, wants_a_task, wants_to_stop,
+from system.wearer_intent import may_be_a_request
+from system.wearer_words import gym_from_words, new_gear_from_words
+from system.wearer_requests import (AloneWords, alone_from_words, hours_alone, safeword, says_back, never_again, says_done, says_not_alone, switch_request, wants_a_task, wants_to_stop,
                                     work_hours_from_words)
 
 logger = logging.getLogger("ai_coach_keyholder.system.wearer_everyday")
@@ -75,6 +77,15 @@ NO_PHOTOS_NOW = ("A change to your tasks: no photos any more, and nobody votes o
                  "I take your word for it, so be honest with me.")
 
 
+# D164: what the model thinks they meant, put as a question; only a yes does it. (label: (question, the feature command or None))
+MEANT = {
+    "TASKS_ON": ("Do you want your erotic tasks to start?", "erotic tasks on"), "TASKS_OFF": ("Do you want your erotic tasks to stop?", "erotic tasks off"),
+    "WORKOUTS_ON": ("Do you want workouts from me?", "workouts on"), "WORKOUTS_OFF": ("Do you want the workouts to stop?", "workouts off"),
+    "WANT_TASK": ("Do you want a task now?", None), "TASK_DONE": ("Have you done your task?", None),
+    "CANT_NOW": ("Is somebody with you, so you can't do the task now?", None), "TASK_DISLIKED": ("Should I never give you your last task again?", None),
+}
+
+
 def _listed(names: list[str]) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}" if names else ""
 
@@ -93,6 +104,9 @@ class Everyday:
         self.photos: Callable[[], bool] = lambda: True                       # D162: False when their tasks need no photo: nothing to agree to
         self.rules: Callable[[], object] | None = None                       # `()` -> system.wearer_rules.RuleFacts
         self.release_status: Callable[[str, str, datetime], object] | None = None
+        self.meaning: Callable[[str], str | None] | None = None              # D164: text -> a label of system/wearer_intent.py; None: no model
+        self.let_out: Callable[[datetime], object] | None = None             # D164: the ways to be let out, when they ask in unusual words
+        self._meant: tuple[str, str] | None = None   # (card, label): the question "is that what you mean?" that is open
         self._asked_photos = False               # the question about the photos is open; ordinary conversation closes it (the buttons stay)
 
     # ------------------------------------------------------------------ a safeword
@@ -128,7 +142,12 @@ class Everyday:
                                                                   ActionSpec(action_id=f"wearer:votes_no:{card}", label="No")))
 
     def press(self, *, user_id: str, row_id: str, action: str, now: datetime) -> str:
-        """The two buttons under that question (typed as 1 or 2 in Chaster)."""
+        """The two buttons under that question (typed as 1 or 2 in Chaster), and under "is that what you mean?" (D164)."""
+        if user_id == self._user and action in ("meant_yes", "meant_no"):
+            meant, self._meant = self._meant, None
+            if meant is None or meant[0] != row_id:
+                return "That question is closed. Just tell me again."
+            return self._do(meant[1], now) if action == "meant_yes" else "Then I misread you. Tell me in other words."
         if user_id != self._user or action not in ("votes_yes", "votes_no") or self.set_tasks is None:
             return "That isn't one of the options."
         self._asked_photos = False
@@ -168,10 +187,71 @@ class Everyday:
                 reply, left = self.press(user_id=user_id, row_id="photos", action=said, now=now), (rest[0].strip() if rest else "")
                 more = self._handled(user_id, left, now) if left else None
                 return reply if more is None else f"{reply}\n\n{getattr(more, 'text', more)}"
+        if self._meant is not None and len(text) <= 80:
+            folded = " ".join(plain_text(text).split())
+            said = "meant_no" if _NO.fullmatch(folded) is not None else "meant_yes" if _YES.fullmatch(folded) is not None else None
+            if said is not None:
+                return self.press(user_id=user_id, row_id=self._meant[0], action=said, now=now)
         reply = self._handled(user_id, text, now)
         if reply is None:
-            self._asked_photos = False
+            self._asked_photos, self._meant = False, None
+            reply = self._what_they_mean(text, now)
         return reply
+
+    # ------------------------------------------------------------------ any other wording (D164)
+
+    def _what_they_mean(self, text: str, now: datetime) -> OutgoingMessage | None:
+        """A message none of the readers knows, but which may ask for something: the model names one label and the wearer is asked whether that is it. Only what
+        is possible now is asked; a failure or a doubt leaves it an ordinary message."""
+        if self.meaning is None or not may_be_a_request(text):
+            return None
+        try:
+            label = self.meaning(text)
+        except Exception:
+            log_fallback(logger, "What the wearer meant could not be read; it stays an ordinary message.")
+            return None
+        if label == "LET_OUT" and self.let_out is not None:
+            return self.let_out(now)                                        # it only shows the ways; their buttons decide
+        if label not in MEANT or not self._possible(label, now):
+            return None
+        card = str(uuid4())
+        self._meant = (card, label)
+        decision("settings", "The wearer is asked whether a message meant a request.", label=label)
+        return OutgoingMessage(text=MEANT[label][0], actions=(ActionSpec(action_id=f"wearer:meant_yes:{card}", label="Yes", style="primary"),
+                                                             ActionSpec(action_id=f"wearer:meant_no:{card}", label="No")))
+
+    def _possible(self, label: str, now: datetime) -> bool:
+        if label in ("TASKS_ON", "TASKS_OFF"):
+            return self._on("erotic_tasks") == (label == "TASKS_OFF")
+        if label in ("WORKOUTS_ON", "WORKOUTS_OFF"):
+            return self._on("workouts") == (label == "WORKOUTS_OFF")
+        if self.obedience is None:
+            return False
+        if label == "TASK_DONE":
+            return not self.photos() and self.obedience.open_task() is not None
+        if label == "CANT_NOW":
+            return self.obedience.has_task_now() and self._alone.hours.settled(self._local(now).date())
+        if label == "TASK_DISLIKED":
+            return str(self.obedience.last_task_key() or "").startswith("kink:")
+        return self._on("erotic_tasks") and not self.obedience.has_task_now()
+
+    def _do(self, label: str, now: datetime):
+        words = MEANT[label][1]
+        if words is not None:
+            return self.command(self._user, words, now)
+        if label == "WANT_TASK":
+            return self._a_task(self._user, now)
+        if label == "TASK_DONE":
+            task = self.obedience.open_task()
+            return "That task is already decided." if task is None else self.obedience.press(user_id=self._user, row_id=task["id"], action="done", now=now)
+        if label == "TASK_DISLIKED":
+            return self._never_again(now) or "I can't tell which task you mean. `kink tasks` lists them, and `kink reject <number>` removes one."
+        return self._company(now) or "There's no task open now, so nothing counts against you."
+
+    def _never_again(self, now: datetime) -> str | None:
+        key = self.obedience.last_task_key() if self.obedience is not None else None
+        said = self._own.never_again(key, now) if key is not None and self._own is not None else None
+        return None if said is None else "Gone for good: I'll never give you that one again. `kink tasks` shows the ones that are left."
 
     def _handled(self, user_id: str, text: str, now: datetime):
         if says_back(text) and self.exemptions is not None and (running := self.exemptions.in_force(user_id)) is not None:
@@ -185,6 +265,8 @@ class Everyday:
             return self._a_task(user_id, now)
         if self.obedience is not None and not self.photos() and says_done(text) and (task := self.obedience.open_task()) is not None:
             return self.obedience.press(user_id=user_id, row_id=task["id"], action="done", now=now)
+        if never_again(text) and (gone := self._never_again(now)) is not None:
+            return gone
         if self.obedience is not None and says_not_alone(text) and self._alone.hours.settled(self._local(now).date()):
             off = self._company(now)
             if off is not None:
@@ -247,15 +329,20 @@ class Everyday:
         if user_id != self._user:
             return None
         gym = self.take_gym(text, now) if self._own is not None else []
-        lines = [self._hours_notice(user_id, text, now, at=at), f"(Saved: your home gym has {_listed(gym)}. Exercise tasks can use it; `gear` changes it.)" if gym else None]
+        bought = self._take(new_gear_from_words(text), now) if self._own is not None else []           # D164
+        lines = [self._hours_notice(user_id, text, now, at=at), f"(Saved: your home gym has {_listed(gym)}. Exercise tasks can use it; `gear` changes it.)" if gym else None,
+                 f"(Saved to your gear: {_listed(bought)}. Tasks can use {'them' if bought[0].endswith('s') or len(bought) > 1 else 'it'} from now on.)" if bought else None]
         return "\n".join(line for line in lines if line) or None
 
     def take_gym(self, text: str, now: datetime) -> list[str]:
         """D163: the gym pieces named in a message that aren't known yet, saved; their names."""
+        return self._take(gym_from_words(text), now)
+
+    def _take(self, found: list[str], now: datetime) -> list[str]:
         if self.obedience is None:
             return []
         owned = self.obedience.owned_gear()
-        new = [piece for piece in gym_from_words(text) if piece not in owned]
+        new = [piece for piece in found if piece not in owned]
         for piece in new:
             self.obedience.set_gear(piece, 1, now)
         return [self.obedience.gear_name(piece) for piece in new]
@@ -294,6 +381,7 @@ class Everyday:
         if self._alone.hours.settled(self._local(now).date()):
             out.append("- A task always ends while you're still alone, with time to dress and put everything away. If somebody comes home, say so or press the button: "
                        "the task comes off, and it doesn't count against you.")
+        out.append("- You don't have to keep it simple with me: write the way you talk. If I'm not sure what you mean, I ask.")          # D164
         return "\n".join([*out, *self._own.what_fits()])
 
     def recover(self, messages: list[tuple[datetime, str]], now: datetime) -> str | None:

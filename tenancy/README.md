@@ -160,6 +160,12 @@ for them (`custom_tasks/`). The questionnaire is sent once while their profile i
 The owner can make a wearer's partner releases free from Friday 17:00 to Sunday night in their time zone, also during a Penalty Window:
 `py -m cli tenants partner-weekend <tenant> --on --owner-id <you>` (`exemptions/README.md`).
 
+## Any wording (D164)
+
+`system/wearer_requests.py` looks for a request in every part of a message, not only in a message that is nothing else. What no reader knows, but may be a request
+(`system/wearer_intent.py may_be_a_request`), goes to the local model with a short prompt of its own; it answers one label. `Everyday._what_they_mean` then asks
+("Have you done your task?", 1 = Yes, 2 = No) when that is possible now. Nothing happens without the yes; a doubt, several labels or a failure leave an ordinary message.
+
 ## Tasks without photos (D162)
 
 `py -m cli tenants task-photos <tenant> --off --owner-id <you>`, then restart the bot: this wearer's tasks need no photo and no community vote

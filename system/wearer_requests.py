@@ -23,10 +23,11 @@ from infrastructure.text import plain_text
 from schedule_settings.alone import CLOCK, DAY_NAMES, Hours, read_hours
 
 __all__ = ["switch_request", "wants_a_task", "wants_to_stop", "says_back", "safeword", "alone_from_words", "work_hours_from_words", "hours_alone",
-           "says_done", "says_not_alone", "AloneWords"]
+           "says_done", "says_not_alone", "never_again", "AloneWords"]
 
 _POLITE = (r"(?:yes|yeah|yep|ok|okay|sure|alright|of course|please|pls|sir|mistress|miss|madam|ma'?am|master|coach|hi|hello|hey|thank you|thanks|and|so|then|"
-           r"well|now|good (?:morning|afternoon|evening)|for me|if i may|if you (?:don't|do not) mind|i think)")
+           r"well|now|good (?:morning|afternoon|evening)|for me|if i may|if you (?:don't|do not) mind|i think|too|as well|again|today|for now|for a while|this week|"
+           r"if (?:that's|that is|it's|it is) (?:ok|okay|alright|all right|fine|possible)(?: with you)?)")
 _LEAD = re.compile(rf"^(?:{_POLITE}\b[\s,.!:;-]*)+")
 _TAIL = re.compile(rf"(?:[\s,.!:;-]*\b(?:{_POLITE}|i'm ready|i am ready))+$")
 _EDGE = " \t\n.,!?:;'\"()*-"
@@ -47,24 +48,47 @@ def _whole(pattern: re.Pattern, text: str, limit: int = 120) -> bool:
     return isinstance(text, str) and len(text) <= limit and pattern.fullmatch(_bare(text)) is not None
 
 
+def _clauses(text: str, limit: int = 400) -> list[str]:
+    """D164 (a wearer's feedback, 2026-12-10): the parts of a message, so "The task is finished Sir, I loved it" counts like "The task is finished"."""
+    if not isinstance(text, str) or len(text) > limit:
+        return []
+    return [said for part in re.split(r"[.!?\n;,]+|\s[-\u2013\u2014]\s|\u2014", plain_text(text)) if (said := _bare(part))]
+
+
 # ---------------------------------------------------------------- "done" (D162: a task that needs no photo)
 
 _DONE_WORD = r"(?:done|finished|completed|complete)"
 _TASK_WORD = r"(?:(?:my|the|your|today's|this|that) )?(?:(?:erotic|daily|obedience) )?task"
+_DONE_TAIL = (r"(?: (?:you (?:gave|set|sent|ordered) me|you asked (?:me )?for|for you|for today|today|already|as (?:ordered|told|instructed|you (?:said|asked|ordered))|"
+              r"like you (?:said|asked|told me(?: to)?)))*")
 _DONE = re.compile(rf"(?:all |it's |it is |i'm |i am |that's |that is )?(?:all )?{_DONE_WORD}(?: with (?:it|{_TASK_WORD}))?(?: (?:it|{_TASK_WORD}))?"
                    rf"|{_TASK_WORD}(?: is|'s| has been| was)? (?:now |all )?{_DONE_WORD}"
-                   rf"|i(?:'ve| have)? (?:just |now |already )*(?:did|done|finished|completed) (?:it|{_TASK_WORD})(?: for you| as (?:ordered|told|instructed))?")
+                   rf"|i(?:'ve| have)? (?:just |now |already )*(?:did|done|finished|completed) (?:it|everything|{_TASK_WORD}|(?:just |exactly )?(?:what|as) you (?:asked|told me|ordered|said|wanted)(?: me)?(?: to(?: do)?)?)" + _DONE_TAIL)
+_DONE_IN_PASSING = re.compile(rf"(?:all )?{_DONE_WORD}|.*\btask\b.*|.*\byou (?:asked|told me|ordered|said|wanted)\b.*")
 
 
 def says_done(text: str) -> bool:
-    """The whole message says that the task is done ("Done, Sir", "I've finished my task"). Only meant while a task is out."""
-    return _whole(_DONE, text)
+    """The message says that the task is done ("Done, Sir", "I've finished my task, it was great"). Only meant while a task is out. Beside other
+    words it has to name the task or stand alone as "Done": "I'm done, I need a coffee" is talk."""
+    if _whole(_DONE, text):
+        return True
+    said = _clauses(text)
+    return any(_DONE.fullmatch(part) is not None and _DONE_IN_PASSING.fullmatch(part) is not None for part in said)
+
+
+_NEVER_AGAIN = re.compile(r"\b(?:don't|do not|never|please don't|stop)\b[^.!?]{0,30}\b(?:give|giving|send|sending|set|setting)\b[^.!?]{0,20}\b(?:it|that|this|that one|this one|those|that task|this task|"
+                          r"that kind of task|this kind of task)\b[^.!?]{0,20}\b(?:again|any ?more)\b|\bnever (?:that|this) (?:one|task) again\b|\bnot that (?:one|task) again\b")
+
+
+def never_again(text: str) -> bool:
+    """They never want the task they had to come back ("please don't give me that one again")."""
+    return isinstance(text, str) and len(text) <= 300 and _NEVER_AGAIN.search(plain_text(text)) is not None
 
 
 # ---------------------------------------------------------------- somebody is home (D163)
 
 _COMPANY = re.compile(r"\bi(?:'m| am) (?:not|no longer) alone\b|\b(?:someone|somebody|(?:my|our) (?:\w+ )?\w+)(?:'s| is| has| just| are| have)?(?: just| already| now)* "
-                      r"(?:home|back|here|around|arrived|came (?:home|back|over)|come (?:home|back)|got (?:home|back|here)|walked in)\b")
+                      r"(?:at home|home|back|here|around|visiting|arrived|came (?:home|back|over)|come (?:home|back)|got (?:home|back|here)|walked in)\b|\bi(?:'ve| have)(?: got)? (?:visitors|guests|company(?=$|[.,;!?]| (?:now|right now|over|here|today|at the moment|so|and|until|till))|people over|friends over|family over)\b")
 _NOT_NOW = re.compile(r"\b(?:at \d|around \d|until|till|when|if|later|tomorrow|tonight|soon|yesterday|usually|always|on (?:mon|tues|wednes|thurs|fri|satur|sun)days?|wish)\b")
 
 
@@ -86,11 +110,11 @@ _F = r"(?:(?:the|my|your|some|these|those|with|with the) )*(?P<f>" + "|".join(so
 _ASK = (r"(?:(?:can|could|will|would) (?:you|we|i)(?: please)? |let's |let us |i(?:'d| would) (?:like|love)(?: you)? to |i want(?: you)? to |i'm ready to |i am ready to |"
         r"may i |go ahead and |please |you (?:can|may) )?")
 _ON = tuple(re.compile(_ASK + p) for p in (
-    rf"{_F} on", rf"(?:turn|switch|put) on {_F}", rf"(?:turn|switch|put) {_F} (?:back )?on", rf"(?:start|begin|activate|enable) {_F}",
+    rf"{_F} on", rf"(?:turn|switch|put) on {_F}", rf"(?:turn|switch|put) {_F} (?:back )?on", rf"(?:start|begin|activate|enable|resume|try)(?: with| doing)? {_F}", rf"(?:do|have) {_F}",
     rf"(?:i'm |i am )?ready for {_F}", rf"i (?:want|accept|would like|would love) {_F}", rf"i'd (?:like|love) {_F}", rf"bring on {_F}",
     rf"(?:i want|i'd like|i would like|i need) {_F} on"))
 _OFF = tuple(re.compile(_ASK + p) for p in (
-    rf"{_F} off", rf"(?:turn|switch|put) off {_F}", rf"(?:turn|switch|put) {_F} off", rf"(?:stop|disable|deactivate|end) {_F}", rf"no more {_F}",
+    rf"{_F} off", rf"(?:turn|switch|put) off {_F}", rf"(?:turn|switch|put) {_F} off", rf"(?:stop|disable|deactivate|end|pause|suspend)(?: doing)? {_F}", rf"no more {_F}",
     rf"(?:i want|i'd like|i would like|i need) {_F} off"))
 
 
@@ -111,7 +135,7 @@ def switch_request(text: str) -> tuple[str, str] | None:
             for p in patterns:
                 m = p.fullmatch(said)
                 if m is not None:
-                    if m.group("f") == "task" and " on" not in f" {said}" and " off" not in f" {said}":
+                    if m.group("f") in ("task", "daily task", "erotic task", "kinky task") and " on" not in f" {said}" and " off" not in f" {said}":
                         continue                                    # "I want a task" asks for one task, see wants_a_task
                     return _WORDS[m.group("f")], verb
     ready = _READY.search(" ".join(folded.split()))
@@ -127,7 +151,8 @@ _WHEN = r"(?: (?:now|today|tonight|right now|at once|this morning|this evening))
 _WANTS_TASK = re.compile(
     rf"(?:(?:can|could|may|might) i (?:please )?(?:have|get|do|receive) {_A_TASK}|(?:(?:can|could|will|would) you )?(?:please )?(?:give|send|assign|set) me {_A_TASK}|"
     rf"i(?:'d| would) (?:like|love) {_A_TASK}|i (?:want|need) {_A_TASK}|(?:do you have|have you got|is there|any) (?:a |any )?tasks?(?: for me)?|"
-    rf"(?:i'm |i am )?ready for {_A_TASK}|got a task for me){_WHEN}")
+    rf"(?:i'm |i am )?ready for {_A_TASK}|got a task for me|"
+    rf"(?:do you have|have you got|is there|got) (?:something|anything)(?: else| more| new)? (?:for me(?: to do)?|to do(?: for me)?)){_WHEN}")
 _STOPS = re.compile(
     r"(?:i (?:want|would like|wish) to |i'd like to |how (?:do|can|could) i |can i |may i |let me )(?:quit|leave|stop|cancel|end|get out of)"
     r"(?: (?:this|it|that|everything|all(?: of)? (?:this|it)|it all|now|the (?:bot|program|programme|arrangement|agreement|membership|whole thing)|my membership|completely|"
@@ -140,7 +165,7 @@ _SAFEWORD = re.compile(r"(?:(?:red|safe ?word|stop now|stop everything)[\s,.!]*)
 
 
 def wants_a_task(text: str) -> bool:
-    return _whole(_WANTS_TASK, text)
+    return any(_WANTS_TASK.fullmatch(said) is not None for said in _clauses(text))
 
 
 def wants_to_stop(text: str) -> bool:
@@ -150,7 +175,10 @@ def wants_to_stop(text: str) -> bool:
 
 def says_back(text: str) -> bool:
     """Only meaningful while their lock is open (the caller checks)."""
-    return _whole(_BACK, text)
+    if _whole(_BACK, text):
+        return True
+    return any(_BACK.fullmatch(said) is not None and re.search(r"lock|cage|device|belt", said) is not None for said in _clauses(text))      # "I'm home" alone in a
+                                                                                                                                          # longer message is talk
 
 
 def safeword(text: str) -> bool:

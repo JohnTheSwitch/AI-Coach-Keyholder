@@ -20,10 +20,10 @@ HYGIENE, PARTNER, EXEMPTION, WAYS = "hygiene", "partner", "exemption", "ways"
 
 _DEVICE = r"(it|this|that|(the|my) (cage|device|belt|lock|chastity\w*))"
 _LET_OUT = re.compile(r"\b((unlock|open|release|free) me|let me (out|off|free)|(get|be) (unlocked|released|freed|let out)|get (me )?out(?! of (?!"
-                      + _DEVICE + r"|chastity))|be out(?! of)|"
+                      + _DEVICE + r"|chastity))|be out(?! of (?!" + _DEVICE + r"|chastity))|"
                       r"need out|want out|wants? me (unlocked|out|free|released)|(take|get|have) " + _DEVICE + r" off|(open|unlock) (my|the) (lock|cage|device|belt)|"
                       r"i unlock|release (with|for)|remove (my|the) (cage|device|belt))\b")
-_ASKS = re.compile(r"\b(can|could|may|please|pls|i need|i want|i'd like|i would like|let me|would you|will you|i have to|i must|i gotta|wants? me|"
+_ASKS = re.compile(r"\b(can|could|may|please|pls|i need|need to (?:be|get) (?:out|unlocked|free)|i want|i'd like|i would like|let me|would you|will you|i have to|i must|i gotta|wants? me|"
                    r"am i allowed|is it ok\w*)\b")
 _SHORT = re.compile(r"^(unlock|release)( (me|with|for|to)( .*)?)?$|^(hygiene|shower|cleaning)( please)?$")       # "unlock for my wife", "hygiene"
 _NOT_A_REQUEST = re.compile(r"\b(when|what time|how long|how many|how much|why|can't wait|cannot wait|don't|do not|never|won't|wouldn't|if you (ever )?|"

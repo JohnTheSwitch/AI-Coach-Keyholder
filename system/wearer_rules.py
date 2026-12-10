@@ -35,9 +35,15 @@ _TOPICS = tuple((topic, re.compile(_LEAD + "(?:" + pattern + ")" + _TAIL)) for t
     ("release", rf"how (?:do|can|could|would) i (?:earn|get|win|deserve) (?:{_MY} )?(?:release|releases|token|tokens|release token)"
                 rf"|how (?:do|does) (?:{_MY} )?(?:release|releases|token|tokens|release tokens) work|how (?:is|are) (?:{_MY} )?(?:release|releases|tokens) earned"
                 rf"|what (?:is|are|s|'s) (?:{_MY} )?(?:token|tokens|release token|release tokens)(?: for)?|what do i (?:have to|need to|must) do (?:to (?:earn|get) (?:{_MY} )?(?:release|token)|to be released)"
+                r"|when (?:will|do|can|could|may|am) i (?:be |get |going to be |going to get )?(?:released|unlocked|out|let out|free|freed|a release|my release)"
                 rf"|how many tokens (?:do i have|have i got|have i earned|are there|do i need)|do i have (?:a|any) tokens?"),
     ("frozen", r"why (?:is|did you|have you)(?: my| the)? (?:lock|it|cage|timer)?(?: frozen| freeze it| freeze my lock| freeze)|why (?:did|have) you (?:freeze|frozen) (?:my lock|it)"
                r"|why am i frozen|what does (?:it mean that my lock is frozen|frozen mean|a frozen lock mean)|what is a frozen lock"),
+    ("skip", r"(?:can|could|may|am) i (?:please |allowed to )?(?:skip|miss|refuse|decline|postpone|say no to) (?:a|the|my|your|this|that|today's|tonight's|one)? ?(?:daily |erotic )*tasks?"
+             r"|what if i (?:can't|don't want to|cannot|don't) do (?:a|the|my|today's|this) tasks?"),
+    ("time", r"how (?:long|much time) do i have(?: (?:for|to (?:do|finish|complete)) (?:a|the|my|this|today's|each) tasks?)?|when (?:is|does) (?:the|my|today's) task (?:due|end)"),
+    ("help", r"what (?:can|should|do) i (?:say|write|tell|ask)(?: to)?(?: you)?|what (?:commands|words) (?:are there|can i use|do you (?:know|understand))|how (?:do|should|can) i (?:talk|write|speak) to you"
+             r"|do i have to use (?:exact|special|the exact|certain) (?:words|commands)|what (?:can|do) you understand"),
     ("tasks", r"what (?:will|would|does|do|is|are) (?:a|an|the|my|your|these)? ?(?:daily |erotic |obedience )*tasks? (?:look like|involve|be like|like)"
               r"|how (?:do|does|will) (?:the |my |your )?(?:daily |erotic |obedience )*tasks? work|what kind of (?:daily |erotic )?tasks(?: (?:do you give|will i get|are there|will you give me))?"
               r"|who (?:sees|will see|can see|looks at|checks|judges) (?:my |the |these |those )?(?:task )?(?:photos?|pictures?|pics?)|where do (?:my |the )?(?:photos?|pictures?) go"),
@@ -78,6 +84,16 @@ def rule_answer(topic: str, facts: RuleFacts) -> str:
         return (f"{facts.tasks}\nFirst I ask whether you're alone. Then the task appears in Chaster with its instruction, taken from what you love or like and the gear you own, "
                 "never from your limits. You have about an hour on top of the task's own time. The photo shows only what the task names, never your face or anything that "
                 "identifies you, and Chaster's community votes on it, so other Chaster users see it. `red` ends a task at once, with no consequence.")
+    if topic == "skip":
+        return ("A task is an order, so no. It comes off, and never counts against you, when somebody is home, when something hurts, or when you say `red`. If you simply don't do it, I "
+                "ask you what happened, and without a good reason it counts as missed. A kind of task you never want again: tell me, and it's gone for good.")
+    if topic == "time":
+        return ("About an hour on top of the task's own time, and never past the time you're alone. The message with the task says by when. If you need longer, somebody being home always "
+                "counts; a busy day doesn't.")
+    if topic == "help":
+        return ("Write the way you talk; you don't need exact words. For example: \"Can I have a task?\", \"I've finished it, Sir\", \"My sister just got home\", \"Please don't give me "
+                "that one again\", \"I need to clean the cage\", \"When will I be released?\" or \"I'm alone tomorrow from 10 to 2\". If I'm not sure what you mean, I ask. `red` stops "
+                "everything at once.")
     if topic == "missed":
         return ("I ask you what happened first. A reason I accept doesn't count against you, and a health or safety need never does. Without a reason it goes on your record: "
                 "your Trust goes down, your next release takes longer, and repeated misses can start a penalty.")

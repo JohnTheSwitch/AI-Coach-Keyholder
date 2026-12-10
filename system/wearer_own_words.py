@@ -144,6 +144,10 @@ class OwnWords:
         line = f"- New in your profile: {', '.join(f'{AREAS[a][0]} ({levels[a]})' for a in new)}."
         return [line + (" Nudity means at home, alone and with the curtains closed, never anything public." if "nudity" in new and levels["nudity"] != "limit" else "")]
 
+    def never_again(self, key: str, now: datetime) -> str | None:
+        """D164: their catalogue task is rejected for good; None when it is none."""
+        return self._kinks.reject(key, now) if self._kinks is not None else None
+
     def what_fits(self) -> list[str]:
         """D163: how many tasks fit them now, how to strike one, and what they love that waits for gear."""
         if self._kinks is None:
