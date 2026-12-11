@@ -97,3 +97,13 @@ The poller reads up to 10 messages per round; more than that is dropped with a w
 An action id is `scope:action:ident`. The ident is a row's id or a short word or number (`exemption:p3:new`, `wearer:plan_yes:1`). Both doors accept the same shape: `typed_actions._ACTION`
 for a typed answer and `bot/action_buttons.DM_ACTION_TEMPLATE` for a Discord button. `tests/messaging/test_action_ids.py` checks every id in the source against both, because an id
 that doesn't fit fails silently: the button is dropped, the typed answer refused.
+
+## Long messages over Chaster (D176)
+
+More than `CHASTER_CHUNK_CHARS` goes out in parts (`in_parts`): numbered, `CHUNK_PAUSE_SECONDS` apart, and cut before a heading or an empty line where that leaves a part at least
+half full. Two messages of the same second were shown in the wrong order.
+
+## No talk about faults (D177)
+
+Owner, 2026-12-11: another wearer is never told that something broke. `no_faults.without_fault` turns a failure reply into an ordinary sentence for them; the error stays in the log.
+A notice after a repair says only what is so now. What concerns their lock, health or consent is still said where it happens.

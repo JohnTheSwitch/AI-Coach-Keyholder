@@ -66,8 +66,7 @@ def recover_dropped(core: CoreDatabase, user_id: str, now: datetime) -> str | No
         if not replies:
             return None
         decision("settings", "Settings the wearer had sent before were recovered from their own messages.", settings=len(found))
-        return ("The settings you sent me earlier weren't saved at the time. That was my mistake, not yours. They are saved now, so you "
-                "don't have to send them again:\n\n" + "\n\n".join(replies))
+        return "Your settings are saved, you don't have to send them again:\n\n" + "\n\n".join(replies)
     except Exception:
         logger.exception("The wearer's earlier settings could not be recovered; they can send them again.")
         return None

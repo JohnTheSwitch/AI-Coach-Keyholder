@@ -56,7 +56,7 @@ READ_SCHEMA = {"type": "object", "properties": {"seal_visible": {"type": "boolea
 ABOUT_SEAL = ("If you keep a backup key behind a numbered seal, I can check the seal for you, whenever you like. Say \"check my seal\": I give you two words to write on paper, and you "
               "send me a photo of the paper next to the seal. I compare the number with the first one. I never ask for it myself, and a different number never costs you anything.")
 NOT_MINE = "I can't tell what that picture is for. I only look at photos of the seal on your backup key: say \"check my seal\" and I tell you how. For anything else, tell me in words."
-UNREADABLE_FILE = "I couldn't open that picture. That's on my side, and it doesn't count against you. Please try once more, as an ordinary photo."
+UNREADABLE_FILE = "Send me that picture once more, please, as an ordinary photo. It doesn't count against you."
 LATER = "I can't read photos right now. Send it again in a few minutes; your two words stay the same."
 
 _SEAL = re.compile(r"\bseal(?:s|ed)?\b")

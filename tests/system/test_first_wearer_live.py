@@ -208,7 +208,7 @@ class TestSettingsDroppedBefore:
         assert WearerLocaleStore(runtime.core).get() == WearerLocale("America/Los_Angeles", "CA")
         assert runtime.kinks.levels()["cbt"] == "limit" and runtime.custom_tasks.limits()["hard"] == "needles tickling"
         [text] = self.notices(e)
-        assert "weren't saved" in text and "America/Los_Angeles" in text and "needles tickling" in text and "I connect it by myself" in text
+        assert "Your settings are saved" in text and "America/Los_Angeles" in text and "needles tickling" in text and "I connect it by myself" in text
         assert "`timezone eastern USA`" not in text                                  # what is saved is no open step
         runtime.kinks.command(runtime.wearer_user_id, "kinks limit bondage", e.w.clock.now())
         again = e.supervisor._factory.build(e.tenant_id)

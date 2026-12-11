@@ -389,7 +389,7 @@ class Everyday:
             return
         said = self._about_the_plan(chosen[0].split(":")[1], now)
         decision("training", "A recorded answer to the training plan was carried out late.", action=chosen[0])
-        self.custom.tell(f"custom_tasks:plan:{number}:answer", "Your answer to the training plan got stuck on my side. That was my mistake, and it counts now. " + said, now)
+        self.custom.tell(f"custom_tasks:plan:{number}:answer", said, now)
 
     def _sets(self, user_id: str, text: str, now: datetime) -> str | None:
         """D172: "Done. Goblet squats 20 lb 12, 10, 10": the sets are kept, and the session that is out counts as done when they say so."""
@@ -464,8 +464,7 @@ class Everyday:
             return None
         for piece in new:
             self.obedience.set_gear(piece, 1, now)
-        them = _listed([self.obedience.gear_name(p) for p in new])
-        lines = [f"You told me about your {them}, and I said I didn't know them. That was my mistake, not yours: they're on your list now, and tasks can use them.",
+        lines = [f"On your gear list now: {_listed([self.obedience.gear_name(p) for p in new])}, for your tasks.",
                  "From now on you don't need a command for that. Just mention a piece you have, and I ask whether to add it."]
         return "\n".join([*lines, *(self._own.what_fits() if self._own is not None else [])])
 

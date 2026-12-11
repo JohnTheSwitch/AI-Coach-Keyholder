@@ -223,7 +223,7 @@ class TestALostAnswer:
             x.day.finish_plan_answer(MORNING + timedelta(hours=7))
         assert x.on == {"workouts"} and x.custom.waiting_plan() is None
         [said] = self.notices(x)
-        assert said.startswith("Your answer to the training plan got stuck on my side.") and "It's your plan now" in said
+        assert "my side" not in said and "mistake" not in said and "It's your plan now" in said
 
     def test_an_answer_to_an_older_plan_decides_nothing(self, tmp_path) -> None:
         x = self.ready(tmp_path, "wearer:plan_yes:1", MORNING)

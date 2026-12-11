@@ -23,7 +23,7 @@ from infrastructure.database import Database as CoreDatabase
 from infrastructure.database import Transaction, apply_transition
 from infrastructure.time_format import iso as _iso
 
-__all__ = ["Notification", "NotificationQueue", "DeliveryResult", "enqueue_in_transaction", "get_waiting_keys", "get_held_keys", "RETRY_DELAYS", "MAX_ATTEMPTS", "STALE_CLAIM"]
+__all__ = ["drop_lead_while_waiting", "Notification", "NotificationQueue", "DeliveryResult", "enqueue_in_transaction", "get_waiting_keys", "get_held_keys", "RETRY_DELAYS", "MAX_ATTEMPTS", "STALE_CLAIM"]
 
 # Rising delays, then once an hour: a long outage is ridden out, and a dead channel stops after about a day.
 RETRY_DELAYS = (timedelta(minutes=1), timedelta(minutes=2), timedelta(minutes=5), timedelta(minutes=15), timedelta(minutes=30))
@@ -98,6 +98,13 @@ def withdraw_in_transaction(tx: Transaction, dedupe_key: str) -> bool:
     """Live, 2026-12-05: a question held for quiet hours went out after he had already answered it. A notice still waiting (never claimed or
     tried) whose point has passed is taken back; True when one was."""
     return tx.execute("DELETE FROM notifications WHERE dedupe_key = ? AND status = 'pending' AND attempts = 0", (dedupe_key,)).rowcount > 0
+
+
+def drop_lead_while_waiting(core: CoreDatabase, lead: str) -> int:
+    """D177: the same opening sentence taken off notices that have not gone out yet. Returns how many."""
+    return apply_transition(core, write=lambda tx, _s: tx.execute(
+        "UPDATE notifications SET text = substr(text, ?) WHERE status = 'pending' AND attempts = 0 AND substr(text, 1, ?) = ? AND length(text) > ?",
+        (len(lead) + 1, len(lead), lead, len(lead))).rowcount)
 
 
 class NotificationQueue:

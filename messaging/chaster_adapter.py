@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import datetime
 from typing import Awaitable, Callable
 from urllib.parse import urlsplit
@@ -32,15 +33,35 @@ from infrastructure.clock import Clock
 from infrastructure.time_format import parse_iso
 from messaging.adapter import BaseMessagingAdapter
 from messaging.chaster_reply import ChasterReply
-from messaging.discord_adapter import FAILURE_REPLY, split_message
+from messaging.discord_adapter import split_message
 from messaging.models import ChannelType, UnifiedMessage
+from messaging.no_faults import ONCE_MORE
 
 logger = logging.getLogger("ai_coach_keyholder.messaging.chaster")
 
-__all__ = ["ChasterMessagingAdapter", "CHASTER_CHUNK_CHARS", "MAX_PICTURES", "picture_urls"]
+__all__ = ["ChasterMessagingAdapter", "in_parts", "CHASTER_CHUNK_CHARS", "MAX_PICTURES", "picture_urls"]
 
 CHASTER_CHUNK_CHARS = 1500           # conservative: the OpenAPI document gives no maximum
+CHUNK_PAUSE_SECONDS = 1.5
 MAX_PICTURES = 2                     # read per message, as on Discord
+
+
+def in_parts(text: str) -> list[str]:
+    """D176 (live, 2026-12-10): a long training plan was sent as two messages in one second, and Chaster showed the end of the first as the last thing in the chat. So each part
+    says which one it is, and a part ends before a heading or an empty line where that leaves it at least half full."""
+    limit = CHASTER_CHUNK_CHARS - len("(99/99)\n")
+    if len(text) <= CHASTER_CHUNK_CHARS:
+        return split_message(text, CHASTER_CHUNK_CHARS)
+    parts, rest = [], text
+    while len(rest) > limit:
+        cut = max(rest.rfind("\n\n", 0, limit), rest.rfind("\n**", 0, limit))
+        if cut < limit // 2:
+            cut = rest.rfind("\n", 0, limit)
+        cut = limit if cut <= 0 else cut
+        parts.append(rest[:cut])
+        rest = rest[cut:].lstrip("\n") if cut != limit else rest[cut:]
+    parts = [p for p in (*parts, rest) if p.strip()]
+    return [f"({n}/{len(parts)})\n{part}" for n, part in enumerate(parts, start=1)] if len(parts) > 1 else parts
 
 
 def _sent_at(message: dict) -> datetime | None:
@@ -72,6 +93,7 @@ class ChasterMessagingAdapter(BaseMessagingAdapter):
         self._bot_user_id = bot_user_id
         self._clock = clock
         self._handler = handler
+        self._pause: Callable[[float], None] = time.sleep
 
     async def send_message(self, target_id: str, content: str, *, pictures: tuple[bytes, ...] = ()) -> bool:
         if not isinstance(target_id, str) or not target_id.strip() or not isinstance(content, str) or not content.strip():
@@ -108,7 +130,7 @@ class ChasterMessagingAdapter(BaseMessagingAdapter):
             text = await self._handler(payload)
         except Exception:
             logger.exception("The message handler failed for a Chaster message.")
-            text = FAILURE_REPLY
+            text = ONCE_MORE
         if isinstance(text, ChasterReply):
             conversation_id = (payload.raw_payload or {}).get("chaster_conversation_id")
             if text.pictures and conversation_id:
@@ -146,7 +168,9 @@ class ChasterMessagingAdapter(BaseMessagingAdapter):
                 logger.warning("Chaster messaging is unavailable: the bot account has no connection with the messaging scope.")
                 return False
             attachment = self._upload(pictures)
-            for chunk in split_message(content, CHASTER_CHUNK_CHARS):
+            for n, chunk in enumerate(in_parts(content)):
+                if n:
+                    self._pause(CHUNK_PAUSE_SECONDS)                  # never two messages in the same second: their order in the chat is not certain then
                 extra = {"attachments": attachment} if attachment else {}
                 attachment = None                                     # the pictures go with the first chunk only
                 self._tokens.call_with_token(

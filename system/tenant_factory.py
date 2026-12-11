@@ -48,6 +48,8 @@ from infrastructure.time_format import parse_iso
 from infractions.wiring import SLEEP_GAP
 from lock_state.repository import LockState
 from memory_system.working_memory import InMemoryWorkingMemory
+from messaging.no_faults import without_fault
+from notifications.queue import drop_lead_while_waiting
 from system.composition import RulesExecutionWiring, build_rules_and_execution
 from system.managed_lock_source import ManagedLockObservationSource
 from system.periodic import run_periodic_cycle
@@ -137,7 +139,8 @@ class TenantRuntime:
 
     def handle_message(self, incoming: IncomingMessage) -> OutgoingMessage:
         """The tenant's own application entry (the Discord routing of E3 calls it). It never sees another tenant's data."""
-        return self.application_service.handle_message(incoming)
+        said = self.application_service.handle_message(incoming)
+        return replace(said, text=without_fault(said.text)) if isinstance(said, OutgoingMessage) else said
 
     def move_deadlines(self, now: datetime) -> None:
         """D175: nobody can answer a bot that is off, so open questions wait for the time it was off or the PC slept (owner, 2026-11-10; only his own did)."""
@@ -652,6 +655,10 @@ class TenantFactory:
         from messaging.typed_actions import get_last_choice
         day.last_choice = lambda prefix: get_last_choice(core, runtime.wearer_user_id, prefix)
         runtime.extra_ticks.append(("training plan answer", day.finish_plan_answer))
+        try:                                                 # D177: one written before the owner's rule and still waiting for the end of the night
+            drop_lead_while_waiting(core, "Your answer to the training plan got stuck on my side. That was my mistake, and it counts now. ")
+        except Exception:
+            log_fallback(logger, "A waiting notice could not be reworded; it goes out as it is.")
         if obedience is None or kinks is None:
             return
         from custom_tasks.training_interview import PROMPT, TrainingInterview
@@ -1601,6 +1608,8 @@ class TenantFactory:
             from messaging.chaster_reply import ChasterReply
             from messaging.late import SENT_OFFLINE, moment_of
             reply, late = _turn(user_id, text, message_id, unified), moment_of(unified, s.clock.now())[1]
+            if reply is not None:                                  # D177: a fault is for the log, not for the wearer
+                reply = replace(reply, text=without_fault(reply.text)) if isinstance(reply, ChasterReply) else without_fault(reply)
             if late and reply is not None:
                 reply = replace(reply, text=f"{SENT_OFFLINE}\n{reply.text}") if isinstance(reply, ChasterReply) else f"{SENT_OFFLINE}\n{reply}"
             from database.database import Database as _Db

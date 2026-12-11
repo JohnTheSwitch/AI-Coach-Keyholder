@@ -322,7 +322,7 @@ class TestShapedAroundThem:
             TenantFactory._gear_again(day.rt, day.rt.core, db, tenant, NOW)
         with day.rt.core.transaction() as tx:
             rows = tx.fetch_all("SELECT text FROM notifications WHERE dedupe_key = 'settings:gear_again'")
-        assert len(rows) == 1 and rows[0]["text"].startswith("You told me about your blindfold and leash, and I said I didn't know them.")
+        assert len(rows) == 1 and rows[0]["text"].startswith("On your gear list now: blindfold and leash, for your tasks.")
         assert day.rt.everyday.obedience.owned_gear() == {"blindfold", "leash"}
 
     def test_the_list_shows_no_photo_when_none_is_needed(self, day) -> None:

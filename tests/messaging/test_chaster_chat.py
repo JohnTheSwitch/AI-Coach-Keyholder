@@ -25,11 +25,12 @@ from infrastructure.clock import FrozenClock
 from infrastructure.database import Database as CoreDatabase
 from memory_system.working_memory import InMemoryWorkingMemory
 from messaging.channel_service import ChannelPreferenceService, OptInStatus
-from messaging.chaster_adapter import CHASTER_CHUNK_CHARS, ChasterMessagingAdapter
+from messaging.chaster_adapter import CHASTER_CHUNK_CHARS, CHUNK_PAUSE_SECONDS, ChasterMessagingAdapter
 from messaging.chaster_loop import run_chaster_chat_loop
 from messaging.chaster_poller import MAX_MESSAGE_AGE, MAX_PER_POLL, ChasterConversationPoller
-from messaging.discord_adapter import FAILURE_REPLY, DiscordMessagingAdapter
+from messaging.discord_adapter import DiscordMessagingAdapter
 from messaging.models import ChannelType
+from messaging.no_faults import ONCE_MORE
 from messaging.router import MessageRouter
 from messaging.routes import MessageRouteRepository
 from tests.application.test_chaster_llm_tool_integration import NOW, ToolModel, _apply_migrations, _incoming, _onboard
@@ -205,7 +206,20 @@ class TestAdapter:
         assert run(w.adapter.send_message(CONV, "hello there")) is True
         assert w.chat.sent == [(CONV, "hello there")]
 
+    def test_a_long_message_comes_in_numbered_parts_one_after_the_other(self, w) -> None:
+        """D176 (live, 2026-12-10): two parts of a plan were sent within a second and the first one stood last in the chat."""
+        paused = []
+        w.adapter._pause = lambda seconds: paused.append((seconds, len(w.chat.sent)))
+        section = "**Part of the plan**\n" + "- an exercise with a few words\n" * 20
+        assert run(w.adapter.send_message(CONV, section * 3 + "Answer with the number:\n1 = Yes")) is True
+        first, second = [m for _, m in w.chat.sent]
+        assert first.startswith("(1/2)\n**Part") and second.startswith("(2/2)\n**Part") and second.endswith("1 = Yes") and first.count("**Part") == 2
+        assert paused == [(CHUNK_PAUSE_SECONDS, 1)] and CHUNK_PAUSE_SECONDS > 1
+        w.chat.sent.clear()
+        assert run(w.adapter.send_message(CONV, "Short.")) is True and w.chat.sent == [(CONV, "Short.")] and len(paused) == 1
+
     def test_long_text_is_split_into_chunks(self, w) -> None:
+        w.adapter._pause = lambda seconds: None
         assert run(w.adapter.send_message(CONV, "z" * (CHASTER_CHUNK_CHARS * 2 + 5))) is True
         assert len(w.chat.sent) == 3 and all(len(m) <= CHASTER_CHUNK_CHARS for _, m in w.chat.sent)
 
@@ -243,7 +257,7 @@ class TestAdapter:
         adapter = ChasterMessagingAdapter(token_manager=w.tokens, client=w.chat, connections=w.connections,
                                           bot_user_id=w.bot_id, clock=w.clock, handler=handler)
         run(adapter.handle_incoming_message(adapter.unify(user_id=w.user.id, conversation_id=CONV, message=msg("m1"))))
-        assert w.chat.sent == [(CONV, FAILURE_REPLY)]
+        assert w.chat.sent == [(CONV, ONCE_MORE)]
 
 
 # ---------------------------------------------------------------------------------------------- polling

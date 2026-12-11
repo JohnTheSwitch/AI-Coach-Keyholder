@@ -168,5 +168,5 @@ class OwnWords:
         asked = any(asks_who_sets_tasks(text) for _at, text in messages)
         if not parts and not asked:
             return None
-        head = "I missed some of what you told me earlier and gave you a wrong answer. That was my mistake, not yours; you don't have to send anything again."
+        head = "I went through everything you told me. You don't have to send anything again."
         return "\n\n".join([head, *parts, self.about_tasks()])

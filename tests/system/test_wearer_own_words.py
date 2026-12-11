@@ -115,7 +115,7 @@ class TestWhatWasMissedBefore:
 
     def test_it_is_saved_and_told_once(self, tmp_path, monkeypatch) -> None:
         rt, [text] = self.build(tmp_path, monkeypatch, [PROSE, "Should I add tasks to my lock?"])
-        assert rt.kinks.levels()["bondage"] == "love" and "That was my mistake" in text and "Tasks come from me" in text
+        assert rt.kinks.levels()["bondage"] == "love" and "I went through everything you told me" in text and "mistake" not in text and "Tasks come from me" in text
 
     def test_nothing_missed_tells_nothing_and_later_it_never_runs(self, tmp_path, monkeypatch) -> None:
         assert self.build(tmp_path, monkeypatch, ["Good morning"])[1] == []
