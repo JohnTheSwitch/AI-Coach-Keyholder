@@ -91,3 +91,9 @@ proxy (`chaster/conversation_client.py::_why`).
 `START_TRIES` rounds for a chat that can't be read yet. `messaging/late.py`: a message older than 5 minutes is handled at the time it was sent (as on Discord since 2026-11-10) and the
 reply says so. The one exception is opening a lock: an option or a reason sent hours ago opens nothing, because nobody may be there to relock; the wearer is told to ask again.
 The poller reads up to 10 messages per round; more than that is dropped with a warning in the log.
+
+## Ids of options (D173)
+
+An action id is `scope:action:ident`. The ident is a row's id or a short word or number (`exemption:p3:new`, `wearer:plan_yes:1`). Both doors accept the same shape: `typed_actions._ACTION`
+for a typed answer and `bot/action_buttons.DM_ACTION_TEMPLATE` for a Discord button. `tests/messaging/test_action_ids.py` checks every id in the source against both, because an id
+that doesn't fit fails silently: the button is dropped, the typed answer refused.

@@ -29,6 +29,9 @@ from infrastructure.text import plain_text
 from schedule_settings.alone import DAY_NAMES
 from custom_tasks.service import plan_buttons
 from system.gear_talk import mentioned
+from training.how_to import asks_how, how_to, says_unfamiliar
+from training.plan import short_name
+from training.service import named_exercises
 from system.seal_check import wants_seal_check
 from system.wearer_rules import rule_answer, rule_question
 from system.wearer_intent import may_be_a_request
@@ -54,6 +57,7 @@ HOURS_FIXED_AT = datetime(2026, 12, 11, 6, 0, tzinfo=timezone.utc)        # mess
 ASK_WHEN_ALONE = ("When are you usually alone? Tell me in your own words, for example \"I'm alone on weekdays from 9 to 3\", and your tasks come only then. "
                   "Until I know, they come in your free time.")
 ANSWER_WITHIN = timedelta(hours=24)
+STUCK_AFTER = timedelta(minutes=5)            # D173: an answer that arrives decides the plan at once, so a recorded one still waiting after this is lost
 WAYS_TO_STOP = ("- One thing only: `features` shows what is on, `<feature> off` ends it (while you're locked I ask again after 24 hours first).\n"
                 "- Every lock action: `halt`.\n"
                 "- All of it: `leave`. Your lock then goes back to your keyholder, who is asked to unlock it for you.\n"
@@ -104,6 +108,7 @@ class Everyday:
         self.obedience = None                    # obedience.service.ObedienceTasks, once it runs
         self.exemptions = None                   # exemptions.service.ExemptionService
         self._asked_at: datetime | None = None   # when they were last asked when they are alone
+        self.last_choice: Callable[[str], tuple[str, datetime] | None] | None = None       # D173: their last typed answer by its prefix
         self.start_workouts: Callable[[datetime], object] | None = None      # D172: the `workouts` switch, after their yes to the plan
         self.set_tasks: Callable[[bool, datetime], object] | None = None     # writes the `erotic tasks` switch after the answer about the photos
         self.photos: Callable[[], bool] = lambda: True                       # D162: False when their tasks need no photo: nothing to agree to
@@ -294,6 +299,8 @@ class Everyday:
             return self._about_the_plan(answer, now, text)
         if (sets := self._sets(user_id, text, now)) is not None:
             return sets
+        if (how := self._how(text)) is not None:
+            return how
         if self.obedience is not None and not self.photos() and says_done(text) and (task := self.obedience.open_task()) is not None:
             return self.obedience.press(user_id=user_id, row_id=task["id"], action="done", now=now)
         if never_again(text) and (gone := self._never_again(now)) is not None:
@@ -314,11 +321,39 @@ class Everyday:
             if self.start_workouts is not None:
                 self.start_workouts(now)
             return ("Good. It's your plan now. On a training day I send you the session in the morning, and you do it when it suits you that day. Tell me when you've done it, and what you "
-                    "managed. Something hurts? Stop and tell me; that never counts against you.")
+                    "managed. Something hurts? Stop and tell me; that never counts against you." + self._how_it_works())
         self.custom.decide_plan(False, now)
         if self.interview is None:
             return "Then that plan is gone."
         return self.interview.change_in_words(text, now) if action == "plan_change" else self.interview.decline(now)
+
+    def _how_it_works(self) -> str:
+        plan = self.custom.training_plan()
+        known = next((short_name(e) for e in plan.exercises.values() if how_to(e.name)), None) if plan is not None else None
+        return "" if known is None else f" The first time an exercise comes up, I explain how it's done. You can also ask me any time: \"How do I do the {known.lower()}?\""
+
+    def _how(self, text: str) -> str | None:
+        """D173: how an exercise of their plan is done, also while the plan still waits for their answer."""
+        plan = self.custom.training_plan() or self.custom.plan_to_decide() if self.custom is not None else None
+        if plan is None:
+            return None
+        if says_unfamiliar(text):
+            return "That's no problem." + self._how_it_works() if self.custom.training_plan() is not None else None
+        if not asks_how(text):
+            return None
+        said = [f"{plan.exercises[key].name}: {how}" for key in named_exercises(plan, text) if (how := how_to(plan.exercises[key].name)) is not None]
+        return "\n".join(said) if said else None
+
+    def finish_plan_answer(self, now: datetime) -> None:
+        """D173 (live, 2026-12-11): a typed answer to the plan that was recorded but never carried out is carried out, and they are told. Nothing to do otherwise:
+        an answer that arrives decides the plan at once."""
+        number = self.custom.waiting_plan() if self.custom is not None and self.last_choice is not None else None
+        chosen = self.last_choice("wearer:plan_") if number is not None else None
+        if chosen is None or chosen[0].rpartition(":")[2] != str(number) or now - chosen[1] < STUCK_AFTER:
+            return
+        said = self._about_the_plan(chosen[0].split(":")[1], now)
+        decision("training", "A recorded answer to the training plan was carried out late.", action=chosen[0])
+        self.custom.tell(f"custom_tasks:plan:{number}:answer", "Your answer to the training plan got stuck on my side. That was my mistake, and it counts now. " + said, now)
 
     def _sets(self, user_id: str, text: str, now: datetime) -> str | None:
         """D172: "Done. Goblet squats 20 lb 12, 10, 10": the sets are kept, and the session that is out counts as done when they say so."""

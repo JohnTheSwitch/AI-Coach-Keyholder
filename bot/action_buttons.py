@@ -33,7 +33,7 @@ __all__ = ["REVIEW_CONSENT_TEMPLATE", "COACH_TEMPLATE", "DM_ACTION_TEMPLATE", "R
 
 REVIEW_CONSENT_TEMPLATE = r"review_consent:(?P<action>accept|decline|revoke):(?P<lock>[A-Za-z0-9_-]{1,64})"
 COACH_TEMPLATE = r"coach:(?P<action>accept|morning|afternoon|evening|decline|kept|partly|missed|later):(?P<ident>[0-9a-f-]{36})"
-DM_ACTION_TEMPLATE = r"(?P<scope>exemption|infraction|hygiene|lock_report|proof|recovery|obedience|training|optout|board|lines|temptation|joinreq|wearer):(?P<action>[a-z0-9_]{1,20}):(?P<ident>[0-9a-f-]{36})"
+DM_ACTION_TEMPLATE = r"(?P<scope>exemption|infraction|hygiene|lock_report|proof|recovery|obedience|training|optout|board|lines|temptation|joinreq|wearer):(?P<action>[a-z0-9_]{1,20}):(?P<ident>[0-9a-z-]{1,64})"
 DM_ACTIONS_ATTRIBUTE = "dm_actions"              # the bot attribute: {scope: facade with press(discord_user_id=, action=, ident=) -> OutgoingMessage}
 HANDLER_ATTRIBUTE = "review_consent_dm"          # the bot attribute holding the ReviewConsentDm facade
 COACH_ATTRIBUTE = "coach_dm"                     # the bot attribute holding the CoachDm facade
@@ -159,7 +159,7 @@ def remaining_actions(message: discord.Message, ident: str) -> tuple[ActionSpec,
     """The message's buttons without the card that was just decided."""
     return tuple(ActionSpec(action_id=button.custom_id, label=button.label or "", style=button.style.name)
                  for row in message.components for button in row.children
-                 if button.custom_id and not button.custom_id.endswith(ident))
+                 if button.custom_id and button.custom_id.rpartition(":")[2] != ident)
 
 
 # (compiled template, factory(match, spec) -> DynamicItem): every flow that offers buttons registers here.

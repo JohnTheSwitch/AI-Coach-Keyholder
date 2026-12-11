@@ -36,6 +36,7 @@ from infrastructure.decision_log import decision
 from infrastructure.outbox import DomainEvent, write_event
 from infrastructure.time_format import iso as _iso
 from notifications.queue import enqueue_in_transaction
+from training.how_to import how_to
 from training.plan import DAY_NAMES, NO_LOAD, OWNER_PLAN, Exercise, Plan, _load, sets_text, short_name
 
 # D114 (owner, 2026-12-05, "Plans move it"; live: no workout verified 17 Nov - 5 Dec, three of eight sessions taken off for plans): an
@@ -48,7 +49,7 @@ _EXCUSED = {("skipped", "no_free_slot"), ("cancelled", "plans"), ("cancelled", "
 SHORT_BY_DONE_FROM = date(2026, 12, 7)     # owner, 2026-11-30: the first week whose short session follows what he did
 logger = logging.getLogger("ai_coach_keyholder.training")
 
-__all__ = ["TrainingPlan", "TrainingDay", "DELOAD_EVERY_WEEKS", "RETURN_LEG_DAYS"]
+__all__ = ["TrainingPlan", "TrainingDay", "named_exercises", "DELOAD_EVERY_WEEKS", "RETURN_LEG_DAYS"]
 
 DELOAD_EVERY_WEEKS = 7
 RETURN_LEG_DAYS = 2
@@ -141,6 +142,7 @@ class TrainingPlan:
             return None
         optional = session.endswith("_short")
         made_up = None if optional else self._makeup_for(day)
+        new = [] if plan is OWNER_PLAN else self._first_time(plan, day, plan.sessions[session][1])
         self._record(day, session, makeup_of=made_up[1] if made_up is not None else None)
         title, keys = plan.sessions[session]
         deload = self._deload_week(day)
@@ -151,6 +153,8 @@ class TrainingPlan:
             lines.append(plan.warm_up[session])
         for key in keys:
             lines.append("- " + self._line(plan.exercises[key], deload=deload, returning=returning, plan=plan))
+        if new:
+            lines += ["How it's done:"] + [f"- {short_name(plan.exercises[key])}: {how_to(plan.exercises[key].name)}" for key in new]
         if plan is OWNER_PLAN:
             lines.append("Keep 1-2 reps in reserve on squats, deadlifts and bench; isolation work close to failure. "
                          "Log your sets here: `log squat 105 4x9`; different weights: `log bench 75x5 75x4 60x10`; added weight: "
@@ -172,6 +176,13 @@ class TrainingPlan:
         return TrainingDay(key=f"training:{'short:' if optional else ''}{session}",
                            text=f"Workout done: {name}. {plan.proof}",           # owner, 2026-11-15: voters see this; brief, no code mention
                            details="\n".join(lines), optional=optional)
+
+    def _first_time(self, plan: Plan, day: date, keys) -> list[str]:
+        """D173: the exercises of this session that were in none of their sessions before `day` and that have instructions."""
+        with self._core.transaction() as tx:
+            rows = tx.fetch_all("SELECT DISTINCT session_key FROM training_sessions WHERE user_id = ? AND local_date < ?", (self.user_id, day.isoformat()))
+        seen = {k for r in rows if r["session_key"] in plan.sessions for k in plan.sessions[r["session_key"]][1]}
+        return [k for k in keys if k not in seen and how_to(plan.exercises[k].name) is not None]
 
     def is_training_day_now(self, now: datetime) -> bool:
         """Read-only: today (local) has a session (earn the release: the session is then the release task)."""
@@ -709,6 +720,18 @@ _LOG_START = re.compile(r"^\s*log(?:\s|:|$)", re.IGNORECASE)
 _LEAD = re.compile(r"^(?:(?:and|then|also|plus|log|i|did|i did|i've done|managed|done|finished|today|sir|miss|with|my|the|it's done|all done)\b[\s,:.!]*)+")
 _SETS_OF = re.compile(r"(\d+)\s*(?:sets?|rounds?)\s*(?:of|x|with)?\s*(\d+)(?:\s*reps?)?")
 _SPLIT = re.compile(r"[\n;]+|(?<=[a-z0-9])[.!]\s+|(?:,|\band\b|\bthen\b)\s*(?=[a-z])")
+
+
+def named_exercises(plan: Plan, text: str) -> list[str]:
+    """D173: the keys of the plan's exercises that a message names, each once, the longest names first ("rowing machine" is not also "row")."""
+    folded, out = " ".join(text.lower().replace("\u2019", "'").split()), []
+    for name in sorted(plan.aliases, key=len, reverse=True):
+        pattern = rf"(?<![a-z-]){re.escape(name)}(?:e?s)?(?![a-z-])"
+        if re.search(pattern, folded):
+            folded = re.sub(pattern, " ", folded)
+            if plan.aliases[name] not in out:
+                out.append(plan.aliases[name])
+    return out
 
 
 def entries_in_words(plan: Plan, text: str) -> list[str]:

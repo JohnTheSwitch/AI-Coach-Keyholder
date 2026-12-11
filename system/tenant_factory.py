@@ -624,6 +624,9 @@ class TenantFactory:
         day.custom = custom                                   # D172: their answer to the plan, in words or with a button
         day.start_workouts = lambda at: runtime.features.set(runtime.wearer_user_id, "workouts", True, at)
         custom.photos = lambda: runtime.proof_checks is None or runtime.proof_checks.photos()
+        from messaging.typed_actions import get_last_choice
+        day.last_choice = lambda prefix: get_last_choice(core, runtime.wearer_user_id, prefix)
+        runtime.extra_ticks.append(("training plan answer", day.finish_plan_answer))
         if obedience is None or kinks is None:
             return
         from custom_tasks.training_interview import PROMPT, TrainingInterview

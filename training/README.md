@@ -111,3 +111,9 @@ session plus at least one short one; skipping a short session costs nothing else
   home. The owner's own sessions still come at the start of his free time.
 - **Reporting without commands:** `entries_in_words` finds the plan's exercises and their sets in an ordinary message, `log_in_words` keeps them (a weight they leave out is the plan's), and
   "done" beside them closes the session (`says_session_done`). `log ...` still works.
+
+## How an exercise is done (D173, 2026-12-11)
+
+`how_to.py` holds three short sentences per exercise, found by its name. Another wearer reads them under the first session that contains the exercise (`_first_time`), and whenever they ask
+("How do I do a dead bug?", `system/wearer_everyday.py` `_how`), also while the plan still waits for their answer. Fixed text on purpose: the model never gives form advice here, and an
+exercise that isn't in the list gets no instructions.

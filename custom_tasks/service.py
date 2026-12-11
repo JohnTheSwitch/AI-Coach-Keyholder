@@ -231,6 +231,16 @@ class CustomTasks:
         row = self._plan_row("proposed")
         return None if row is None else int(row["number"])
 
+    def plan_to_decide(self):
+        """D173: the plan that waits for their decision, or None."""
+        from training.plan import plan_from_json
+        row = self._plan_row("proposed")
+        return None if row is None else plan_from_json(json.loads(row["plan_json"]))
+
+    def tell(self, key: str, text: str, now: datetime) -> None:
+        """One message to the wearer, once per key."""
+        apply_transition(self._core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=self.user_id, kind="custom_tasks", dedupe_key=key, now=now, text=text))
+
     def decide_plan(self, approve: bool, now: datetime) -> str:
         """The buttons under the plan (D172), as `training plan approve` / `training plan reject`."""
         return self._decide_plan(approve, now)

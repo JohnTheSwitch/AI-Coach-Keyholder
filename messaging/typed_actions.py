@@ -9,6 +9,7 @@ the Discord button would have been (`ActionDispatcher`), as that user: the same 
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from datetime import datetime, timedelta
@@ -23,11 +24,12 @@ from infrastructure.time_format import parse_iso as _parse_iso
 
 logger = logging.getLogger("ai_coach_keyholder.messaging.typed_actions")
 
-__all__ = ["TypedActions", "ActionDispatcher", "OPTIONS_VALID", "INTERNAL_PREFIX", "render_options"]
+__all__ = ["TypedActions", "ActionDispatcher", "OPTIONS_VALID", "INTERNAL_PREFIX", "render_options", "get_last_choice"]
 
 OPTIONS_VALID = timedelta(hours=24)
 INTERNAL_PREFIX = "internal:"            # a press on behalf of an internal user id (never a Discord id: those are digits only)
-_ACTION = re.compile(r"^(?P<scope>[a-z_]{1,30}):(?P<action>[a-z0-9_]{1,20}):(?P<ident>[0-9a-f-]{36})$")
+# The ident is a row's id, or a short word or number ("exemption:p3:new", "wearer:plan_yes:1"): live, 2026-12-11, those were refused and a yes got lost.
+_ACTION = re.compile(r"^(?P<scope>[a-z_]{1,30}):(?P<action>[a-z0-9_]{1,20}):(?P<ident>[0-9a-z-]{1,64})$")
 
 
 def render_options(text: str, actions) -> str:
@@ -82,6 +84,17 @@ class TypedActions:
             return bool(done)
 
         return pick["action_id"] if apply_transition(self._core, write=write) else None
+
+
+def get_last_choice(core: CoreDatabase, user_id: str, prefix: str) -> tuple[str, datetime] | None:
+    """Read-only: the last typed answer whose action id starts with `prefix`, and when it was given (D173)."""
+    with core.transaction() as tx:
+        rows = tx.fetch_all("SELECT payload_json, occurred_at FROM domain_events WHERE event_type = 'messaging.typed_action_chosen' ORDER BY occurred_at DESC LIMIT 200")
+    for row in rows:
+        payload = json.loads(row["payload_json"])
+        if payload.get("user_id") == user_id and str(payload.get("action_id") or "").startswith(prefix):
+            return payload["action_id"], _parse_iso(row["occurred_at"])
+    return None
 
 
 class ActionDispatcher:

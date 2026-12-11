@@ -12,6 +12,7 @@ from custom_tasks.training_interview import DECLINED, TrainingInterview, get_tra
 from system.wearer_everyday import Everyday
 from system.wearer_requests import about_the_plan, says_session_done
 from tests.obedience.test_obedience import MORNING, U, World
+from training.how_to import asks_how, how_to, says_unfamiliar
 from training.plan import OWNER_PLAN, plan_from_json, plan_summary
 from training.service import TrainingPlan, _parse_entry, entries_in_words
 
@@ -157,3 +158,82 @@ class TestASession:
         assert "Stay with it until every set reaches 20" in training.log_in_words(U, "band pull-apart 12, 12, 12", MORNING)
         assert "make it harder next time" in training.log_in_words(U, "goblet squats 12, 12, 12", MORNING)
         assert "faster or steeper" in training.log_in_words(U, "treadmill 25 minutes", MORNING) and training.log_in_words(U, "Good morning", MORNING) is None
+
+
+class TestHowItIsDone:
+    """D173 (2026-12-11): a wearer who meets an exercise for the first time is told how it is done."""
+
+    def test_every_exercise_here_has_instructions_that_fit(self) -> None:
+        assert "against your chest" in how_to("Goblet squat") and "opposite leg" in how_to("Dead bug") and "Push with your legs" in how_to("Rowing machine") == how_to("Steady rowing")
+        assert "bench" in how_to("One-arm row") and "edge of the bench" in how_to("Push-up on the bench") and "wider than your shoulders" in how_to("Push-up")
+        assert "light band" in how_to("Band rotation outwards") and how_to("Underwater basket weaving") is None and how_to("Brisk walk") is None and how_to("Arrow") is None
+
+    @pytest.mark.parametrize("text, asks", [("How do I do a goblet squat?", True), ("What is a band pull-apart, Sir?", True), ("Can you explain the one-arm row", True), ("How many push-ups today?", False),
+                                            ("How heavy should the goblet squat be", False), ("Goblet squats 12, 12, 12", False)])
+    def test_the_question(self, text, asks) -> None:
+        assert asks_how(text) is asks
+
+    def test_something_new(self) -> None:
+        assert all(says_unfamiliar(t) for t in ("I've never done these exercises", "Some of them are new to me", "I don't know what these are"))
+        assert not any(says_unfamiliar(t) for t in ("I did all of these", "Exercise is nothing new", "My new cage is here"))
+
+    def test_asking_before_and_after_the_yes(self, tmp_path) -> None:
+        x = Wearer(tmp_path)
+        assert x.ask("How do I do a goblet squat?") is None                          # no plan: the model's
+        x.custom.propose_plan(DATA, MORNING)
+        assert x.ask("How do I do a goblet squat?").startswith("Goblet squat: Hold one weight")
+        assert "How do I do the goblet squat?" in x.ask("The plan looks great, Sir")
+        x.day.start_workouts(MORNING)
+        assert x.ask("Two of the exercises are new to me, Miss").startswith("That's no problem. The first time")
+        said = x.ask("How do I do the rows and the push-ups?")
+        assert "One-arm row: Put one hand" in said and "Push-up: Hands" in said and "Goblet" not in said and x.ask("How do I look today?") is None
+
+    def test_only_the_first_session_explains(self, tmp_path) -> None:
+        x = Wearer(tmp_path)
+        x.custom.propose_plan(DATA, MORNING)
+        x.custom.decide_plan(True, MORNING)
+        training = TrainingPlan(x.w.core, user_id=U, free_time=lambda at: True, today=lambda at: at.date(), plan=x.custom.training_plan)
+        day = MORNING.date() + timedelta(days=(1 - MORNING.weekday()) % 7)                        # Tuesday: upper body
+        first = training.day_task(day).details
+        assert "How it's done:\n- One-arm row: Put one hand" in first and first == training.day_task(day).details
+        assert "How it's done" not in training.day_task(day + timedelta(days=7)).details
+
+
+class TestALostAnswer:
+    """Live, 2026-12-11: the "1" for "Yes, start with it" was recorded, then refused."""
+
+    def ready(self, tmp_path, choice, at):
+        x = Wearer(tmp_path)
+        x.custom.propose_plan(DATA, MORNING)
+        x.day.last_choice = lambda prefix: (choice, at) if choice.startswith(prefix) else None
+        return x
+
+    def notices(self, x):
+        with x.w.core.transaction() as tx:
+            return [r["text"] for r in tx.fetch_all("SELECT text FROM notifications WHERE dedupe_key LIKE 'custom_tasks:plan:%:answer'")]
+
+    def test_it_is_carried_out_and_told_once(self, tmp_path) -> None:
+        x = self.ready(tmp_path, "wearer:plan_yes:1", MORNING)
+        x.day.finish_plan_answer(MORNING + timedelta(minutes=1))
+        assert x.on == set()                                                         # still on its way
+        for _ in range(2):
+            x.day.finish_plan_answer(MORNING + timedelta(hours=7))
+        assert x.on == {"workouts"} and x.custom.waiting_plan() is None
+        [said] = self.notices(x)
+        assert said.startswith("Your answer to the training plan got stuck on my side.") and "It's your plan now" in said
+
+    def test_an_answer_to_an_older_plan_decides_nothing(self, tmp_path) -> None:
+        x = self.ready(tmp_path, "wearer:plan_yes:1", MORNING)
+        x.custom.propose_plan(DATA, MORNING)                                         # plan 2 waits now
+        x.day.finish_plan_answer(MORNING + timedelta(hours=7))
+        assert x.on == set() and x.custom.waiting_plan() == 2 and self.notices(x) == []
+
+    def test_the_last_choice_is_read_from_the_record(self, tmp_path) -> None:
+        from application.models import ActionSpec
+        from messaging.typed_actions import TypedActions, get_last_choice
+        w = World(tmp_path)
+        typed = TypedActions(w.core)
+        assert get_last_choice(w.core, U, "wearer:plan_") is None
+        typed.offer(U, "Choose", (ActionSpec(action_id="wearer:plan_yes:1", label="Yes"),), MORNING)
+        assert typed.match(U, "1", MORNING) == "wearer:plan_yes:1"
+        assert get_last_choice(w.core, U, "wearer:plan_") == ("wearer:plan_yes:1", MORNING) and get_last_choice(w.core, "someone", "wearer:plan_") is None
