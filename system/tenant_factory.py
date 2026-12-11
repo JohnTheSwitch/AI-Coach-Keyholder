@@ -587,6 +587,7 @@ class TenantFactory:
         from system.dm_actions import ObedienceDm, discord_user_resolver
         runtime.dm_actions["wearer"] = ObedienceDm(day, resolve_user=discord_user_resolver(core), now=self._shared.clock.now)
         day.obedience, day.exemptions = runtime.obedience, exemptions
+        day.signals = getattr(runtime.detectors, "signals", None)
         service.features_command, service.stop_word, service.everyday, service.noticed = day.command, day.stop_word, day.answer, day.notice
         if runtime.obedience is not None:
             schedule.alone.changed = runtime.obedience.replan_today
@@ -807,13 +808,18 @@ class TenantFactory:
 
         opening = None
         if exemptions is not None and exemptions.partner_possible:
-            from exemptions.self_opening import wanted_settings
+            from exemptions.self_opening import own_opening, wanted_settings
             from exemptions.service import WEEKEND_HOURS
 
             def opening(extension, at):
                 """D167: on the weekend they may open the lock themselves; None (the lock stays as it is) without the owner's switch."""
-                opens_at = exemptions.weekend_opens_at(wearer, at)
-                return None if opens_at is None else wanted_settings(extension, now=at, opens_at=opens_at, hours=WEEKEND_HOURS, last_opening=exemptions.last_opening(source.held_lock_id()))
+                opens_at, lock_id = exemptions.weekend_opens_at(wearer, at), source.held_lock_id()
+                if opens_at is None or lock_id is None:
+                    return None
+                opened = own_opening(extension, opens_at=opens_at, last_opening=exemptions.last_opening(lock_id))
+                if opened is not None and exemptions.adopt_self_opening(wearer, lock_id, opened, at):           # D174: also when the PC was off meanwhile
+                    opens_at = exemptions.weekend_opens_at(wearer, at)
+                return wanted_settings(extension, now=at, opens_at=opens_at, hours=WEEKEND_HOURS, last_opening=exemptions.last_opening(lock_id))
 
             hygiene = getattr(getattr(runtime, "detectors", None), "hygiene", None)
             if hygiene is not None:

@@ -44,6 +44,9 @@ def test_the_plan_reads_naturally_and_asks_for_no_photo() -> None:
     ("I did rows 3x10 at 20 lbs, then the treadmill for 20 minutes", [("one_arm_row", [(20.0, [10, 10, 10])]), ("walk", [(None, [20])])]),
     ("All done Sir! goblet squat 12,12,12; band pull-apart 15 15 15", [("goblet", [(None, [12, 12, 12])]), ("pull_apart", [(None, [15, 15, 15])])]),
     ("push-ups: 10, 9, 8\nrow 3 sets of 10 reps with 15 pounds", [("pushup", [(None, [10, 9, 8])]), ("one_arm_row", [(15.0, [10, 10, 10])])]),
+    ("Done Sir: 20 minutes on the treadmill and 3 sets of 10 push-ups", [("walk", [(None, [20])]), ("pushup", [(None, [10, 10, 10])])]),
+    ("3 sets of 10 one-arm rows, goblet squat 12, 10, 9 and 3x8 push-ups on the bench", [("one_arm_row", [(None, [10, 10, 10])]), ("goblet", [(None, [12, 10, 9])]),
+                                                                                       ("pushup", [(None, [8, 8, 8])])]),
     ("I walked the dog for 20 minutes", []), ("Goblet squats felt heavy today", []), ("Can I do push-ups tomorrow?", []), ("", [])])
 def test_sets_in_ordinary_words(text, entries) -> None:
     assert [(p[0], p[2]) for p in (_parse_entry(PLAN, e) for e in entries_in_words(PLAN, text))] == entries

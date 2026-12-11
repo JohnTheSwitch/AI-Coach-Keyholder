@@ -741,6 +741,13 @@ def entries_in_words(plan: Plan, text: str) -> list[str]:
         return []
     folded = " ".join(text.lower().replace("\u2019", "'").replace("×", "x").split(" "))
     names = sorted(plan.aliases, key=len, reverse=True)
+    timed = "|".join(re.escape(n) for n in names if plan.exercises[plan.aliases[n]].unit == "min")
+    counted = "|".join(re.escape(n) for n in names if plan.exercises[plan.aliases[n]].unit != "min")
+    start = r"(^|[,.;:!]|\b(?:and|then|plus|also|did|done|i did|with)\b)\s*"              # D174: the number may come first
+    if timed:
+        folded = re.sub(rf"{start}(\d+)\s*(?:min|mins|minutes?)\s+(?:of |on |at )?(?:the |my |a )?({timed})(?:e?s)?\b", r"; \3 \2 min;", folded)
+    if counted:
+        folded = re.sub(rf"{start}(\d+\s*(?:sets?|rounds?)\s*of\s*\d+|\d+\s*x\s*\d+)\s+(?:reps? of )?({counted})(?:e?s)?\b", r"; \3 \2;", folded)
     out = []
     for piece in _SPLIT.split(folded):
         piece = _LEAD.sub("", (piece or "").strip(" .!,:-"))

@@ -72,6 +72,23 @@ def test_a_repeated_text_is_said_once_and_a_single_notice_is_unchanged(queue) ->
     assert len(combine([n("5", "a"), card, n("6", "b")])) == 2                # a stored card goes alone
 
 
+def test_what_waits_for_the_end_of_quiet_hours_is_marked(queue, core) -> None:
+    """D174: with nothing to send, the pass ended before it marked what it holds, and the time to explain ran out during the night."""
+    from notifications.queue import get_held_keys
+    d = _dispatcher(queue, [])
+    _put(queue, "infraction:ask:1", "infraction_wearer", "What happened?")
+
+    def held():
+        with core.transaction() as tx:
+            return get_held_keys(tx, "infraction:")
+
+    asyncio.run(d.run_once(NOW))
+    assert held() == set()                                                  # it only settles
+    d._is_quiet = lambda now: True
+    asyncio.run(d.run_once(NOW + timedelta(minutes=1)))
+    assert held() == {"infraction:ask:1"}
+
+
 def test_without_settle_the_dispatcher_sends_each_notice_as_before(queue) -> None:
     sent = []
 

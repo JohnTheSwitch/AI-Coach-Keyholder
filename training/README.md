@@ -117,3 +117,9 @@ session plus at least one short one; skipping a short session costs nothing else
 `how_to.py` holds three short sentences per exercise, found by its name. Another wearer reads them under the first session that contains the exercise (`_first_time`), and whenever they ask
 ("How do I do a dead bug?", `system/wearer_everyday.py` `_how`), also while the plan still waits for their answer. Fixed text on purpose: the model never gives form advice here, and an
 exercise that isn't in the list gets no instructions.
+
+## A training day that goes wrong (D174, 2026-12-11)
+
+For another wearer, in their own words (`system/wearer_requests.py` `says_unwell`, `says_no_time`; handled in `system/wearer_everyday.py`): hurt or ill takes today's
+session off as a health need, also before it was given (`ObedienceTasks.rest_today`), and it doesn't come back. No time offers the same move as "I have plans"
+(`move_offer`); only the button moves it. An optional short session is simply left out. In a report the number may also come first ("20 minutes on the treadmill").

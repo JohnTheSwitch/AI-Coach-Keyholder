@@ -410,6 +410,19 @@ class InfractionSignals:
             return _appeal_buttons(row["id"])
         return ()
 
+    def get_open_question(self, user_id: str) -> tuple[str, str, str] | None:
+        """D174, read-only: (signal id, "explain" or "appeal", what it is about) of the newest finding they can still answer, or None."""
+        with self._core.transaction() as tx:
+            rows = tx.fetch_all("SELECT * FROM infraction_signals WHERE user_id = ? AND status IN ('waiting', 'open', 'decided') "
+                                "AND COALESCE(claude_review, '') = '' AND kind NOT IN (?, ?) ORDER BY created_at DESC, rowid DESC",
+                                (user_id, SignalKind.TAMPERING.value, SignalKind.HEALTH_CLAIM.value))
+        for row in rows:
+            if row["status"] in ("waiting", "open"):
+                return row["id"], "explain", row["detail"]
+            if _appeals(row) < MAX_APPEALS and row["judge_pending_since"] is None:
+                return row["id"], "appeal", row["detail"]
+        return None
+
     def open_cards(self, user_id: str) -> OutgoingMessage:
         """D147 (live, 2026-12-08: two cards were sent as one message, and a press on one took the other's buttons away): `findings` lists
         his open findings again, each with its buttons. Claude's reviews are not his to answer and are left out."""

@@ -65,6 +65,8 @@ class NotificationDispatcher:
         delivered = 0
         users = None
         if self._settle is not None:
+            if quiet:                        # D174: with nothing to send, the pass ended before `claim_due` could mark what it holds
+                await asyncio.to_thread(self._queue.mark_held, now)
             users = self._ready_users(await asyncio.to_thread(self._queue.peek_due, now, quiet=quiet), now)
             if not users:
                 return 0

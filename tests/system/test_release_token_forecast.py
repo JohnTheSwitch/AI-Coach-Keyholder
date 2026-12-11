@@ -75,6 +75,16 @@ class TestTheNotice:
         assert "out.daily.release_forecast = is_his_install(" in text
 
 
+def test_the_day_a_token_is_earned_is_no_setback(tmp_path) -> None:
+    """D174: right after a token the pool starts again, and the wearer was told their release had moved beyond a year."""
+    from system.release_token_forecast import notify_if_moved_in_transaction
+    from infrastructure.database import apply_transition
+    w = World(tmp_path)
+    day = dict(user_id="wearer", day=MON, now=local(TUE, 1), pool_before=D("1.5"), pool_after=D("0.1"), balance_after=1, tokens_earned=1, threshold=D("1.65"), trust=D("0.5"),
+               violations=0, check_ins_due=2, check_ins_ok=2, cost=D("0"))
+    assert apply_transition(w.core, write=lambda tx, _s: notify_if_moved_in_transaction(tx, **day)) is False and notices(w) == []
+
+
 def test_a_paused_day_never_moves_it(tmp_path) -> None:
     w = World(tmp_path)
     w.task.release_forecast = True

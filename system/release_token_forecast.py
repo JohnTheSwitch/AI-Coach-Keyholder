@@ -74,6 +74,8 @@ def notify_if_moved_in_transaction(tx: Transaction, *, user_id: str, day: date, 
                                    balance_after: int, tokens_earned: int, threshold: Decimal, trust: Decimal, violations: int,
                                    check_ins_due: int, check_ins_ok: int, cost: Decimal) -> bool:
     """Compares 'this day had been clean' with what happened; True when a notice was queued."""
+    if balance_after >= 1:
+        return False                    # the day earned the token (found 2026-12-11 in a rehearsal: that read as "moved to beyond a year")
     rate = clean_rate_in_transaction(tx, user_id, day - timedelta(days=1), trust)
     before = expected_day(day, pool_before, balance_after - tokens_earned, threshold, rate)
     if before is None:

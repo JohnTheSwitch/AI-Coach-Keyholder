@@ -148,6 +148,13 @@ RECENT_PROMPTS = 3          # the last few questions are never asked again strai
 EVENING_FROM = time(17, 0)
 
 
+def with_addition(prompt: str, addition: str) -> str:
+    """D174: never "what have you got done today? And what are you getting done today?" in one breath."""
+    if "done today?" in prompt and "done today?" in addition:
+        addition = " And what's still to come? Give me one or two concrete things."
+    return prompt + addition
+
+
 def pick_prompt(level: TrustLevel, local_now: datetime, recent: list[str], seed: str) -> str | None:
     """The question for a check-in (None at a level that asks nothing). Pure: `recent` = the last prompts sent (newest first)."""
     pool = PROMPTS.get(level)
@@ -450,7 +457,7 @@ class CheckInService:
             if prompt is None:                  # level 4 now: nothing to ask
                 self._cas(row["id"], ("scheduled",), "skipped", now)
                 continue
-            prompt += self._suffix(now)
+            prompt = with_addition(prompt, self._suffix(now))
             if not self._cas(row["id"], ("scheduled",), "sending", now, prompt_text=prompt, event="check_in.prompt_due"):
                 continue
             awaiting = True

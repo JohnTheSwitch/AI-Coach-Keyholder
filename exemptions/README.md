@@ -166,3 +166,7 @@ wearer is told when it opens. For another wearer `tell_owner` really tells the o
 
 `let_out.py` understands another wearer's own words ("can you unlock me to clean?", "my wife wants me unlocked tonight"). It only offers a card, or the
 list of ways (`system/wearer_ways_out.py`) when they ask without a reason. A plain "when can I get out?" stays a conversation.
+
+**Found without the hygiene watch (D174).** The hygiene watch reads openings with the wearer's own Chaster connection, and a wearer who joined in the Chaster chat has none. So the
+extension guard's pass reads their own weekend opening from the lock itself (`self_opening.own_opening`: open now, or the waiting time began after Saturday 00:00) and gives it to
+`adopt_self_opening`, also when they opened and relocked while the PC was off.

@@ -197,3 +197,6 @@ The dispatcher sends cards that are due together as one message; pressing a butt
 card lost its Explain when he answered the opening card. Now only the pressed card's buttons go (`remaining_actions`), "No, not this
 one" gives the card's buttons back, and `findings` in the DM lists his open findings (not Claude's reviews) with their buttons again
 (`InfractionSignals.open_cards`).
+
+**A reason without the button (D174).** Another wearer who writes why something didn't happen while a question is open is asked whether that is their answer (`get_open_question`,
+`system/wearer_everyday.py`). Only a yes hands it in; "It was a health or safety need" stays one of the answers.

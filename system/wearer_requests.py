@@ -23,7 +23,7 @@ from infrastructure.text import plain_text
 from schedule_settings.alone import CLOCK, DAY_NAMES, Hours, read_hours
 
 __all__ = ["switch_request", "wants_a_task", "wants_to_stop", "says_back", "safeword", "alone_from_words", "work_hours_from_words", "hours_alone",
-           "says_done", "says_not_alone", "never_again", "AloneWords"]
+           "says_done", "says_not_alone", "never_again", "AloneWords", "says_unwell", "says_no_time", "explains"]
 
 _POLITE = (r"(?:yes|yeah|yep|ok|okay|sure|alright|of course|please|pls|sir|mistress|miss|madam|ma'?am|master|coach|hi|hello|hey|thank you|thanks|and|so|then|"
            r"well|now|good (?:morning|afternoon|evening)|for me|if i may|if you (?:don't|do not) mind|i think|too|as well|again|today|for now|for a while|this week|"
@@ -74,6 +74,52 @@ def says_done(text: str) -> bool:
         return True
     said = _clauses(text)
     return any(_DONE.fullmatch(part) is not None and _DONE_IN_PASSING.fullmatch(part) is not None for part in said)
+
+
+# ---------------------------------------------------------------- hurt, ill, no time, and what happened (D174)
+
+_ILL = r"(?:sick(?! (?:of|to))|ill|unwell|injured|hurt|in pain|feverish|dizzy|nauseous|under the weather|coming down with)"
+_VERY = r"(?:really |a bit |a little |so |too |very |pretty |quite |still |kind of )*"
+_UNWELL = re.compile(
+    rf"\b(?:my|the) (?:\w+ ){{1,3}}?(?:hurts?|aches?|(?:is|are) {_VERY}(?:sore|hurting|aching|swollen|killing me|injured|numb|acting up|painful))\b"
+    rf"|\bi(?:'m| am) {_VERY}(?:feeling {_VERY})?{_ILL}\b|\bi feel {_VERY}(?:sick(?! of)|ill|unwell|awful|terrible|dizzy|nauseous)\b"
+    r"|\b(?:don't|do not|not) (?:feel|feeling) (?:\w+ )?(?:well|good)\b"
+    r"|\bi(?:'ve| have)(?: got)? (?:a |an |the |some )?(?:bad |terrible |nasty |high )?(?:fever|flu|cold|migraine|headache|stomach (?:bug|ache)|injury|cramps?|pains?)\b"
+    r"|\bi (?:just )?(?:pulled|tore|strained|sprained|twisted|hurt|injured)(?: \w+)? (?:my|a)\b|\bpain in my\b")
+_WELL = re.compile(r"\b(?:nothing|doesn't|does not|didn't|did not|isn't|is not|aren't|no longer|never|no)(?: \w+){0,2} (?:hurts?|hurting|sore|pains?|injured|sick|ill)\b"
+                   r"|\b(?:if|when|used to|years ago|yesterday|last (?:night|week|month|year)|was|were|on (?:mon|tues|wednes|thurs|fri|satur|sun)day)\b")
+
+
+def says_unwell(text: str) -> bool:
+    """They are hurt or ill now ("my knee hurts, can I skip the workout?", "I'm sick today"). Only meant on a training day."""
+    if not isinstance(text, str) or len(text) > 400:
+        return False
+    return any(_UNWELL.search(part) is not None and _WELL.search(part) is None for part in re.split(r"[.!?\n;]+", " ".join(plain_text(text).split(" "))))
+
+
+_NO_TIME = re.compile(
+    r"\b(?:(?:don't|do not|won't|will not|haven't) (?:really )?(?:have|got)(?: got)? (?:any |enough |the )?time|no time|too busy|busy (?:day|today|all day)|"
+    r"can(?:'t|not| not) (?:really )?(?:make it|do it|do (?:the|my|today's) (?:workout|session|training|exercises?)|work ?out|train|exercise)|"
+    r"skip (?:the|my|today's|this|today) ?(?:workout|session|training|exercises?)?|(?:move|postpone|push) (?:the|my|today's) (?:workout|session|training)|"
+    r"(?:workout|session|training)\b.{0,30}\b(?:tomorrow|another day|some other (?:day|time)) (?:instead|please|ok|okay))\b")
+
+
+def says_no_time(text: str) -> bool:
+    """There is no room for the workout today. Only meant while a session is open."""
+    return isinstance(text, str) and len(text) <= 400 and _NO_TIME.search(" ".join(plain_text(text).split())) is not None
+
+
+_EXPLAINS = re.compile(
+    r"\b(?:sorry|apologi[sz]e|my (?:bad|fault)|i (?:just |completely |totally )?(?:forgot|missed|overslept)|fell asleep|ran out of time|couldn't|could not|"
+    r"(?:didn't|did not) (?:have|get|manage|do|see|make|find|finish)|wasn't able|had to|something came up|no time|got (?:held up|stuck|sick|called)|"
+    rf"was {_VERY}(?:busy|sick|ill|tired|asleep|away|exhausted|hurting|in pain|at (?:work|the hospital|the doctor)))\b")
+
+
+def explains(text: str) -> bool:
+    """They say why something didn't happen ("Sorry, I forgot, work was crazy"). Only meant while a question about it is open; they are asked whether it is the answer."""
+    if not isinstance(text, str) or len(text) > 1500 or text.rstrip().endswith("?"):
+        return False
+    return _EXPLAINS.search(" ".join(plain_text(text).split())) is not None
 
 
 _SESSION_DONE = re.compile(rf"(?<!not )(?<!almost )(?<!nearly )(?<!half )\b(?:{_DONE_WORD}|that's it|that was it|i did (?:it|them|all|everything|my (?:workout|session|training)))\b")

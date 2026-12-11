@@ -36,7 +36,7 @@ from system.seal_check import wants_seal_check
 from system.wearer_rules import rule_answer, rule_question
 from system.wearer_intent import may_be_a_request
 from system.wearer_words import gym_from_words
-from system.wearer_requests import (AloneWords, alone_from_words, hours_alone, safeword, says_back, never_again, says_done, says_session_done, about_the_plan, says_not_alone, switch_request, wants_a_task, wants_to_stop,
+from system.wearer_requests import (AloneWords, alone_from_words, hours_alone, safeword, says_back, never_again, says_done, says_no_time, says_session_done, says_unwell, explains, about_the_plan, says_not_alone, switch_request, wants_a_task, wants_to_stop,
                                     work_hours_from_words)
 
 logger = logging.getLogger("ai_coach_keyholder.system.wearer_everyday")
@@ -62,6 +62,8 @@ WAYS_TO_STOP = ("- One thing only: `features` shows what is on, `<feature> off` 
                 "- Every lock action: `halt`.\n"
                 "- All of it: `leave`. Your lock then goes back to your keyholder, who is asked to unlock it for you.\n"
                 "- Out of the device right now: Chaster's own emergency unlock is always yours.")
+UNWELL = ("Then today's workout is off. That never counts against you, and it doesn't come back later. Look after yourself first. If it's bad or doesn't get better, see a doctor. "
+          "If it keeps happening with one exercise, tell me which one, and I have the plan changed.")
 STOPPED = ("Stopped. Today's task is off, and this never counts against you. If something hurts or feels wrong, take it off or out now.\n"
            "To get out of the device: say `wear exemption` and why, or use Chaster's own emergency unlock; you never need my permission for that. "
            "`halt` stops every lock action. Tell me what happened when you want to, not before.")
@@ -108,6 +110,8 @@ class Everyday:
         self.obedience = None                    # obedience.service.ObedienceTasks, once it runs
         self.exemptions = None                   # exemptions.service.ExemptionService
         self._asked_at: datetime | None = None   # when they were last asked when they are alone
+        self.signals = None                      # D174: infractions.signals.InfractionSignals, for an explanation in their own words
+        self._why: tuple[str, str, str, str] | None = None
         self.last_choice: Callable[[str], tuple[str, datetime] | None] | None = None       # D173: their last typed answer by its prefix
         self.start_workouts: Callable[[datetime], object] | None = None      # D172: the `workouts` switch, after their yes to the plan
         self.set_tasks: Callable[[bool, datetime], object] | None = None     # writes the `erotic tasks` switch after the answer about the photos
@@ -170,6 +174,8 @@ class Everyday:
             return self.interview.decline(now)
         if user_id == self._user and action.startswith("seal_") and self.seal is not None:
             return self.seal.press(row_id=row_id, action=action, now=now)
+        if user_id == self._user and action in ("why_yes", "why_no") and self.signals is not None:
+            return self._that_is_why(row_id, action, now)
         if user_id == self._user and action in ("meant_yes", "meant_no"):
             meant, self._meant = self._meant, None
             if meant is None or meant[0] != row_id:
@@ -301,6 +307,10 @@ class Everyday:
             return sets
         if (how := self._how(text)) is not None:
             return how
+        if self.obedience is not None and self._on("workouts") and says_unwell(text) and self.obedience.rest_today(now):
+            return UNWELL
+        if self.obedience is not None and self._on("workouts") and says_no_time(text) and (offer := self.obedience.move_offer(now)) is not None:
+            return offer
         if self.obedience is not None and not self.photos() and says_done(text) and (task := self.obedience.open_task()) is not None:
             return self.obedience.press(user_id=user_id, row_id=task["id"], action="done", now=now)
         if never_again(text) and (gone := self._never_again(now)) is not None:
@@ -309,10 +319,36 @@ class Everyday:
             off = self._company(now)
             if off is not None:
                 return off
+        if (asked := self._is_that_why(text)) is not None:
+            return asked
         answered = self._answer_to_the_question(text, now) or self._about_the_rules(user_id, text, now)
         if answered is not None:
             return answered
         return self._own.command(user_id, text, now) if self._own is not None else None
+
+    def _is_that_why(self, text: str) -> OutgoingMessage | None:
+        """D174: a question about something missed is open, and they say why without pressing Explain first. They are asked whether that is their answer."""
+        open_one = self.signals.get_open_question(self._user) if self.signals is not None and explains(text) else None
+        if open_one is None:
+            return None
+        signal_id, stage, about = open_one
+        card = str(uuid4())
+        self._why = (card, signal_id, stage, text)
+        return OutgoingMessage(
+            text=f"Is that your {'answer' if stage == 'explain' else 'appeal'} to this? {about}",
+            actions=(ActionSpec(action_id=f"wearer:why_yes:{card}", label="Yes, that's what happened", style="primary"),
+                     ActionSpec(action_id=f"infraction:hyes:{signal_id}", label="It was a health or safety need"),
+                     ActionSpec(action_id=f"wearer:why_no:{card}", label="No, I'm just telling you")))
+
+    def _that_is_why(self, row_id: str, action: str, now: datetime):
+        why, self._why = self._why, None
+        if why is None or why[0] != row_id:
+            return "That question is closed. Just tell me again."
+        if action == "why_no":
+            return "Then it stays a conversation. The question is still open, and I'd like an answer to it."
+        _card, signal_id, stage, text = why
+        armed = self.signals.press(user_id=self._user, signal_id=signal_id, action=stage, now=now)
+        return self.signals.capture(self._user, text, now) or armed
 
     def _about_the_plan(self, action: str, now: datetime, text: str = "") -> str:
         """D172: the answer to the training plan they were sent. Yes also starts the workouts: that is what they said yes to."""

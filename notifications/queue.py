@@ -119,14 +119,22 @@ class NotificationQueue:
             return [(r["id"], r["user_id"], bool(r["immediate"])) for r in tx.fetch_all(
                 f"SELECT id, user_id, immediate FROM notifications WHERE status = 'pending' AND next_attempt_at <= ? {gate}", (_iso(now),))]
 
+    def mark_held(self, now: datetime) -> None:
+        """Owner, 2026-11-30: a notice held for quiet hours says since when (`get_held_keys`), so the time to answer it starts on delivery."""
+        apply_transition(self._core, write=lambda tx, _s: self._mark_held(tx, now))
+
+    @staticmethod
+    def _mark_held(tx: Transaction, now: datetime) -> None:
+        tx.execute("UPDATE notifications SET held_since = ? WHERE status = 'pending' AND immediate = 0 AND next_attempt_at <= ? "
+                   "AND held_since IS NULL", (_iso(now), _iso(now)))
+
     def claim_due(self, now: datetime, *, quiet: bool, limit: int = 20, user_ids: set[str] | None = None) -> list[Notification]:
         """Oldest first. During quiet hours only `immediate` rows leave the queue; the others simply wait, which costs them no attempt."""
         def write(tx: Transaction, _s: object) -> list:
             tx.execute("UPDATE notifications SET status = 'pending', claimed_at = NULL WHERE status = 'sending' AND claimed_at <= ?", (_iso(now - STALE_CLAIM),))
             gate = "AND immediate = 1" if quiet else ""
-            if quiet:                                # owner, 2026-11-30: a notice held for quiet hours says since when (`get_held_keys`)
-                tx.execute("UPDATE notifications SET held_since = ? WHERE status = 'pending' AND immediate = 0 AND next_attempt_at <= ? "
-                           "AND held_since IS NULL", (_iso(now), _iso(now)))
+            if quiet:
+                self._mark_held(tx, now)
             if user_ids is not None:
                 if not user_ids:
                     return []

@@ -19,13 +19,26 @@ from datetime import datetime, timedelta
 
 from infrastructure.time_format import parse_iso
 
-__all__ = ["wanted_settings", "LEAST_WAIT", "PREPARE", "WEEKDAY_SETTINGS"]
+__all__ = ["own_opening", "wanted_settings", "LEAST_WAIT", "PREPARE", "WEEKDAY_SETTINGS"]
 
 PREPARE = timedelta(days=2)               # two days on which the PC is normally on
 WEEKDAY_SETTINGS = {"config": {"allowOnlyKeyholderToOpen": True, "openingTime": 900}, "regularity": 172800}       # 15 minutes, every 2 days, opened by the bot only
 
 LEAST_WAIT = timedelta(hours=2)           # after an opening shortly before or during the weekend, so one use is not followed by another at once
 SAME = timedelta(minutes=10)
+
+
+def own_opening(extension, *, opens_at: datetime, last_opening: datetime | None) -> datetime | None:
+    """D174: when the wearer opened the lock themselves from `opens_at` on, read from the opening's own settings: it is open now, or its waiting time began then. None
+    when there was no such opening, or when the bot knows it. The hygiene watch finds openings too, but only with the wearer's own Chaster connection, and one who
+    joined in the Chaster chat has none."""
+    opened = _at(extension.opened_at)
+    if opened is None and extension.next_action_at and extension.regularity is not None:
+        opened = parse_iso(extension.next_action_at) - timedelta(seconds=extension.regularity)
+    started = _at(extension.created_at)                                     # a lock that was never opened counts its waiting time from here
+    if opened is None or opened < opens_at or any(t is not None and abs(opened - t) <= SAME for t in (last_opening, started)):
+        return None
+    return opened
 
 
 def wanted_settings(extension, *, now: datetime, opens_at: datetime, hours: int, last_opening: datetime | None) -> dict | None:
@@ -38,8 +51,13 @@ def wanted_settings(extension, *, now: datetime, opens_at: datetime, hours: int,
         return WEEKDAY_SETTINGS
     current = extension.regularity
     known = [t for t in (last_opening, _at(extension.created_at)) if t is not None]
+    ready = extension.config.get("allowOnlyKeyholderToOpen") is False and extension.config.get("openingTime") == hours * 3600
+    if own_opening(extension, opens_at=opens_at, last_opening=last_opening) is not None:
+        return None                            # D174: they opened it themselves; until that is recorded as the free release, nothing changes
     if extension.next_action_at and current is not None:
         base = parse_iso(extension.next_action_at) - timedelta(seconds=current)
+    elif ready and now >= opens_at:
+        return {"config": {"allowOnlyKeyholderToOpen": False, "openingTime": hours * 3600}, "regularity": current}       # it can be opened now, as it should
     elif known:
         base = max(known)
     else:

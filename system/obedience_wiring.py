@@ -87,11 +87,12 @@ def build_obedience(config, core, *, proof_checks, signals, window_cfg, notes: l
         why = _REASONS.get(reason, reason)
         if reason in _NO_PHOTO and not proof_checks.photos():
             why = _NO_PHOTO[reason]
+        what = _whose_day(row, window_cfg.local(now).date()) + (" workout" if str(row.get("catalog_key") or "").startswith("training:") else " task")
         signals.raise_signal(user_id=user_id, kind=SignalKind.OBEDIENCE_MISSED, subject_id=row["id"], trust_domain=domain, now=now,
-                             detail=f"Today's task (\"{str(row.get('text') or '')[:100]}\") failed: {why}. It is decided: nothing can be sent for it now.",
-                             wearer_text=f"Today's task failed: {why}. What happened?",
+                             detail=f"{what} (\"{str(row.get('text') or '')[:100]}\") failed: {why}. It is decided: nothing can be sent for it now.",
+                             wearer_text=f"{what} failed: {why}. What happened?",
                              facts=f"Task: {row['text']} Assigned; {reason}.",
-                             window=(datetime.fromisoformat(row["created_at"].replace("Z", "+00:00")), now))
+                             window=_span(row, reason, now))
 
     from training.service import TrainingPlan
     plan = (TrainingPlan(core, user_id=user_id, free_time=free_time, today=p.today) if training_plan is None else
@@ -125,6 +126,24 @@ def build_obedience(config, core, *, proof_checks, signals, window_cfg, notes: l
     plan.today_open = tasks.today_open                        # `extra training` only while today's task is not out yet
     notes.append("Daily obedience tasks are active: one a day at a random moment in free time, shown in Chaster.")
     return tasks
+
+
+def _span(row: dict, reason: str, now: datetime) -> tuple[datetime, datetime]:
+    """The time that is judged: from the day's plan to now, but for one that was simply not done only to its deadline. D174: found a day later, with the PC off in
+    between, an opening that began after the deadline covered the whole span and excused it."""
+    start = datetime.fromisoformat(row["created_at"].replace("Z", "+00:00"))
+    end = datetime.fromisoformat(row["deadline"].replace("Z", "+00:00")) if reason == "missed" and row.get("deadline") else now
+    return start, max(start, min(end, now))
+
+
+def _whose_day(row: dict, today) -> str:
+    """D174: "Today's", "Yesterday's" or "Friday's": after a night or a day with the PC off the question comes later."""
+    try:
+        day = datetime.fromisoformat(row["local_date"]).date()
+    except (KeyError, TypeError, ValueError):
+        return "Today's"
+    ago = (today - day).days
+    return "Today's" if ago <= 0 else "Yesterday's" if ago == 1 else f"{day:%A}'s"
 
 
 def _window_started(core):

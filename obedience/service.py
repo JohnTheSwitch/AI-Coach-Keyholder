@@ -1035,6 +1035,38 @@ class ObedienceTasks:
                     logger.exception("The task could not be taken back in Chaster after a safeword; it is already closed here.")
         return ended
 
+    def rest_today(self, now: datetime) -> bool:
+        """D174: they say they are hurt or ill on a training day. Today's session is off as a health need, also when it hasn't been given yet. False when
+        today has no open session."""
+        day = self._ports.today(now)
+        row = self._row_for(day)
+        if row is None:
+            training = self._ports.training(day) if self._ports.training is not None and self._ports.feature_on("workouts") and self._training_today(day) else None
+            if training is None:
+                return False
+            row_id = str(uuid.uuid4())
+            apply_transition(self._core, write=lambda tx, _s: tx.execute(
+                "INSERT OR IGNORE INTO obedience_tasks (id, user_id, local_date, catalog_key, text, planned_at, status, created_at, details) VALUES (?, ?, ?, ?, ?, ?, 'planned', ?, ?)",
+                (row_id, self.user_id, day.isoformat(), training.key, training.text, _iso(now), _iso(now), training.details)))
+        elif not str(row["catalog_key"]).startswith("training:") or row["status"] not in ("planned", "asking", "assigned"):
+            return False
+        decision("obedience", "Today's workout is off: the wearer is hurt or ill; no consequence.", day=day.isoformat())
+        return self.stop_today(now)
+
+    def move_offer(self, now: datetime) -> OutgoingMessage | None:
+        """D174: "I don't have time for the workout today": the same choice as "I have plans", in words that fit. None without an open session today."""
+        row = self._row_for(self._ports.today(now))
+        if (row is None or not str(row["catalog_key"]).startswith("training:") or row["status"] not in ("planned", "assigned")
+                or (row["deadline"] and now > _parse_iso(row["deadline"]))):
+            return None
+        if str(row["catalog_key"]).startswith("training:short:"):
+            return OutgoingMessage(text="Today's session is optional, so leave it out. No consequence.")
+        until = f" You have until {self._ports.local_clock(_parse_iso(row['deadline']))}." if row["deadline"] else ""
+        return OutgoingMessage(
+            text=(f"It's about half an hour.{until} If today really leaves no room for it, I move it: no consequence, today counts as a paused day (your streak stays, no token). "
+                  f"{moved_line(self._landing(row))}"),
+            actions=(ActionSpec(action_id=f"obedience:move:{row['id']}", label="Move it"),))
+
     def _plan_optional(self, now: datetime) -> None:
         """D137: the optional erotic task of an optional weekday (slot OPTIONAL_SLOT), at a random moment of free time, asked like any task."""
         day = self._ports.today(now)
@@ -2016,7 +2048,7 @@ class ObedienceTasks:
             if row["status"] != "assigned":
                 return "That task is already decided."
             return self._run_toy(row, now, minutes=max(1, int(again.group(1))))
-        if action not in ("cannot", "later", "alone", "discreet", "toy", "plans", "skip", "done"):
+        if action not in ("cannot", "later", "alone", "discreet", "toy", "plans", "move", "skip", "done"):
             return "That isn't one of the options."
         if row["status"] not in ("planned", "asking", "assigned", "submitted"):
             return "That task is already decided."
@@ -2026,6 +2058,8 @@ class ObedienceTasks:
             return self._done(row, now)
         if action == "plans":
             return self._plans(row, now)
+        if action == "move":                                     # D174: no time today, which is no party
+            return self._plans(row, now).replace("Enjoy it. ", "Good that you said so. ", 1)
         if action == "toy":
             return self._run_toy(row, now)
         if action == "later":
