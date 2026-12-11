@@ -57,7 +57,7 @@ from conversation_engine.models import (
 from conversation_engine.planning import build_response_plan
 from conversation_engine.prompt_builder import build_generation_request
 from conversation_engine.providers import ConversationContextProvider
-from conversation_engine.drafts import DRAFTS, GOOD_ENOUGH, about_their_life, brief, reminded_already, tidy, unwell, weigh
+from conversation_engine.drafts import DRAFTS, GOOD_ENOUGH, about_their_life, brief, reminded_already, respect_note, tidy, unwell, weigh
 from conversation_engine.refusals import BASICS_NOTE, claims_fabricated_record, speaks_of_basics
 from conversation_engine.subject_queue import SubjectConversationQueue
 from conversation_engine.tools import ToolExecutionContext, ToolExecutor, build_tool_guidance
@@ -343,7 +343,7 @@ class ConversationEngine:
         """D183: the draft is tidied and weighed; a weak one is written again, at most DRAFTS in all and within DRAFT_SECONDS, and the best one is sent. `fixed`: the reply
         belongs to a card of the coach, so its words stay and only the filler goes."""
         earlier = _turns(memory)
-        plain = bool((fragments.get("address") or {}).get("window")) or about_their_life(user_message) or unwell(user_message)
+        plain = bool((fragments.get("address") or {}).get("window")) or about_their_life(user_message) or unwell(user_message) or respect_note(user_message, earlier) is not None
         best = tidy(raw_text, user_message, earlier, no_pet_names=plain)
         if fixed:
             return best

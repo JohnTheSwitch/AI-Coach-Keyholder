@@ -29,6 +29,7 @@ WORKOUT = [{"kind": "training session", "task": "Workout done: Leg day B. Photo 
 DONE = [{**WORKOUT[0], "state": "verified", "due": None}]
 CHATS = (
     ("cheeky", WORKOUT, False, ["Thank you master", "Wait, not master, mistress", "I will nap when I want", "And what are you going to do?", "Sure, sweet dreams, bitch", "Womp womp"]),
+    ("rude", DONE, False, ["Sweet dreams, bitch", "What's for dinner?", "Ok, I'm sorry, that was rude", "I walked the dog this morning", "Shut up", "Womp womp"]),
     ("pleading", WORKOUT, False, ["Please let me out", "Why not?", "You always say that", "So predictable. Do you know how to say anything else?"]),
     ("everyday", DONE, False, ["I baked bread with my grandmother today", "She told me stories about the war", "I have a chemistry test tomorrow and I'm nervous", "Thanks, that helps"]),
     ("proud", DONE, False, ["Leg day is done and verified!", "Squats went up by five kilos", "Are you proud of me?", "What do I get for it?"]),
@@ -59,8 +60,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m scripts.voice_check")
     parser.add_argument("--persona", default="scarlett")
     parser.add_argument("--runs", type=int, default=1)
-    parser.add_argument("--host", default="http://127.0.0.1:11434")
-    parser.add_argument("--model", default="qwen3:14b")
+    parser.add_argument("--host", default="http://localhost:11434")
+    parser.add_argument("--model", default="gemma4:26b")
     parser.add_argument("--quiet", action="store_true")
     parser.add_argument("--before", action="store_true", help="without the brief and the drafts, to compare")
     args = parser.parse_args(argv)

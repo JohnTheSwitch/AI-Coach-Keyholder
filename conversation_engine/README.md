@@ -761,3 +761,6 @@ the fixed reply code sent right before the message (it is not kept in working me
   only tidied; a reply built on tool output is left alone.
 
 After a change to the guardrails, the brief or the model, run `python -m scripts.voice_check` (and `--before` to compare) and read the replies. It uses invented chats only.
+
+`insults.py` (D185) recognises a clear insult aimed at the keyholder and an apology. `drafts.respect_note` turns that into the tone: short and cold, then cool until the apology, then over.
+It has no consequence and never applies to someone who is unwell.

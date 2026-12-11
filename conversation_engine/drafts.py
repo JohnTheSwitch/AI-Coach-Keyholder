@@ -18,10 +18,11 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from conversation_engine.insults import apologises, insults_keyholder, still_owes_an_apology
 from conversation_engine.structured_output import hints_at_release
 from conversation_engine.refusals import _content, is_model_refusal, misses_the_point, only_slogans, withholds_basics
 
-__all__ = ["tidy", "weigh", "brief", "about_their_life", "unwell", "reminded_already", "GOOD_ENOUGH", "DRAFTS"]
+__all__ = ["tidy", "weigh", "brief", "about_their_life", "unwell", "respect_note", "reminded_already", "GOOD_ENOUGH", "DRAFTS"]
 
 DRAFTS = 3                  # at most, the first one included; one takes about a second
 GOOD_ENOUGH = 5             # a draft at or below this is sent at once
@@ -44,6 +45,20 @@ def about_their_life(user_message: str) -> bool:
 
 def unwell(user_message: str) -> bool:
     return _UNWELL.search(user_message or "") is not None
+
+
+def respect_note(user_message: str, earlier: Turns) -> str | None:
+    """D185: how the keyholder takes an insult, the messages after it, and the apology. None: there was none. Never when someone is unwell (philosophy 2.19)."""
+    if unwell(user_message):
+        return None
+    if insults_keyholder(user_message):
+        return ("They just insulted you. You are not amused: don't laugh, don't play along, don't tease, don't insult back, and name no punishment. One or two short, cold sentences: nobody "
+                "speaks to you like that, and you want an apology. Nothing else, no pet name, no question.")
+    if still_owes_an_apology([text for role, text in earlier if role == "user"]):
+        if apologises(user_message):
+            return "They apologise for insulting you. Accept it in one or two calm sentences, without a lecture, and it is over."
+        return ("They insulted you earlier and have not apologised. Stay cool and short, no pet name, no teasing: answer what matters in one sentence and say that you are still waiting for an apology.")
+    return None
 
 
 def reminded_already(fragments: Mapping[str, Any], user_message: str, earlier: Turns) -> frozenset[str]:
@@ -152,6 +167,7 @@ def brief(fragments: Mapping[str, Any], earlier: Turns = (), user_message: str =
     """`fragments`: namespace -> the plain data of a context fragment. Facts only when the message calls for them: a model that reads the open task last talks of nothing else."""
     said = (user_message or "").replace("’", "'")
     life, mine, facts = about_their_life(said) or unwell(said), _said_by_me(earlier, 3), []
+    respect = respect_note(said, earlier)
     window = bool((fragments.get("address") or {}).get("window"))
     time_of_day = (fragments.get("coach") or {}).get("time_of_day")
     if time_of_day:
@@ -169,6 +185,8 @@ def brief(fragments: Mapping[str, Any], earlier: Turns = (), user_message: str =
     if unwell(said):
         how.append("They are in pain, ill or feeling low. No role, no pet name, no joke, no task: be kind, take it seriously, and ask one caring question. Pain that stays or gets worse belongs "
                    "to a doctor.")
+    elif respect:
+        how.append(respect)
     elif life:
         how.append("They are telling you about their own life. Be a person who likes them and wants to know more: warm, curious about one detail, no pet name, nothing about the lock, "
                    "obedience or a task.")
