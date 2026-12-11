@@ -6,7 +6,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from decimal import Decimal
 
-from system.release_token_forecast import expected_day, moved_notice
+from system.release_token_forecast import day_words, expected_day, moved_notice
 from tests.system.test_daily_evaluation import MON, TUE, World, local
 
 D = Decimal
@@ -73,6 +73,36 @@ class TestTheNotice:
         from pathlib import Path
         text = (Path(__file__).parent.parent.parent / "system" / "composition.py").read_text(encoding="utf-8")
         assert "out.daily.release_forecast = is_his_install(" in text
+
+
+class TestOnRequest:
+    """D181 (owner, 2026-12-11: "Yes"): the same day whenever he asks when he'll be released."""
+
+    def test_the_day_the_notice_would_name(self, tmp_path) -> None:
+        w = World(tmp_path)
+        assert w.task.get_expected_release_token_day() is None                                     # off: another wearer's bot never tells
+        w.task.release_forecast = True
+        assert w.task.get_expected_release_token_day() is None                                     # nothing evaluated yet
+        incident(w, local(MON, 12))
+        w.task.run(local(TUE, 1))
+        day = w.task.get_expected_release_token_day()
+        assert day >= TUE and f" to {day_words(day)}. Every clean day" in notices(w)[0]
+
+    def test_never_once_a_token_is_there(self, tmp_path) -> None:
+        from infrastructure.database import apply_transition
+        from release_engine.ledger import LedgerEntryType, insert_entry
+        w = World(tmp_path)
+        w.task.release_forecast = True
+        w.task.run(local(TUE, 1))
+        assert w.task.get_expected_release_token_day() is not None
+        apply_transition(w.core, write=lambda tx, _s: insert_entry(tx, user_id="wearer", delta=1, entry_type=LedgerEntryType.EARN, reason_code="test", now=local(TUE, 2)))
+        assert w.task.get_expected_release_token_day() is None
+
+    def test_only_his_bot_is_given_it(self) -> None:
+        from pathlib import Path
+        root = Path(__file__).parent.parent.parent
+        assert "token_day=" in (root / "bot" / "discord_bot.py").read_text(encoding="utf-8")
+        assert "token_day=" not in (root / "system" / "tenant_factory.py").read_text(encoding="utf-8")
 
 
 def test_the_day_a_token_is_earned_is_no_setback(tmp_path) -> None:

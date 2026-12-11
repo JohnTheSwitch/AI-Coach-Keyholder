@@ -63,3 +63,21 @@ def test_the_estimate_from_real_evidence(tmp_path, core) -> None:  # noqa: F811
     end = svc.get_estimated_end("d", NOW, future)
     assert end is not None and end == NOW + timedelta(days=2)       # the miss of 5 days ago leaves the week: 2 bad (0.12) vs 12 answers (0.24)
     assert svc.get_estimated_end("d", NOW, []) is None
+
+
+def test_the_expected_day_comes_with_every_release_answer() -> None:
+    """D181 (owner, 2026-12-11: "Yes" to the day whenever he asks). The day only; nothing when a token is there or the day can't be read."""
+    from datetime import date
+    s = status(tokens=0)
+    s._token_day = lambda: date(2026, 12, 19)
+    for question in ("When will I be released?", "When will I get to cum", "What is holding my release?"):
+        text = s.answer("u", question, NOW).text
+        assert "comes on **Saturday 19 Dec**; a bad day moves it back." in text and "stays my secret" in text and ":" not in text
+    owed = status(tokens=-1)
+    owed._token_day = s._token_day
+    assert "You owe a token" in owed.answer("u", "When will I be released?", NOW).text and "19 Dec" in owed.answer("u", "When will I be released?", NOW).text
+    ready = status(tokens=1)
+    ready._token_day = s._token_day
+    assert "19 Dec" not in ready.answer("u", "When will I be released?", NOW).text
+    s._token_day = lambda: 1 / 0
+    assert s.answer("u", "When will I be released?", NOW).text.endswith("it builds with clean days.")

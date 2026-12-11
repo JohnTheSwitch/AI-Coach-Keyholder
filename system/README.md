@@ -196,7 +196,8 @@ whose midnight evaluation brings the token balance to one release (`TOKEN_COST`)
 unpaused days of the last 14; else `daily_progress` with no goals). Inside the daily evaluation's own transaction it compares "this day had
 been clean" with what happened and, when the day moved later, queues one DM naming the day, the reason and the old and new day. Clean and
 paused days say nothing. Never the pool, the token count or a release hour. `DailyEvaluationTask.release_forecast` is on for his install only
-(`is_his_install`); other wearers did not make this rule.
+(`is_his_install`); other wearers did not make this rule. D181 (owner, 2026-12-11): `get_expected_release_token_day()` gives the same day to
+`release_status.py`, so his bot also names it whenever he asks when he'll be released.
 
 
 ## A missed workout costs another day (D127, owner 2026-12-06: "1 clean day")

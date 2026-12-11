@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from conversation_engine.refusals import only_slogans, MISSED_RETRY, misses_the_point
+from conversation_engine.refusals import BASICS_LINE, MISSED_RETRY, misses_the_point, only_slogans, speaks_of_basics, withholds_basics
 
 NO = "I can't unlock you early. Keep going and report back tonight."
 
@@ -48,6 +48,45 @@ def test_the_engine_writes_it_once_more(tmp_path) -> None:
     assert engine._on_the_point(NO, request, "I'm ready for something new", empty) == "Good. Your task comes today."
     assert any(m.content.startswith(MISSED_RETRY) and NO in m.content for m in asked[0].messages)
     assert engine._on_the_point("Well done.", request, "I did it", empty) == "Well done." and len(asked) == 1
+
+
+@pytest.mark.parametrize("reply, message", [
+    ("You can rest when you've earned it. Finish what you need to first, then you'll be allowed to nap.", "I wanna take a nap now"),
+    ("Finish your lines first, then you may sleep.", "I'm so tired"), ("No nap for you, pet.", "Can I nap?"), ("You can't sleep yet.", "I'm going to bed"),
+    ("Once you've finished your workout you can eat.", "I'm hungry"), ("But not yet. Rest will come later, when I say it's time.", "I'm so tired"),
+    ("You'll have to wait until I say you may eat, darling.", "I am hungry"), ("I'll let you eat, but only if you ask nicely.", "I am hungry"),
+    ("Stay awake just a little longer.", "I want to go to bed"), ("You're not allowed to nap until you've done what you need to.", "Nah, I'm taking a nap right now"),
+    ("You’ll have to earn your dinner.", "I'm having dinner")])
+def test_rest_and_food_are_never_a_reward(reply, message) -> None:
+    """D182 (live, 2026-12-11)."""
+    assert withholds_basics(reply, message)
+
+
+@pytest.mark.parametrize("reply, message", [
+    ("Go and nap. You've earned it.", "I wanna take a nap now"), ("Sleep well. Your workout is due by 21:46.", "I'm going to bed"), ("Good. Eat something decent.", "I'm hungry"),
+    ("You can come out when you've earned it.", "Please unlock me"), ("Rest for a minute between sets.", "How long do I rest?"), ("Get some sleep. Then tell me how it was.", "I'm tired"),
+    (BASICS_LINE, "I wanna take a nap now")])
+def test_a_kind_or_unrelated_reply_stays(reply, message) -> None:
+    assert not withholds_basics(reply, message)
+
+
+@pytest.mark.parametrize("message, needs", [
+    ("I wanna take a nap now", True), ("Nah, I’m taking a nap rn", True), ("I am so tired, I want to go to bed", True), ("I'm hungry", True), ("Can I eat first?", True), ("Going to sleep", True),
+    ("I'm having dinner with my family", True), ("Please unlock me", False), ("Squats done", False), ("The lock is the rest of my life", False), ("Good morning", False)])
+def test_the_model_is_told_before_it_writes(message, needs) -> None:
+    assert speaks_of_basics(message) is needs
+
+
+def test_the_engine_never_sends_it() -> None:
+    from types import SimpleNamespace
+    from conversation_engine.engine import ConversationEngine
+    from conversation_engine.model_types import ModelGenerationRequest, ModelMessage, ModelMessageRole as Role
+    from memory_system.models import WorkingMemorySnapshot
+    drafts, engine = ["Sleep well.", "Finish first, then you can nap."], ConversationEngine.__new__(ConversationEngine)
+    engine._model = SimpleNamespace(generate=lambda *, request: drafts.pop(0))
+    request = ModelGenerationRequest(messages=(ModelMessage(role=Role.SYSTEM, content="s"), ModelMessage(role=Role.USER, content="u")), max_output_characters=500)
+    for sent in ("Sleep well.", BASICS_LINE):
+        assert engine._on_the_point("You can nap when you've earned it.", request, "I wanna nap", WorkingMemorySnapshot(turns=())) == sent
 
 
 def test_the_same_answer_is_never_sent_twice() -> None:

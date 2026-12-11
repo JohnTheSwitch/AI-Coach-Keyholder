@@ -355,6 +355,26 @@ class DailyEvaluationTask:
         from training.service import get_raises
         return get_raises(self._core, self._user, lo, hi)
 
+    def get_expected_release_token_day(self) -> date | None:
+        """Read-only (D181, owner 2026-12-11: yes to "tell you that expected day whenever you ask"): the day whose evaluation brings the token that pays for
+        the release, if every day from now on is clean. None: one is ready, nothing is evaluated yet, or this install doesn't tell (`release_forecast`)."""
+        if not self.release_forecast:
+            return None
+        from release_engine.ledger import balance
+        from system.release_token_forecast import clean_rate_in_transaction, expected_day
+        state = self._trust.get_domain_state(self._domain)
+        if state is None:
+            return None
+        score = Decimal(str(min(1.0, max(0.0, state.score))))
+        with self._core.transaction() as tx:
+            last = tx.fetch_one("SELECT MAX(local_date) AS d FROM daily_evaluations WHERE user_id = ?", (self._user,))["d"]
+            pool = tx.fetch_one("SELECT pool FROM token_pool_state WHERE user_id = ?", (self._user,))
+            if last is None or pool is None:
+                return None
+            threshold = self._conditioning.threshold_in(tx, self._user) if self._conditioning is not None else 1
+            rate = clean_rate_in_transaction(tx, self._user, date.fromisoformat(last), score)
+            return expected_day(date.fromisoformat(last) + timedelta(days=1), Decimal(pool["pool"]), balance(tx, self._user), Decimal(str(threshold)), rate)
+
     def _evaluate(self, day: date, now: datetime) -> bool:
         state = self._trust.get_domain_state(self._domain)
         if state is None:

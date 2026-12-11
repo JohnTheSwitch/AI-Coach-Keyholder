@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 
-__all__ = ["is_model_refusal", "REFUSAL_RETRY", "REFUSAL_FALLBACK", "claims_fabricated_record", "CONTRACT_TRUTH", "misses_the_point", "same_reply", "another_line", "MISSED_RETRY", "only_slogans", "SLOGAN_RETRY"]
+__all__ = ["is_model_refusal", "REFUSAL_RETRY", "REFUSAL_FALLBACK", "claims_fabricated_record", "CONTRACT_TRUTH", "misses_the_point", "same_reply", "another_line", "MISSED_RETRY", "only_slogans", "SLOGAN_RETRY", "withholds_basics", "speaks_of_basics", "BASICS_NOTE", "BASICS_RETRY", "BASICS_LINE"]
 
 _PATTERNS = re.compile(
     r"(i can(?:no|')t engage in this (?:conversation|discussion|topic)"
@@ -110,6 +110,41 @@ def only_slogans(reply: str | None, user_message: str) -> bool:
     if not reply or len(said) < 2 or _SLOGAN.search(reply.replace("’", "'")) is None:
         return False
     return not said & _content(_SLOGAN.sub(" ", reply.replace("’", "'")))
+
+
+# D182 (live, 2026-12-11): "I wanna take a nap now" got "You can rest when you've earned it. Finish what you need to first, then you'll be allowed to nap." Sleep, food,
+# drink, the toilet and medicine are never a reward here, and no rule says they are.
+_BASIC = r"(?:nap|napping|sleep|sleeping|rest|resting|lie down|bed|eat|eating|food|meal|lunch|dinner|breakfast|drink|water|toilet|bathroom|pee|medicine|medication|painkillers?|pills?)"
+_BASIC_ASKED = re.compile(rf"\b(?:{_BASIC}|tired|exhausted|sleepy|hungry|thirsty)\b", re.IGNORECASE)
+_NEEDS = re.compile(rf"\b(?:i(?:'m| am)(?: \w+){{0,3}} (?:tired|exhausted|sleepy|hungry|thirsty|starving)|i(?:'m| am| will|'ll|'d)?(?: \w+){{0,5}} {_BASIC}|(?:can|may|could) i(?: \w+){{0,4}} {_BASIC}"
+                    rf"|(?:taking|having|need|want|wanna|gonna|going to|going for|time for)(?: \w+){{0,3}} {_BASIC})\b", re.IGNORECASE)
+_GOT = r"(?:when|once|after|until|unless|only if|if) you(?:'ve| have)?(?: \w+){0,2} (?:earn\w*|deserv\w*|finish\w*|complet\w*|done)\b"
+_WITHHELD = re.compile(rf"\b{_BASIC}\b[^.!?]{{0,40}}\b{_GOT}|\b{_GOT}[^.!?]{{0,40}}\b{_BASIC}\b"
+                       rf"|\b(?:finish|complete|do|get)\b[^.!?]{{0,60}}\b(?:first|then)\b[^.!?]{{0,50}}\b(?:allowed|may|can|get) (?:to )?(?:\w+ ){{0,2}}{_BASIC}\b"
+                       rf"|\b(?:not allowed to|aren't allowed to|can't|cannot|may not|won't let you|don't get to|no time (?:to|for)|earn (?:your|that|the|a)|permission to) (?:\w+ ){{0,2}}{_BASIC}\b"
+                       rf"|\bno (?:nap|napping|sleep|sleeping|rest|resting|food|water) (?:for you|until|before|yet|now|today)\b"
+                       # ...and what the model wrote when it was tried: "stay awake just a little longer", "wait until I say you may eat", "only if you ask nicely".
+                       r"|\b(?:stay|keep|remain) awake\b|\bkeep your eyes open\b|\bnot (?:just )?yet\b|\b(?:you'll|you will|you) (?:have to |must |can |need to )?wait\b|\bwhen i say\b|\buntil i (?:say|tell|let|decide)\b"
+                       r"|\bask (?:me )?(?:nicely|first|for permission|properly)\b|\bbeg\b|\bhunger is\b|\bi(?:'ll| will| might| may|'d)? (?:maybe )?let you\b|\bif i (?:let|allow)\b|\bthrough your time\b"
+                       r"|\bdon't (?:you dare )?(?:let (?:them|yourself)|fall asleep|sleep)\b", re.IGNORECASE)
+# Said to the model together with such a message, so that the first draft is right already.
+BASICS_NOTE = ("The user's message is about sleep, rest, food, drink, the toilet or medicine. Those are always theirs: say yes at once, warmly, in one or two short sentences in character. "
+               "Don't tease about it, don't make them wait, ask, beg or earn it, and don't set a condition or a length.")
+BASICS_RETRY = ("IMPORTANT: your last draft made sleep, rest, food, drink, the toilet or medicine something the user has to earn or finish something for. That is never so and no rule "
+                "says it. Let them, in one or two short sentences in character, kindly. Don't invent a condition, a length or a task; you may remind them of something only if it is "
+                "in the data you were given.")
+BASICS_LINE = "Go ahead. That's never something you have to earn. Just keep an eye on what's due today."
+
+
+def speaks_of_basics(user_message: str) -> bool:
+    """They are tired or hungry, or want to sleep, eat or the like: said about now, in a short message."""
+    said = (user_message or "").replace("’", "'")
+    return len(said) <= 200 and _NEEDS.search(said) is not None
+
+
+def withholds_basics(reply: str | None, user_message: str) -> bool:
+    """The user spoke of sleep, food or the like, and the reply makes it a reward or forbids it."""
+    return bool(reply) and _BASIC_ASKED.search(user_message or "") is not None and _WITHHELD.search(reply.replace("’", "'")) is not None
 
 
 def is_model_refusal(text: str | None) -> bool:

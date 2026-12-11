@@ -7,7 +7,7 @@ release engine's own hard vetoes, the token balance and the supervision state:
 
 - each hold that is on, in plain words, with what ends it (supervision: about when, if every check-in is answered; a rough guide, never a
   promise and never a score);
-- whether a token is ready.
+- whether a token is ready, and on the owner's install the day the next one that pays for the release is expected (D181).
 
 Read-only: it changes nothing and never acts on a lock. Composition layer only (no state of its own).
 """
@@ -16,12 +16,13 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Callable
 
 from application.models import OutgoingMessage
 from infrastructure.text import plain_text
 from protocol.service import mentions_safety
+from system.release_token_forecast import day_words
 from trust_manager.checkin_scoring import SUPERVISION_PHOTO_WEIGHT
 from infrastructure.pass_errors import log_fallback
 
@@ -73,8 +74,10 @@ def asks_to_open_it_himself(message: str) -> bool:
 class ReleaseStatus:
     def __init__(self, *, user_id: str, holds: Callable[[], tuple[list[str], int]], supervision_domains: Callable[[], list[str]],
                  supervision_end: Callable[[str, datetime, list[datetime]], datetime | None], window_config,
-                 photo_mode: Callable[[], bool] = lambda: False, opens_weekend: Callable[[], bool] = lambda: False) -> None:
+                 photo_mode: Callable[[], bool] = lambda: False, opens_weekend: Callable[[], bool] = lambda: False,
+                 token_day: Callable[[], date | None] = lambda: None) -> None:
         self._user = user_id
+        self._token_day = token_day                                          # D181: DailyEvaluationTask.get_expected_release_token_day, the owner's own install
         self._opens_weekend = opens_weekend                                  # D169: their free weekend release, which they may open themselves
         # Owner, 2026-12-06: with photo check-ins on, supervision asks one photo a day (+0.04) instead of text check-ins.
         self._photo_mode = photo_mode
@@ -99,12 +102,22 @@ class ReleaseStatus:
         token = ("You have a token ready." if tokens == 1 else f"You have {tokens} tokens ready." if tokens > 1
                  # owner, 2026-11-29: a partner release may be an advance; the next tokens pay it back first
                  else "You owe a token: the next one you earn pays it back first." if tokens < 0
-                 else "You don't have a token yet; it builds with clean days.")
+                 else "You don't have a token yet; it builds with clean days.") + (self._when_it_comes() if tokens < 1 else "")
         if not lines:
             body = ("Nothing holds your release right now. " + token +
                     (" You still earn it on the day: the day's training or your release lines first." if tokens else ""))
             return OutgoingMessage(text=body)
         return OutgoingMessage(text="What holds your release right now:\n" + "\n".join(lines) + "\n\n" + token)
+
+    def _when_it_comes(self) -> str:
+        """Only the day of the token, never the hour of the release."""
+        try:
+            day = self._token_day()
+        except Exception:
+            logger.exception("The expected day of the release token could not be read; the answer leaves it out.")
+            return ""
+        return "" if day is None else (f" If every day stays clean, the one that pays for your release comes on **{day_words(day)}**; a bad day moves it back. "
+                                       "The hour I open your lock stays my secret.")
 
     def _supervision_line(self, now: datetime) -> str:
         try:

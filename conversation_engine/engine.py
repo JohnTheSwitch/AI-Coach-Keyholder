@@ -56,6 +56,7 @@ from conversation_engine.models import (
 from conversation_engine.planning import build_response_plan
 from conversation_engine.prompt_builder import build_generation_request
 from conversation_engine.providers import ConversationContextProvider
+from conversation_engine.refusals import BASICS_NOTE, speaks_of_basics
 from conversation_engine.subject_queue import SubjectConversationQueue
 from conversation_engine.tools import ToolExecutionContext, ToolExecutor, build_tool_guidance
 from conversation_engine.structured_output import (
@@ -182,7 +183,8 @@ class ConversationEngine:
             # Guardrails (prompt confidentiality, pleas for early unlock) apply to
             # every reply, as the last system message before the user turn.
             request = ModelGenerationRequest(
-                messages=self._with_tool_guidance(request.messages, build_guardrails() if not just_said else f"{build_guardrails()}\n\n{just_said}"),
+                messages=self._with_tool_guidance(request.messages, "\n\n".join(
+                    part for part in (build_guardrails(), just_said, BASICS_NOTE if speaks_of_basics(current_user_message) else None) if part)),
                 max_output_characters=request.max_output_characters,
             )
 
@@ -282,15 +284,19 @@ class ConversationEngine:
         """D161 (live, 2026-12-10): a reply that repeats an earlier one, or refuses a release nobody asked for, is written once more; D179: from a conversation
         without the repeated words, because the model copies them from there, and with the `context` the first draft had. A second draft that misses the point
         too is never sent: a short line from code asks what they mean."""
-        from conversation_engine.refusals import MISSED_RETRY, SLOGAN_RETRY, another_line, is_model_refusal, misses_the_point, only_slogans, same_reply
+        from conversation_engine.refusals import (BASICS_LINE, BASICS_RETRY, MISSED_RETRY, SLOGAN_RETRY, another_line, is_model_refusal, misses_the_point, only_slogans,
+                                                  same_reply, withholds_basics)
         earlier = tuple((getattr(t.role, "value", str(t.role)), t.content) for t in memory.turns)
-        if misses_the_point(raw_text, user_message, earlier):
+        withheld = withholds_basics(raw_text, user_message)             # D182: sleep and food are never earned
+        if withheld:
+            again = BASICS_RETRY
+        elif misses_the_point(raw_text, user_message, earlier):
             again = MISSED_RETRY
         elif only_slogans(raw_text, user_message):                      # D163: it would fit any message
             again = SLOGAN_RETRY
         else:
             return raw_text
-        logger.warning("The reply missed the point (a repeat, a refusal nobody asked for, or only slogans); written once more.", extra={"error_code": "missed_the_point"})
+        logger.warning("The reply missed the point (a repeat, a refusal nobody asked for, rest or food made a reward, or only slogans); written once more.", extra={"error_code": "missed_the_point"})
         messages = request.messages if context is None else self._with_tool_guidance(request.messages, context)
         if again is MISSED_RETRY:
             messages = tuple(m for m in messages if m.role is not ModelMessageRole.ASSISTANT or not same_reply(m.content, raw_text))
@@ -300,8 +306,10 @@ class ConversationEngine:
                                                                         max_output_characters=request.max_output_characters))
         except LLMGenerationError:
             retry = None
-        if retry and not is_model_refusal(retry) and not misses_the_point(retry, user_message, earlier):
+        if retry and not is_model_refusal(retry) and not misses_the_point(retry, user_message, earlier) and not withholds_basics(retry, user_message):
             return retry
+        if withheld:
+            return BASICS_LINE
         if not misses_the_point(raw_text, user_message, earlier):       # only a slogan: dull, but an answer
             return raw_text
         logger.warning("The second draft missed the point too; a line from code is used.", extra={"error_code": "missed_the_point_fallback"})

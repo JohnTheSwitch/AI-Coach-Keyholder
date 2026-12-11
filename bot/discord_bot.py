@@ -1096,7 +1096,8 @@ def main() -> None:
             user_id=_rt.user_id, holds=_rt.holds, supervision_domains=wiring.supervision.get_active_domains,
             supervision_end=wiring.supervision.get_estimated_end, window_config=window_config_from(config),
             # Owner, 2026-12-06: supervision asks one photo a day when photo check-ins are on (read when asked).
-            photo_mode=lambda w=wiring: getattr(w, "check_ins", None) is not None and w.check_ins.photos_on()).answer
+            photo_mode=lambda w=wiring: getattr(w, "check_ins", None) is not None and w.check_ins.photos_on(),
+            token_day=lambda w=wiring: w.daily.get_expected_release_token_day() if getattr(w, "daily", None) is not None else None).answer       # D181
     from features.service import Features
     features = Features(core)                     # owner, 2026-11-16: per-wearer feature switches (`features`, `<feature> off|on`)
     # Owner, 2026-11-25: `schedule`: his own end of the school day per weekday (schedule_settings/).

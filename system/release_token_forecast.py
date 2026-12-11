@@ -18,7 +18,7 @@ from infrastructure.database import Transaction
 from notifications.queue import enqueue_in_transaction
 from release_engine.token_pool import daily_progress
 
-__all__ = ["expected_day", "clean_rate_in_transaction", "moved_notice", "notify_if_moved_in_transaction", "MAX_DAYS", "RATE_DAYS"]
+__all__ = ["expected_day", "day_words", "clean_rate_in_transaction", "moved_notice", "notify_if_moved_in_transaction", "MAX_DAYS", "RATE_DAYS"]
 
 MAX_DAYS = 400            # further than this is no forecast
 RATE_DAYS = 14            # a clean day's progress: the average of the clean, unpaused days of the last two weeks
@@ -50,8 +50,11 @@ def clean_rate_in_transaction(tx: Transaction, user_id: str, day: date, trust: D
     return daily_progress(0, 0, trust)
 
 
-def _when(d: date) -> str:
+def day_words(d: date) -> str:
     return f"{d:%A} {d.day} {d:%b}"
+
+
+_when = day_words
 
 
 def moved_notice(day: date, reason: str, before: date, after: date | None) -> str:
