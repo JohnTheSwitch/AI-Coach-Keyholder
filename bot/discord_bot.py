@@ -1351,6 +1351,7 @@ def main() -> None:
     if detectors.signals is not None:
         bot.dm_actions["infraction"] = InfractionDm(detectors.signals, resolve_user=resolve_user, now=clock.now)
         application_service.explanations = detectors.signals
+        detectors.signals.local = lambda at, cfg=window_config_from(config): cfg.local(at)
         from system.self_report_wiring import make_self_reports, offer_tonight_once
         _exemptions = getattr(bot, "exemptions", None)
         _owner_lock = getattr(wiring, "owner_lock", None)

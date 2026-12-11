@@ -200,3 +200,6 @@ one" gives the card's buttons back, and `findings` in the DM lists his open find
 
 **A reason without the button (D174).** Another wearer who writes why something didn't happen while a question is open is asked whether that is their answer (`get_open_question`,
 `system/wearer_everyday.py`). Only a yes hands it in; "It was a health or safety need" stays one of the answers.
+
+**"What incident?" (D175).** Answered from the confirmed findings of the last 7 days (`recent_incidents`; the question is recognised by `asks_which_incident` in `application/natural_queries.py`),
+each with its day and the reason that was given. An open question is not listed there; `findings` shows those.

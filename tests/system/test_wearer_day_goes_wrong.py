@@ -131,6 +131,40 @@ class TestAReasonInTheirOwnWords:
         assert s.signals.get_open_question(USER) is None
 
 
+class TestWhileThePcIsOff:
+    """D175: the owner's open questions wait for the time the bot was off; another wearer's ran out meanwhile."""
+
+    def test_open_questions_wait(self, tmp_path) -> None:
+        from tests.system.test_chaster_wearer_e2e import E2E
+        rt, calls = E2E(tmp_path).runtime, []
+        rt.detectors = SimpleNamespace(signals=SimpleNamespace(extend_for_downtime=lambda **kw: calls.append(kw) or 1))
+        rt.last_alive = None
+        rt.move_deadlines(NOW), rt.move_deadlines(NOW + timedelta(minutes=2))
+        assert calls == []                                                                  # it ran all the time
+        rt.move_deadlines(NOW + timedelta(hours=9))
+        assert calls == [{"down_since": NOW + timedelta(minutes=2), "back_at": NOW + timedelta(hours=9)}]
+        rt.move_deadlines(NOW + timedelta(hours=9, minutes=2))
+        assert len(calls) == 1
+
+    def test_also_after_a_restart(self, tmp_path) -> None:
+        import sqlite3
+        from tests.system.test_chaster_wearer_e2e import E2E
+        e = E2E(tmp_path)
+        with sqlite3.connect(e.runtime.db_path) as conn:
+            conn.execute("UPDATE system_startup_lease SET acquired_at = '2026-10-14T20:00:00Z', expires_at = NULL, held_by = NULL")
+        conn.close()
+        again = e.supervisor._factory.build(e.tenant_id)
+        assert again.last_alive == datetime(2026, 10, 14, 20, tzinfo=timezone.utc)
+
+    def test_a_failure_is_tried_again(self, tmp_path) -> None:
+        from tests.system.test_chaster_wearer_e2e import E2E
+        rt = E2E(tmp_path).runtime
+        rt.detectors = SimpleNamespace(signals=SimpleNamespace(extend_for_downtime=lambda **kw: 1 / 0))
+        rt.last_alive = NOW
+        rt.move_deadlines(NOW + timedelta(hours=5))
+        assert rt.last_alive == NOW
+
+
 def test_whose_day() -> None:
     row = {"local_date": DAY.isoformat()}                                               # a Saturday
     assert [_whose_day(row, d) for d in (DAY, date(2026, 12, 6), date(2026, 12, 7))] == ["Today's", "Yesterday's", "Saturday's"] and _whose_day({}, DAY) == "Today's"

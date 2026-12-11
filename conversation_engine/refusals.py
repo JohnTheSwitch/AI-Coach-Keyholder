@@ -37,7 +37,8 @@ REFUSAL_FALLBACK = "I hear you. Nothing changes for now: you stay locked, and yo
 _RELEASE_NO = re.compile(r"\b(?:can(?:no|')t|won't|will not|am not going to|'m not going to|not going to) (?:just )?(?:unlock|release|free|let) you\b", re.IGNORECASE)
 _RELEASE_TALK = re.compile(r"\b(?:un-?lock\w*|releas\w*|free|freed|let (?:me|you) out|out|off|early|earlier|key|keys|open\w*|lock\w*|cage\w*|token\w*|beg\w*|please let|odem\w*|pust\w*)\b",
                            re.IGNORECASE)
-MISSED_RETRY = ("IMPORTANT: your last draft missed the point: it repeated an earlier reply or refused a release the user did not ask for. Read the user's latest "
+MISSED_RETRY = ("IMPORTANT: your last draft missed the point: it repeated an earlier reply, refused a release the user did not ask for, or promised to check something. You can't "
+                "check anything after your reply: say now what you know, or plainly that you don't know it. Read the user's latest "
                 "message again and answer exactly that, in one to three sentences. Do not mention unlocking or release unless that message does.")
 _LOOK_BACK = 6                              # turns, so the last three replies
 _SHORTEST = 25                              # "Good." may be said twice
@@ -47,11 +48,18 @@ def _plain(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", text.lower().replace("’", "'")).strip()
 
 
+# D175 (live, 2026-12-11): "I don't know yet whether you're locked. Let me check." was the whole answer. Nothing is checked after a reply.
+_LATER = re.compile(r"\b(?:let me|i(?:'|\u2019)?ll|i will|i(?:'|\u2019)?m going to|give me a moment(?: to)?|one moment(?: while i)?) ?(?:just |quickly )*(?:check|look|find out|verify|see)"
+                    r"(?: (?:that|it|this|into (?:it|that)|for you|right now|now|first|on that|your (?:lock|status)))*[.!\u2026]*$", re.IGNORECASE)
+
+
 def misses_the_point(reply: str | None, user_message: str, earlier: tuple[tuple[str, str], ...]) -> bool:
     """`earlier`: (role, text) of this conversation, oldest first. Only certain cases; a similar reply is fine."""
     if not reply:
         return False
     recent = earlier[-_LOOK_BACK:]
+    if _LATER.search(reply.strip()) is not None:
+        return True
     if len(reply) >= _SHORTEST and any(role == "assistant" and _plain(text) == _plain(reply) for role, text in recent):
         return True
     asked = [user_message, *[text for role, text in recent[-2:] if role == "user"]]

@@ -46,7 +46,7 @@ from conversation_engine.engine import ConversationEngine
 from conversation_engine.fallback import FallbackReason, render_fallback
 from conversation_engine.models import ResponseCategory, UnknownIdentityError
 from application.progress import is_progress_query, read_progress, render_progress
-from application.natural_queries import CAPABILITIES_TEXT, COMMANDS_TEXT, read_only_command
+from application.natural_queries import CAPABILITIES_TEXT, COMMANDS_TEXT, asks_which_incident, read_only_command
 from training.service import is_log_message as _is_log_message
 from application.reply_guard import finish_reply
 from application.review_consent_query import is_review_consent_query
@@ -393,6 +393,8 @@ class ApplicationService:
             said = " ".join((incoming.text or "").lower().split())
             if self.explanations is not None and said in ("findings", "my findings", "open findings") and hasattr(self.explanations, "open_cards"):
                 return self.explanations.open_cards(user.id)          # D147: his open findings again, with their buttons
+            if self.explanations is not None and asks_which_incident(incoming.text) and hasattr(self.explanations, "recent_incidents"):
+                return self.explanations.recent_incidents(user.id, incoming.received_at)
             if self.proof_switch is not None and said in ("proof checks off", "proof checks on"):
                 # Loophole fix 2026-11-16: switching spot checks off waits like the other switch-offs while locked (G3); on is immediate.
                 if self.opt_outs is not None:

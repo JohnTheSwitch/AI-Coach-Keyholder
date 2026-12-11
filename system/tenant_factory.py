@@ -22,6 +22,7 @@ import dataclasses
 import logging
 import uuid
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
@@ -43,6 +44,8 @@ from core.config import Config
 from database.database import Database
 from infrastructure.clock import Clock
 from infrastructure.database import Database as CoreDatabase
+from infrastructure.time_format import parse_iso
+from infractions.wiring import SLEEP_GAP
 from lock_state.repository import LockState
 from memory_system.working_memory import InMemoryWorkingMemory
 from system.composition import RulesExecutionWiring, build_rules_and_execution
@@ -111,6 +114,7 @@ class TenantRuntime:
     penalty_notices: dict | None = None               # system.penalty_notices handlers for THIS tenant's wearer (parity 3)
     proof_checks: object | None = None                # proof_checks.service.ProofChecks for THIS wearer (slice 8, work queue Q9)
     proof_tick: int = 0
+    last_alive: datetime | None = None                # the end of this tenant's last cycle, also from before the last start (D175)
     detectors: object | None = None                   # infractions.wiring.DetectorWiring for THIS wearer (parity 6, work queue Q6)
     own_words: object | None = None                   # system.wearer_own_words.OwnWords for THIS wearer (D160)
     exemptions: object | None = None                  # exemptions.service.ExemptionService for THIS wearer (parity 5, work queue Q5)
@@ -134,6 +138,21 @@ class TenantRuntime:
     def handle_message(self, incoming: IncomingMessage) -> OutgoingMessage:
         """The tenant's own application entry (the Discord routing of E3 calls it). It never sees another tenant's data."""
         return self.application_service.handle_message(incoming)
+
+    def move_deadlines(self, now: datetime) -> None:
+        """D175: nobody can answer a bot that is off, so open questions wait for the time it was off or the PC slept (owner, 2026-11-10; only his own did)."""
+        since, self.last_alive = self.last_alive, now
+        signals = getattr(self.detectors, "signals", None)
+        if since is None or signals is None or now - since <= SLEEP_GAP:
+            return
+        try:
+            moved = signals.extend_for_downtime(down_since=since, back_at=now)
+        except Exception:
+            log_pass_failure(logger, "Open deadlines of tenant %s could not be moved by the time the bot was off.", self.tenant_id)
+            self.last_alive = since                                        # the next cycle tries again
+            return
+        if moved:
+            logger.info("Tenant %s: %d open question deadline(s) moved by the time the bot was off.", self.tenant_id, moved)
 
     def cycle(self) -> bool:
         """One staggered periodic cycle of this tenant, under its own database lease. False when another instance holds the lease."""
@@ -161,6 +180,7 @@ class TenantRuntime:
                 tick(self.clock.now())
             except Exception:
                 log_pass_failure(logger, "The %s pass of tenant %s failed; will retry next cycle.", name, self.tenant_id)
+        self.move_deadlines(self.clock.now())
         if self.detectors is not None:
             try:
                 self.detectors.run(self.clock.now())        # parity 6: the wearer's own detectors and questions, in this tenant only
@@ -351,6 +371,8 @@ class TenantFactory:
         about: dict = {}
         providers = providers + (WearerProfileContextProvider(read=lambda: about["words"].facts() if about.get("words") is not None else None),)
 
+        with core.transaction() as tx:                                     # before the start below writes it: when this tenant last ran
+            lease = tx.fetch_one("SELECT acquired_at FROM system_startup_lease WHERE id = 1")
         process_id = str(uuid.uuid4())
         on_system_startup(core, process_id, s.clock, wiring.rules_engine, wiring.supervision, release_task=wiring.release_task)
 
@@ -381,12 +403,14 @@ class TenantFactory:
             exemption_reply=exemption_reply, coach=coach_dm)
         runtime = TenantRuntime(tenant_id=tenant.id, db_path=path, core=core, wearer_user_id=wearer.id, application_service=service,
                                 wiring=wiring, process_id=process_id, clock=s.clock, notes=list(wiring.notes), lock_source=source)
+        runtime.last_alive = parse_iso(lease["acquired_at"]) if lease is not None and lease["acquired_at"] else None
         self._answers(runtime, service, wiring, window, todays_tasks, coach_dm)          # D151
         detectors = self._detectors(path, core, cfg, wearer.id, tokens, connections, wiring)
         if detectors is not None and detectors.signals is not None:
             from system.dm_actions import InfractionDm, discord_user_resolver as _resolver
             runtime.detectors = detectors
             service.explanations = detectors.signals
+            detectors.signals.local = window.local
             runtime.dm_actions["infraction"] = InfractionDm(detectors.signals, resolve_user=_resolver(core), now=s.clock.now)
             if exemptions is not None:
                 from infractions.wiring import overrun_signal

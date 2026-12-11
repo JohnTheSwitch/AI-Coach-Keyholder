@@ -14,7 +14,7 @@ import re
 
 from infrastructure.text import plain_text
 
-__all__ = ["read_only_command", "READ_ONLY_TARGETS", "CAPABILITIES_TEXT", "COMMANDS_TEXT"]
+__all__ = ["asks_which_incident", "read_only_command", "READ_ONLY_TARGETS", "CAPABILITIES_TEXT", "COMMANDS_TEXT"]
 
 CAPABILITIES_TEXT = (
     "I'm your coach and keyholder, and you can just talk to me.\n\n"
@@ -68,6 +68,20 @@ _QUESTIONS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
 READ_ONLY_TARGETS = frozenset(command for command, _ in _QUESTIONS)
 
 _EDGES = re.compile(r"^[\s,.!?]+|[\s,.!?]+$")
+
+
+_INCIDENT = re.compile(r"(?:(?:sorry|sir|wait|ok|okay|but|huh|and|hey)[\s,]+)*(?:what|which|whats|what was|what is|what was the|what is the|whats the|whats this|what was this|what kind of|what confirmed|which confirmed"
+                       r"|tell me about the|explain the|show(?: me)?(?: my| the)?)(?: (?:confirmed|last|latest|recent))? (?:incidents?|rule problem|violations?)"
+                       r"(?: (?:was|is) (?:it|that|this)| did i (?:do|have|get)| do you mean| are you talking about| counted(?: against me)?| yesterday| on \w+day| (?:was )?confirmed)*"
+                       r"|what counted against me|what did i do wrong(?: yesterday| on \w+day)?|my incidents|why did (?:yesterday|\w+day) (?:earn nothing|cost me time)")
+
+
+def asks_which_incident(message: str) -> bool:
+    """D175: "What incident?", "What did I do wrong?". Whole messages only."""
+    if not isinstance(message, str) or len(message) > 120:
+        return False
+    text = re.sub(r"\s+", " ", _EDGES.sub("", plain_text(message).replace("'", "")))
+    return _INCIDENT.fullmatch(text) is not None
 
 
 def read_only_command(message: str) -> str | None:

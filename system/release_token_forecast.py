@@ -56,7 +56,8 @@ def _when(d: date) -> str:
 
 def moved_notice(day: date, reason: str, before: date, after: date | None) -> str:
     where = f"from {_when(before)} to {_when(after)}" if after is not None else f"from {_when(before)} to beyond a year"
-    return (f"{_when(day)} cost you time ({reason}). The token that pays for your release moved {where}. "
+    ask = ' Ask me "what incident?" and I tell you which one.' if "incident" in reason else ""
+    return (f"{_when(day)} cost you time ({reason}).{ask} The token that pays for your release moved {where}. "
             "Every clean day from now on keeps it there.")
 
 

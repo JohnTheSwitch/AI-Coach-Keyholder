@@ -57,6 +57,20 @@ _EXCUSED = "That time was covered (an approved exemption, a vacation or an emerg
 _NEVER_OPENED = "You're right: the lock readings show it stayed locked the whole time. Nothing counts."
 GRACE = timedelta(hours=12)                 # how long the wearer has to answer before silence counts
 APPEAL_WINDOW = timedelta(hours=2)          # between "unexplained" and the Incident counting
+INCIDENTS_BACK = timedelta(days=7)
+MAX_REASON = 900
+
+
+def _whole_sentences(reason: str | None) -> str:
+    """D175 (live, 2026-12-10): a review's reason was cut in the middle of a sentence."""
+    reason = (reason or "").strip()
+    if len(reason) <= MAX_REASON:
+        return reason
+    cut = reason[:MAX_REASON]
+    end = max(cut.rfind(mark) for mark in (". ", "! ", "? "))
+    return cut[:end + 1] if end > 0 else cut.rsplit(" ", 1)[0] + "..."
+
+
 MAX_APPEALS = 1                              # owner, 2026-11-13: one appeal for any judge, and it must bring something new
 SECOND_APPEAL_TIME = timedelta(hours=1)      # after a rejected first appeal, at least this long for the second
 _APPEAL_SEP = "\n---\n"                      # the appeals are kept in one column, in order
@@ -282,6 +296,7 @@ class InfractionSignals:
         self._wearer: str | None = None
         # Owner, 2026-11-30: `records(start, end)` -> one sentence on what the bot saw then (Chaster reads, gaps); wired in system/.
         self.records: Callable[[datetime, datetime], str] | None = None
+        self.local: Callable[[datetime], datetime] | None = None          # D175: their own clock, for the day an incident counted
         # Owner, 2026-11-17: a release he never opened is no overrun. `stayed_locked(start, end)` reads the lock observations; only True clears.
         self._stayed_locked = stayed_locked
 
@@ -422,6 +437,22 @@ class InfractionSignals:
             if _appeals(row) < MAX_APPEALS and row["judge_pending_since"] is None:
                 return row["id"], "appeal", row["detail"]
         return None
+
+    def recent_incidents(self, user_id: str, now: datetime) -> OutgoingMessage:
+        """D175 (live, 2026-12-11: "What incident?" after a notice about one went to the model, which knows none): what counted against them lately and why."""
+        with self._core.transaction() as tx:
+            rows = tx.fetch_all("SELECT detail, verdict, verdict_reason, decided_at FROM infraction_signals WHERE user_id = ? AND status = 'confirmed' AND decided_at >= ? "
+                                "ORDER BY decided_at DESC, rowid DESC", (user_id, _iso(now - INCIDENTS_BACK)))
+        if not rows:
+            return OutgoingMessage(text=f"None. Nothing counted against you in the last {INCIDENTS_BACK.days} days.")
+        parts = []
+        for row in rows[:5]:
+            at = parse_iso(row["decided_at"])
+            at = self.local(at) if self.local is not None else at
+            why = (row["verdict_reason"] or "").strip()
+            parts.append(f"{at:%A} {at.day} {at:%b}: {row['detail']}" + (f"\nWhy it counted: {why}" if why else ""))
+        head = "This one counted" if len(rows) == 1 else f"{len(rows)} counted"
+        return OutgoingMessage(text=f"{head} in the last {INCIDENTS_BACK.days} days.\n\n" + "\n\n".join(parts))
 
     def open_cards(self, user_id: str) -> OutgoingMessage:
         """D147 (live, 2026-12-08: two cards were sent as one message, and a press on one took the other's buttons away): `findings` lists
@@ -573,7 +604,7 @@ class InfractionSignals:
         review = row["claude_review"] if row is not None and "claude_review" in row.keys() else None
         if row is None or (row["kind"] != SignalKind.TAMPERING.value and not review) or row["status"] not in ("waiting", "open", "decided"):
             return None
-        reason = (reason or "").strip()[:300]
+        reason = _whole_sentences(reason)
         if not confirmed and row["status"] == "decided":          # an unjudged appeal Claude rejects: it counts now
             def now_due(tx: Transaction, _s: object) -> bool:
                 return tx.execute("UPDATE infraction_signals SET confirm_after = ?, claude_review = NULL WHERE id = ? AND status = 'decided'",
@@ -600,7 +631,7 @@ class InfractionSignals:
         row = self._row(signal_id)
         if row is None or row["status"] not in ("waiting", "judging", "decided", "open", "offered"):
             return False
-        reason = (reason or "").strip()[:300]
+        reason = _whole_sentences(reason)
         if not self._clear(signal_id, "claude_cleared", now, note=f"Claude: {reason}"):
             return False
         if row["kind"] != SignalKind.TAMPERING.value:       # owner, 2026-12-06: a tamper finding he never heard of sends nothing
@@ -612,7 +643,7 @@ class InfractionSignals:
         row = self._row(signal_id)
         if row is None or row["status"] not in ("waiting", "judging", "open"):
             return False
-        reason = (reason or "").strip()[:300]
+        reason = _whole_sentences(reason)
         if not self._decide(signal_id, "not_explained", f"Claude: {reason}", _signal(row).rule_group, now):
             return False
         self._tell(signal_id, "claude", OutgoingMessage(text=f"Claude reviewed it: {reason} It counts as an incident in two hours."), now)
