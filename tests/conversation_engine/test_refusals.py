@@ -85,7 +85,7 @@ def test_the_iron_contract_is_described_exactly() -> None:
 def test_a_claimed_signature_or_record_is_replaced(text) -> None:
     from conversation_engine.refusals import CONTRACT_TRUTH, claims_fabricated_record
     assert claims_fabricated_record(text)
-    assert _say(Model(text)) == CONTRACT_TRUTH
+    assert _say(Model(text, text)) == CONTRACT_TRUTH                      # D183: one more draft first, then the truth from code
 
 
 @pytest.mark.parametrize("text", ["Nobody signed anything.", "You're staying locked.", "Sign up for a gym if you want."])

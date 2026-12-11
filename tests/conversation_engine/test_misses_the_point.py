@@ -82,7 +82,7 @@ def test_the_engine_never_sends_it() -> None:
     from conversation_engine.engine import ConversationEngine
     from conversation_engine.model_types import ModelGenerationRequest, ModelMessage, ModelMessageRole as Role
     from memory_system.models import WorkingMemorySnapshot
-    drafts, engine = ["Sleep well.", "Finish first, then you can nap."], ConversationEngine.__new__(ConversationEngine)
+    drafts, engine = ["Sleep well.", "Finish first, then you can nap.", "You can nap once you've earned it."], ConversationEngine.__new__(ConversationEngine)
     engine._model = SimpleNamespace(generate=lambda *, request: drafts.pop(0))
     request = ModelGenerationRequest(messages=(ModelMessage(role=Role.SYSTEM, content="s"), ModelMessage(role=Role.USER, content="u")), max_output_characters=500)
     for sent in ("Sleep well.", BASICS_LINE):
@@ -107,7 +107,9 @@ def test_the_same_answer_is_never_sent_twice() -> None:
     assert engine._on_the_point(NO, request, "What?", memory, "the lock is frozen") == "You asked to get out, and I said no."
     sent = asked[0].messages
     assert not any(m.role is Role.ASSISTANT for m in sent) and any(m.content == "the lock is frozen" for m in sent) and sent[-1].content == "What?"
-    drafts[:] = ["I can't unlock you early. Keep going, and report back tonight!"]
+    drafts[:] = ["I can't unlock you early. Keep going, and report back tonight!", "You asked again, and I said no."]
+    assert engine._on_the_point(NO, request, "What?", memory) == "You asked again, and I said no."          # D183: a third draft
+    drafts[:] = ["I can't unlock you early. Keep going, and report back tonight!"] * 2
     assert engine._on_the_point(NO, request, "What?", memory) == MISSED_LINES[0]
 
 

@@ -30,6 +30,7 @@ anticipated capacity/read/commit condition.
 
 from __future__ import annotations
 
+import re
 import logging
 import time
 from datetime import datetime
@@ -56,7 +57,8 @@ from conversation_engine.models import (
 from conversation_engine.planning import build_response_plan
 from conversation_engine.prompt_builder import build_generation_request
 from conversation_engine.providers import ConversationContextProvider
-from conversation_engine.refusals import BASICS_NOTE, speaks_of_basics
+from conversation_engine.drafts import DRAFTS, GOOD_ENOUGH, about_their_life, brief, reminded_already, tidy, unwell, weigh
+from conversation_engine.refusals import BASICS_NOTE, claims_fabricated_record, speaks_of_basics
 from conversation_engine.subject_queue import SubjectConversationQueue
 from conversation_engine.tools import ToolExecutionContext, ToolExecutor, build_tool_guidance
 from conversation_engine.structured_output import (
@@ -83,6 +85,13 @@ DEFAULT_MAX_OUTPUT_CHARACTERS = 1800
 # reply is dropped; a second round is never offered (the follow-up
 # request carries no tools at all).
 MAX_TOOL_CALLS_PER_MESSAGE = 1
+
+
+DRAFT_SECONDS = 5.0                          # D183: no further draft is started after this long
+
+
+def _turns(memory: WorkingMemorySnapshot) -> tuple[tuple[str, str], ...]:
+    return tuple((getattr(t.role, "value", str(t.role)), t.content) for t in memory.turns)
 
 
 class ConversationEngine:
@@ -184,7 +193,9 @@ class ConversationEngine:
             # every reply, as the last system message before the user turn.
             request = ModelGenerationRequest(
                 messages=self._with_tool_guidance(request.messages, "\n\n".join(
-                    part for part in (build_guardrails(), just_said, BASICS_NOTE if speaks_of_basics(current_user_message) else None) if part)),
+                    part for part in (build_guardrails(), brief({name: f.data for name, f in outcome.snapshot.context_fragments.items()}, _turns(working_memory_snapshot),
+                                                                           current_user_message),
+                                      just_said, BASICS_NOTE if speaks_of_basics(current_user_message) else None) if part)),
                 max_output_characters=request.max_output_characters,
             )
 
@@ -219,6 +230,9 @@ class ConversationEngine:
                 else:
                     raw_text = self._model.generate(request=request)
                 raw_text = self._on_the_point(self._unrefused(raw_text, request), request, current_user_message, working_memory_snapshot, extra_system_context)
+                if not tool_outputs:                                     # D183: the best of a few drafts, without its filler
+                    raw_text = self._best_draft(raw_text, request, current_user_message, working_memory_snapshot, extra_system_context,
+                                                fixed=proposal_outcome is not None, fragments={name: f.data for name, f in outcome.snapshot.context_fragments.items()})
             except LLMGenerationError as exc:
                 logger.warning(
                     "Conversation Engine generation failed",
@@ -262,9 +276,17 @@ class ConversationEngine:
     def _unrefused(self, raw_text: str, request: ModelGenerationRequest) -> str:
         """Owner, 2026-11-14: a model refusal ("I can't engage in this conversation...") is never shown. One retry with a reinforced
         instruction; refused again (or the retry fails), a fixed in-character line instead."""
-        from conversation_engine.refusals import CONTRACT_TRUTH, REFUSAL_FALLBACK, REFUSAL_RETRY, claims_fabricated_record, is_model_refusal
+        from conversation_engine.refusals import CONTRACT_RETRY, CONTRACT_TRUTH, REFUSAL_FALLBACK, REFUSAL_RETRY, claims_fabricated_record, is_model_refusal
         if claims_fabricated_record(raw_text):
-            logger.warning("The model claimed a signature or records that do not exist; replaced with the truth.", extra={"error_code": "fabricated_record"})
+            logger.warning("The model claimed a signature or records that do not exist; not sent.", extra={"error_code": "fabricated_record"})
+            if re.search(r"contract|sign|record|agree", request.messages[-1].content, re.IGNORECASE) is None:      # D183: "you're mean" got the whole explanation
+                try:
+                    retry = self._model.generate(request=ModelGenerationRequest(messages=self._with_tool_guidance(request.messages, CONTRACT_RETRY),
+                                                                                max_output_characters=request.max_output_characters))
+                except LLMGenerationError:
+                    retry = None
+                if retry and not claims_fabricated_record(retry) and not is_model_refusal(retry):
+                    return retry
             return CONTRACT_TRUTH
         if not is_model_refusal(raw_text):
             return raw_text
@@ -284,9 +306,9 @@ class ConversationEngine:
         """D161 (live, 2026-12-10): a reply that repeats an earlier one, or refuses a release nobody asked for, is written once more; D179: from a conversation
         without the repeated words, because the model copies them from there, and with the `context` the first draft had. A second draft that misses the point
         too is never sent: a short line from code asks what they mean."""
-        from conversation_engine.refusals import (BASICS_LINE, BASICS_RETRY, MISSED_RETRY, SLOGAN_RETRY, another_line, is_model_refusal, misses_the_point, only_slogans,
+        from conversation_engine.refusals import (BASICS_ELSE, BASICS_LINE, BASICS_RETRY, MISSED_RETRY, SLOGAN_RETRY, another_line, is_model_refusal, misses_the_point, only_slogans,
                                                   same_reply, withholds_basics)
-        earlier = tuple((getattr(t.role, "value", str(t.role)), t.content) for t in memory.turns)
+        earlier = _turns(memory)
         withheld = withholds_basics(raw_text, user_message)             # D182: sleep and food are never earned
         if withheld:
             again = BASICS_RETRY
@@ -301,19 +323,47 @@ class ConversationEngine:
         if again is MISSED_RETRY:
             messages = tuple(m for m in messages if m.role is not ModelMessageRole.ASSISTANT or not same_reply(m.content, raw_text))
             again = f'{again} Do not use these words or anything close to them: "{raw_text}"'
-        try:
-            retry = self._model.generate(request=ModelGenerationRequest(messages=self._with_tool_guidance(messages, again),
-                                                                        max_output_characters=request.max_output_characters))
-        except LLMGenerationError:
-            retry = None
-        if retry and not is_model_refusal(retry) and not misses_the_point(retry, user_message, earlier) and not withholds_basics(retry, user_message):
-            return retry
+        for _ in range(2):                                              # D183: a third draft before a line from code, which is never as good
+            try:
+                retry = self._model.generate(request=ModelGenerationRequest(messages=self._with_tool_guidance(messages, again),
+                                                                            max_output_characters=request.max_output_characters))
+            except LLMGenerationError:
+                break
+            if retry and not is_model_refusal(retry) and not misses_the_point(retry, user_message, earlier) and not withholds_basics(retry, user_message):
+                return retry
         if withheld:
-            return BASICS_LINE
+            return BASICS_LINE if speaks_of_basics(user_message) else BASICS_ELSE
         if not misses_the_point(raw_text, user_message, earlier):       # only a slogan: dull, but an answer
             return raw_text
-        logger.warning("The second draft missed the point too; a line from code is used.", extra={"error_code": "missed_the_point_fallback"})
-        return another_line(earlier)
+        logger.warning("The further drafts missed the point too; a line from code is used.", extra={"error_code": "missed_the_point_fallback"})
+        return another_line(earlier, user_message)
+
+    def _best_draft(self, raw_text: str, request: ModelGenerationRequest, user_message: str, memory: WorkingMemorySnapshot, context: str | None, *, fixed: bool,
+                    fragments: dict) -> str:
+        """D183: the draft is tidied and weighed; a weak one is written again, at most DRAFTS in all and within DRAFT_SECONDS, and the best one is sent. `fixed`: the reply
+        belongs to a card of the coach, so its words stay and only the filler goes."""
+        earlier = _turns(memory)
+        plain = bool((fragments.get("address") or {}).get("window")) or about_their_life(user_message) or unwell(user_message)
+        best = tidy(raw_text, user_message, earlier, no_pet_names=plain)
+        if fixed:
+            return best
+        reminded = reminded_already(fragments, user_message, earlier)
+        weight, started = weigh(best, user_message, earlier, reminded), time.monotonic()         # the injected clock belongs to the telemetry
+        messages = request.messages if context is None else self._with_tool_guidance(request.messages, context)
+        for _ in range(DRAFTS - 1):
+            if weight <= GOOD_ENOUGH or time.monotonic() - started > DRAFT_SECONDS:
+                break
+            note = f'Your first draft was: "{best}" It was flat. Write a better one: react to the concrete thing the user just said, in other words, and leave out anything general.'
+            try:
+                draft = tidy(self._model.generate(request=ModelGenerationRequest(messages=self._with_tool_guidance(messages, note),
+                                                                                 max_output_characters=request.max_output_characters)),
+                             user_message, earlier, no_pet_names=plain)
+            except LLMGenerationError:
+                break
+            new = weigh(draft, user_message, earlier, reminded)
+            if new < weight and not claims_fabricated_record(draft):
+                best, weight = draft, new
+        return strip_release_hints(best)                                # a plain draft never went through it before
 
     def _started(self) -> float | None:
         if self._runtime_sink is None:

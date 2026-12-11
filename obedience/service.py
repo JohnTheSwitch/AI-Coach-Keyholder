@@ -707,10 +707,11 @@ _STATE_WORDS = {"planned": "planned for later today", "asking": "asked whether h
                 "cancelled": "cancelled, no consequence", "skipped": "skipped, no consequence"}
 
 
-def get_obedience_today(core: CoreDatabase, user_id: str, local_date: str) -> list[dict]:
-    """Read-only (bug fix 2026-11-15): today's tasks and where each stands, in plain words, for the conversation context."""
+def get_obedience_today(core: CoreDatabase, user_id: str, local_date: str, clock: Callable[[datetime], str] | None = None) -> list[dict]:
+    """Read-only (bug fix 2026-11-15): today's tasks and where each stands, in plain words, for the conversation context. `clock` (a time as the wearer reads it) adds until
+    when an open one is due (D183)."""
     with core.transaction() as tx:
-        rows = tx.fetch_all("SELECT catalog_key, text, status, outcome, slot, review_status FROM obedience_tasks WHERE user_id = ? AND local_date = ? "
+        rows = tx.fetch_all("SELECT catalog_key, text, status, outcome, slot, review_status, deadline FROM obedience_tasks WHERE user_id = ? AND local_date = ? "
                             "ORDER BY slot", (user_id, local_date))
     photos = task_photos_on(core, user_id)
     out = []
@@ -731,7 +732,8 @@ def get_obedience_today(core: CoreDatabase, user_id: str, local_date: str) -> li
             state = IN_CHASTER + "not done yet. No photo is needed: he marks it as done in Chaster or says here that it's done"
         elif not photos and r["status"] == "failed":
             state = "failed (not done by the deadline): decided"
-        out.append({"kind": kind, "task": chaster_brief(r["text"] or "") or "not chosen yet", "state": state})
+        due = {"due": clock(_parse_iso(r["deadline"]))} if clock is not None and r["status"] == "assigned" and r["deadline"] else {}
+        out.append({"kind": kind, "task": chaster_brief(r["text"] or "") or "not chosen yet", "state": state, **due})
     return out
 
 

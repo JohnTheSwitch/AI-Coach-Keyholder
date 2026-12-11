@@ -363,7 +363,7 @@ class TenantFactory:
         window = window_config_from(cfg)
 
         def todays_tasks(user_id, at, c=window):
-            return get_obedience_today(core, user_id, c.local(at).date().isoformat())
+            return get_obedience_today(core, user_id, c.local(at).date().isoformat(), lambda due: c.local(due).strftime("%H:%M"))
 
         # D161: a wearer who joined over Chaster has no connection of their own: the status tool would only tell the model to send them to
         # `chaster connect`. The keyholder's view of their lock is in the context above instead.

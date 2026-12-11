@@ -749,3 +749,15 @@ for. The engine asks for one more draft with `MISSED_RETRY` and uses it. Two cer
 `refusals.py` recognises in code: nearly the same words as one of the last three replies (70 % shared), a "no" to a release nobody asked for, a promise to check something, "you'll know
 when the time is right", and empty slogans. The reply is written once more, without the repeated one in the conversation; if that misses too, `another_line` answers. `just_said` gives the model
 the fixed reply code sent right before the message (it is not kept in working memory).
+
+## Drafts (D183)
+
+`drafts.py` works on the model's drafts after the safety checks of `refusals.py`:
+
+- `brief` is added after the guardrails as the last system text before the user's message. It names today's task only when the message asks about it, because a model that reads an open
+  task last talks of nothing else.
+- `tidy` removes whole empty sentences, a pet name that was in the last two replies too, and long dashes. It never changes a fact and never leaves an empty reply.
+- `weigh` scores a draft (0 = nothing found). Above `GOOD_ENOUGH` the engine writes another one, at most `DRAFTS` in all, and sends the best. A reply that belongs to a coach card is
+  only tidied; a reply built on tool output is left alone.
+
+After a change to the guardrails, the brief or the model, run `python -m scripts.voice_check` (and `--before` to compare) and read the replies. It uses invented chats only.

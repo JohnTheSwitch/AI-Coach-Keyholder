@@ -176,7 +176,7 @@ class TestReadFailurePolicy:
         assert result.text == "ok despite empty history"
         assert len(model.calls) == 1
         contents = [m.content for m in model.calls[0].messages]
-        assert contents == [contents[0], build_guardrails(), "hi"]  # only system message + current user message -- empty history
+        assert len(contents) == 3 and contents[1].startswith(build_guardrails() + "\n\n") and contents[2] == "hi"  # D183: the brief follows the guardrails; only system message + current user message -- empty history
 
     def test_expected_read_failure_logs_working_memory_read_failed(self, caplog: pytest.LogCaptureFixture) -> None:
         engine = _engine(_FakeModel(response="ok"), reader=_FailingReader(WorkingMemoryError("boom")))

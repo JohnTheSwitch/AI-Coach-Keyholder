@@ -177,10 +177,11 @@ class TestGuards:
             raise RuntimeError("telemetry down")
 
         for structured, raw in ((False, "ok"), (True, "ok"), (True, "bad")):
-            clean = turn(engine(Model(structured=raw), structured=structured))
+            other = engine(Model(structured=raw), structured=structured)
+            clean = [turn(other), turn(other, now=NOW + timedelta(minutes=1))]          # D183: a reply that begins like the last one is written again
             eng = engine(Model(structured=raw), sink=broken, structured=structured)
             with caplog.at_level(logging.WARNING):
-                assert turn(eng) == clean and turn(eng, now=NOW + timedelta(minutes=1)) == clean
+                assert [turn(eng), turn(eng, now=NOW + timedelta(minutes=1))] == clean
         assert caplog.text.count("Runtime telemetry sink failed") == 3      # once per engine, never per turn
 
     def test_a_failing_monotonic_clock_never_changes_the_reply_either(self) -> None:

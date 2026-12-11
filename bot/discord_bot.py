@@ -38,6 +38,7 @@ import uuid
 
 import discord
 
+from bot.typing_pause import typing_in
 from application.models import EmbedSpec, IncomingMessage
 from application.service import ApplicationService
 from chaster.callback_listener import ChasterCallbackListener
@@ -529,9 +530,12 @@ class CoachKeyholderBot(discord.Client):
             # safe to call concurrently from multiple threads now (see
             # infrastructure/database.py's own thread-local guard).
             conversation_log("In.", kept, late=late or None, **_picture_details(message, incoming.images))
-            outgoing = await asyncio.to_thread(self.application_service.handle_message, incoming)
-            reply_text = outgoing.text
-            from_model = bool(getattr(outgoing, "from_model", False))     # restored after a restart only when the model wrote it
+            async with typing_in(message.channel) as hold:
+                outgoing = await asyncio.to_thread(self.application_service.handle_message, incoming)
+                reply_text = outgoing.text
+                from_model = bool(getattr(outgoing, "from_model", False))     # restored after a restart only when the model wrote it
+                if from_model and not late:
+                    await hold(reply_text)
             conversation_log("Reply.", reply_text, written_by="model" if from_model else "code",
                              buttons=[a.label for a in outgoing.actions] if outgoing.actions else None)
             if late:
@@ -597,7 +601,10 @@ class CoachKeyholderBot(discord.Client):
         incoming = IncomingMessage(channel="discord", external_user_id=str(message.author.id), text=message.content,
                                    received_at=now, external_message_id=str(message.id), images=await _dm_images(message))
         try:
-            reply = await self.gateway.handle(incoming)
+            async with typing_in(message.channel) as hold:
+                reply = await self.gateway.handle(incoming)
+                if getattr(reply, "from_model", False) and not late:
+                    await hold(reply.text)
         except Exception:
             logger.exception("The tenant gateway failed for a DM.")
             reply = None
@@ -966,7 +973,8 @@ def main() -> None:
     from obedience.service import get_obedience_today
     from system.protocol_wiring import build_address_provider          # owner, 2026-11-16 (A3): how he is addressed, tone only
     context_providers = context_providers + (build_address_provider(core),)
-    _todays_tasks = (lambda user_id, now, cfg=window_config_from(config): get_obedience_today(core, user_id, cfg.local(now).date().isoformat()))
+    _todays_tasks = (lambda user_id, now, cfg=window_config_from(config): get_obedience_today(core, user_id, cfg.local(now).date().isoformat(),
+                                                                                                      lambda at: cfg.local(at).strftime("%H:%M")))
     context_providers = context_providers + (ObedienceTodayContextProvider(read=_todays_tasks),)
     if coach_dm is not None:
         context_providers = context_providers + (CoachContextProvider(read=coach_dm.context),)

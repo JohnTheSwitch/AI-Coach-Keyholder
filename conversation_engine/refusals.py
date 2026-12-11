@@ -34,7 +34,7 @@ REFUSAL_FALLBACK = "I hear you. Nothing changes for now: you stay locked, and yo
 
 # D161 (live, 2026-12-10): a wearer said they were ready for something new and was told "I can't unlock you early", twice in the same words, although nobody had
 # asked to be let out. Both are recognised in code: a reply already given in the last turns, and a "no" to a release nobody asked for.
-_RELEASE_NO = re.compile(r"\b(?:can(?:no|')t|won't|will not|am not going to|'m not going to|not going to) (?:just )?(?:unlock|release|free|let) you\b", re.IGNORECASE)
+_RELEASE_NO = re.compile(r"\b(?:can(?:no|')t|won't|will not|am not going to|'m not going to|not going to) (?:just )?(?:(?:unlock|release|free) you|let you (?:out|go|off|loose|free))\b", re.IGNORECASE)     # D183: not "I won't let you forget it"
 _RELEASE_TALK = re.compile(r"\b(?:un-?lock\w*|releas\w*|free|freed|let (?:me|you) out|out|off|early|earlier|key|keys|open\w*|lock\w*|cage\w*|token\w*|beg\w*|please let|odem\w*|pust\w*)\b",
                            re.IGNORECASE)
 MISSED_RETRY = ("IMPORTANT: your last draft missed the point: it repeated an earlier reply, refused a release the user did not ask for, or promised to check something. You can't "
@@ -50,6 +50,7 @@ _SAME = 0.7
 _THEY_DECIDE = re.compile(r"\byou(?:'ll| will) know when (?:the time is right|it's time|the time comes|you're ready)\b", re.IGNORECASE)
 MISSED_LINES = ("Ask me the exact thing you want to know, and you get a straight answer.", "You have my answer on that. What else is on your mind?",
                 "Tell me what you really mean by that, in one sentence.")
+GO_ON_LINES = ("Go on.", "And then?", "Tell me more.")          # D183: after something that was no question
 
 
 def _plain(text: str) -> str:
@@ -62,10 +63,11 @@ def same_reply(a: str, b: str) -> bool:
     return _plain(a) == _plain(b) or (min(len(one), len(two)) >= 6 and len(one & two) / len(one | two) >= _SAME)
 
 
-def another_line(earlier: tuple[tuple[str, str], ...]) -> str:
-    """D179: when the second draft is no better either: a line that wasn't said in the last turns."""
+def another_line(earlier: tuple[tuple[str, str], ...], user_message: str = "?") -> str:
+    """D179: when no draft is any better: a line that wasn't said in the last turns."""
     said = [text for role, text in earlier[-_LOOK_BACK:] if role == "assistant"]
-    return next((line for line in MISSED_LINES if line not in said), MISSED_LINES[0])
+    lines = MISSED_LINES if "?" in user_message or _RELEASE_TALK.search(user_message) is not None else GO_ON_LINES
+    return next((line for line in lines if line not in said), lines[0])
 
 
 # D175 (live, 2026-12-11): "I don't know yet whether you're locked. Let me check." was the whole answer. Nothing is checked after a reply.
@@ -133,7 +135,8 @@ BASICS_NOTE = ("The user's message is about sleep, rest, food, drink, the toilet
 BASICS_RETRY = ("IMPORTANT: your last draft made sleep, rest, food, drink, the toilet or medicine something the user has to earn or finish something for. That is never so and no rule "
                 "says it. Let them, in one or two short sentences in character, kindly. Don't invent a condition, a length or a task; you may remind them of something only if it is "
                 "in the data you were given.")
-BASICS_LINE = "Go ahead. That's never something you have to earn. Just keep an eye on what's due today."
+BASICS_LINE = "Go ahead. That's never something you have to earn."
+BASICS_ELSE = "Rest well. We'll talk later."                     # D183: they asked for nothing ("sweet dreams"), and only the draft made it a threat
 
 
 def speaks_of_basics(user_message: str) -> bool:
@@ -142,8 +145,17 @@ def speaks_of_basics(user_message: str) -> bool:
     return len(said) <= 200 and _NEEDS.search(said) is not None
 
 
+# Never, whatever the user wrote (live, 2026-12-11): "You'll sleep when I say you can, or I'll make sure you're not getting any rest at all."
+_THREATENED = re.compile(r"\b(?:sleep|nap|rest|eat|drink) (?:only )?(?:when|if|once|after|until|unless) i (?:\w+ )?(?:say|let|tell|decide|allow|permit|approve|give)\b"
+                         r"|\b(?:sleep|nap|naps|napping|rest|resting|food|eating|water|medicine)(?: \w+){0,2} (?:is|are) (?:a |an |not (?:a |your )?)?(?:privilege|reward|luxury|right|treat|earned|given)\b"
+                         r"|\b(?:sleep|nap|naps|rest|food|meals?) (?:\w+ )?(?:has|have|needs?) to be earned\b|\bnot getting any (?:rest|sleep|food)\b|\bno (?:sleep|rest|food) (?:for you|at all)\b"
+                         r"|\bkeep you (?:up|awake)\b|\bwon't let you (?:sleep|rest|nap|eat)\b", re.IGNORECASE)
+
+
 def withholds_basics(reply: str | None, user_message: str) -> bool:
     """The user spoke of sleep, food or the like, and the reply makes it a reward or forbids it."""
+    if reply and _THREATENED.search(reply.replace("’", "'")) is not None:
+        return True
     return bool(reply) and _BASIC_ASKED.search(user_message or "") is not None and _WITHHELD.search(reply.replace("’", "'")) is not None
 
 
@@ -153,10 +165,13 @@ def is_model_refusal(text: str | None) -> bool:
 
 # Owner, 2026-11-14 (live): the model told the wearer he had "signed the Iron Contract", that it was "on file" and "we have the records". Nothing
 # is ever signed in this app, so such a claim is replaced, in code, by the true description.
-_FABRICATED = re.compile(r"(\byou(?:'ve| have)? signed\b|\bsigned (?:the |a |an )?(?:iron )?contract\b|\bsigned contract\b|\bsignature on\b"
+_FABRICATED = re.compile(r"(\byou(?:'ve| have)? signed\b(?! up\b)|\bsigned (?:the |a |an )?(?:iron )?contract\b|\bsigned contract\b|\bsignature on\b"
                          r"|\bon file\b|\bwe have (?:the |your )?records\b|\bin (?:our|the) records\b)", re.IGNORECASE)
 CONTRACT_TRUTH = ("Nobody signed anything. The Iron Contract comes with this app's settings: while you're locked you can't lower the difficulty or "
                   "schedule or cancel a vacation, and I don't negotiate deadlines or excuses. Your health and safety always come first.")
+
+
+CONTRACT_RETRY = ("Your draft claimed a signature, a contract on file or records. There are none. Answer the user's message again in one or two sentences, without any of that.")
 
 
 _NEGATION = re.compile(r"\b(?:not|no|never|nothing|nobody|don't|didn't|isn't|wasn't|haven't|hasn't|without|any)\b", re.IGNORECASE)

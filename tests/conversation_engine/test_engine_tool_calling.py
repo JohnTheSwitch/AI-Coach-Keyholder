@@ -149,7 +149,7 @@ class TestGuidancePlacement:
         _ask(engine)
         messages = model.tool_calls_made[0][0].messages
         assert messages[0].role == ModelMessageRole.SYSTEM and messages[0].content != TOOL_USE_GUIDANCE
-        assert messages[1].role == ModelMessageRole.SYSTEM and messages[1].content == build_guardrails()
+        assert messages[1].role == ModelMessageRole.SYSTEM and messages[1].content.startswith(build_guardrails() + "\n\n")
         assert messages[2].role == ModelMessageRole.SYSTEM and messages[2].content == TOOL_USE_GUIDANCE
         assert messages[-1].role == ModelMessageRole.USER
 
@@ -175,7 +175,7 @@ class TestGuidanceIsLastBeforeTheUserTurn:
         assert messages[-1].role == ModelMessageRole.USER and messages[-1].content == "second"
         assert messages[-2].role == ModelMessageRole.SYSTEM and messages[-2].content.startswith(TOOL_USE_GUIDANCE)
         assert [m.role for m in messages[1:-3]] == [ModelMessageRole.USER, ModelMessageRole.ASSISTANT]
-        assert messages[-3].content == build_guardrails()
+        assert messages[-3].content.startswith(build_guardrails() + "\n\n")
 
     def test_executor_guidance_is_appended_after_the_generic_guidance(self) -> None:
         class Guided(FakeExecutor):

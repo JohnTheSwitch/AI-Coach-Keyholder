@@ -116,9 +116,17 @@ def strip_proposal_echo(reply: str) -> str:
 _RELEASE_HINT = re.compile(
     r"\bwe'?ll see\b|\bmaybe (later|tomorrow|soon)\b|"
     r"\b(i'?ll|i might|i may) (think about|consider) (it|letting you out|releasing you|unlocking you)\b|"
-    r"\b(release|unlock|let you out)\w* (you )?(soon|later|tomorrow|tonight)\b", re.IGNORECASE)
+    r"\b(release|unlock|let you out)\w* (you )?(soon|later|tomorrow|tonight)\b|"
+    # D183: the same in other words, and what is simply not true: cheek never costs time, and no single photo opens the lock.
+    r"\bmaybe i(?:'|’)?ll (think about|consider|let|unlock|release)\b|\b(out|free|released|unlocked|release) sooner\b|\blet(ting)? you (out|feel it|go) (just )?(sooner|eventually|again)\b|"
+    r"\b(locked|caged|in your cage|in there) (for )?(even |much |a (little |bit |lot )?)?longer\b|\blonger (stay|time) in\b|\bmake you wait\b|\bwait(ing)? (even |much |a lot |a little )?longer\b|\bonly thing (standing|holding|keeping|between)\b|"
+    r"\b(stay(ing)? locked|stay (where|right where) you are|not getting out) until you (send|do|finish|behave)\b", re.IGNORECASE)
 _SENTENCE = re.compile(r"[^.!?\n]+[.!?]*\s*")
 _HINT_ONLY_REPLY = "When you come out is up to me."
+
+
+def hints_at_release(reply: str) -> bool:
+    return _RELEASE_HINT.search(reply) is not None
 
 
 def strip_release_hints(reply: str) -> str:
