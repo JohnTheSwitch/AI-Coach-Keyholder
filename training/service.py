@@ -747,7 +747,8 @@ def entries_in_words(plan: Plan, text: str) -> list[str]:
     if timed:
         folded = re.sub(rf"{start}(\d+)\s*(?:min|mins|minutes?)\s+(?:of |on |at )?(?:the |my |a )?({timed})(?:e?s)?\b", r"; \3 \2 min;", folded)
     if counted:
-        folded = re.sub(rf"{start}(\d+\s*(?:sets?|rounds?)\s*of\s*\d+|\d+\s*x\s*\d+)\s+(?:reps? of )?({counted})(?:e?s)?\b", r"; \3 \2;", folded)
+        folded = re.sub(rf"{start}(\d+\s*(?:sets?|rounds?)\s*of\s*\d+|\d+\s*x\s*\d+)\s+(?:reps? of )?({counted})(?:e?s)?\b"
+                        rf"((?:\s+(?:at|with))?\s+\+?{_NUM}\s*(?:kg|lbs?|pounds?))?", lambda m: f"; {m[3]} {m[2]}{m[4] or ''};", folded)
     out = []
     for piece in _SPLIT.split(folded):
         piece = _LEAD.sub("", (piece or "").strip(" .!,:-"))
@@ -761,7 +762,10 @@ def entries_in_words(plan: Plan, text: str) -> list[str]:
             body = m.group(1) if m else ""
         else:
             body = _SETS_OF.sub(r"\1x\2", re.sub(r"\b(?:at|with|for|per hand|each|a side|per side|per leg|per arm|reps?|of|to|was|were|i did|did)\b|[:()]", " ", re.sub(r"\b(\d+)\s*(?:sets?|rounds?)\s+of\s+(\d+)", r"\1x\2", body)))
-            m = re.search(rf"({_NUM}\s*(?:kg|lbs?|pounds?))", body)
+            added = re.search(rf"\+\s*({_NUM})\s*(?:kg|lbs?|pounds?)?", body)            # D178: "pull-ups +15 kg 7, 6, 5"
+            m = re.search(rf"({_NUM}\s*(?:kg|lbs?|pounds?))", body) if added is None else None
+            if added is not None:
+                body = f"+{added.group(1)} {body.replace(added.group(0), ' ', 1)}"
             if m is not None and not body.strip().startswith(m.group(1)):       # "3x10 at 20 lb" -> "20 lb 3x10"
                 body = f"{m.group(1)} {body.replace(m.group(1), ' ', 1)}"
             body = re.sub(r"\s*,\s*", ",", " ".join(body.split())).strip(" ,.")

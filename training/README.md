@@ -123,3 +123,8 @@ exercise that isn't in the list gets no instructions.
 For another wearer, in their own words (`system/wearer_requests.py` `says_unwell`, `says_no_time`; handled in `system/wearer_everyday.py`): hurt or ill takes today's
 session off as a health need, also before it was given (`ObedienceTasks.rest_today`), and it doesn't come back. No time offers the same move as "I have plans"
 (`move_offer`); only the button moves it. An optional short session is simply left out. In a report the number may also come first ("20 minutes on the treadmill").
+
+## The owner in ordinary words (D178, 2026-12-11)
+
+`system/owner_everyday.py` reads his sets from a sentence with the same reader (`log_in_words`); the photo in Chaster still decides whether a session counts. A weight after the
+exercise ("3x8 bench press at 77.5 kg") and added weight ("pull-ups +15 kg 7, 6, 5") are kept for everybody. `how_to.py` covers every exercise of his plan.

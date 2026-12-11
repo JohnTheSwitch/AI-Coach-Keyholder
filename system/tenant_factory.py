@@ -695,15 +695,8 @@ class TenantFactory:
         """D164: for a wording no reader knows, the local model names what it may ask for; the wearer is asked before anything happens."""
         s = self._shared
         if s.model is not None:
-            from conversation_engine.model_types import ModelGenerationRequest, ModelMessage, ModelMessageRole
-            from system.wearer_intent import PROMPT, read_label
-
-            def meaning(text: str, model=s.model) -> str | None:
-                return read_label(model.generate(request=ModelGenerationRequest(
-                    messages=(ModelMessage(role=ModelMessageRole.SYSTEM, content=PROMPT), ModelMessage(role=ModelMessageRole.USER, content=text)),
-                    max_output_characters=60, deterministic=True)))
-
-            day.meaning = meaning
+            from system.wearer_intent import intent_reader
+            day.meaning = intent_reader(s.model)
         if exemptions is not None and exemptions.opens_locks:
             from application.models import OutgoingMessage
             day.let_out = lambda _now: OutgoingMessage(text=self._ways_out(core, wearer, exemptions))

@@ -227,10 +227,15 @@ class Everyday:
             said = "meant_no" if _NO.fullmatch(folded) is not None else "meant_yes" if _YES.fullmatch(folded) is not None else None
             if said is not None:
                 return self.press(user_id=user_id, row_id=self._meant[0], action=said, now=now)
+        if self._why is not None and len(text) <= 80:                        # D178: a typed yes or no, where the buttons aren't numbers
+            folded = " ".join(plain_text(text).split())
+            said = "why_no" if _NO.fullmatch(folded) is not None else "why_yes" if _YES.fullmatch(folded) is not None else None
+            if said is not None:
+                return self.press(user_id=user_id, row_id=self._why[0], action=said, now=now)
         told = self.interview.answer(user_id, text, now) if self.interview is not None and switch_request(text) is None else None
         reply = told if told is not None else self._handled(user_id, text, now)
         if reply is None:
-            self._asked_photos, self._meant = False, None
+            self._asked_photos, self._meant, self._why = False, None, None
             reply = self._what_they_mean(text, now)
         return reply
 

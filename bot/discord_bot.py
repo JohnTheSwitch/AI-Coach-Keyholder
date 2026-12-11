@@ -1478,8 +1478,16 @@ def main() -> None:
         application_service.gear_command = obedience.gear_command
         from system.gear_talk import GearTalk, gear_meaning               # D165 (owner, 2026-12-10): gear he mentions is asked about, no command needed
         gear_talk = GearTalk(user_id=obedience.user_id, obedience=obedience, meaning=gear_meaning(ollama_model))
-        application_service.everyday, application_service.noticed = gear_talk.answer, gear_talk.notice
-        bot.dm_actions["wearer"] = ObedienceDm(gear_talk, resolve_user=resolve_user, now=clock.now)
+        # D178 (owner, 2026-12-11): what other wearers can say in ordinary words works for him too.
+        from system.owner_everyday import wire_owner
+        from system.seal_check import READ_PROMPT as _SEAL_PROMPT, READ_SCHEMA as _SEAL_SCHEMA, SealCheck
+        from system.sleep_photo_wiring import SLEEP_PHOTO_MODEL as _SEAL_MODEL, ollama_reader as _seal_reader
+        from system.wearer_intent import intent_reader
+        owner_day = wire_owner(application_service, obedience, features=features, gear=gear_talk, exemptions=getattr(bot, "exemptions", None), signals=detectors.signals,
+                               seal=SealCheck(core, user_id=obedience.user_id, tell_keyholder=lambda key, text: logger.info("Seal check (%s): %s", key, text),
+                                              read=_seal_reader(config.ollama_host, _SEAL_MODEL, prompt=_SEAL_PROMPT, schema=_SEAL_SCHEMA)),
+                               meaning=intent_reader(ollama_model), local=window_config_from(config).local)
+        bot.dm_actions["wearer"] = ObedienceDm(owner_day, resolve_user=resolve_user, now=clock.now)
         application_service.extra_task_command = obedience.extra_task_command     # `extra task` (owner, 2026-11-16)
         application_service.toy_command = obedience.toy_command                   # `run toy [minutes]` (owner, 2026-11-23)
         from system.obedience_wiring import build_task_board               # P1 (owner, 2026-11-15): the weekly task board

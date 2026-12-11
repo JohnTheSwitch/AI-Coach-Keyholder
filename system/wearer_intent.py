@@ -14,7 +14,7 @@ import re
 
 from infrastructure.text import plain_text
 
-__all__ = ["PROMPT", "LABELS", "read_label", "may_be_a_request"]
+__all__ = ["intent_reader", "PROMPT", "LABELS", "read_label", "may_be_a_request"]
 
 LABELS = ("TASKS_ON", "TASKS_OFF", "WORKOUTS_ON", "WORKOUTS_OFF", "WANT_TASK", "TASK_DONE", "CANT_NOW", "TASK_DISLIKED", "LET_OUT", "NONE")
 PROMPT = """You label ONE chat message. The writer wears a locked chastity cage by their own choice and writes to an app that is their keyholder. The app can give them erotic tasks at home, \
@@ -53,6 +53,20 @@ _HINT = re.compile(r"\b(?:tasks?|assignments?|workouts?|train(?:ing)?|exercise|e
 
 def may_be_a_request(text: str) -> bool:
     return isinstance(text, str) and 8 <= len(text.strip()) <= 300 and _HINT.search(plain_text(text)) is not None
+
+
+def intent_reader(model):
+    """text -> a label, by the local model; None without a model."""
+    if model is None:
+        return None
+    from conversation_engine.model_types import ModelGenerationRequest, ModelMessage, ModelMessageRole
+
+    def meaning(text: str) -> str | None:
+        return read_label(model.generate(request=ModelGenerationRequest(
+            messages=(ModelMessage(role=ModelMessageRole.SYSTEM, content=PROMPT), ModelMessage(role=ModelMessageRole.USER, content=text)),
+            max_output_characters=60, deterministic=True)))
+
+    return meaning
 
 
 def read_label(answer: str | None) -> str | None:

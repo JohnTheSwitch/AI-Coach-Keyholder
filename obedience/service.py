@@ -1025,6 +1025,9 @@ class ObedienceTasks:
         with self._core.transaction() as tx:
             rows = [dict(r) for r in tx.fetch_all("SELECT * FROM obedience_tasks WHERE user_id = ? AND status IN ('planned', 'asking', 'assigned') "
                                                   "AND local_date <= ?", (self.user_id, self._ports.today(now).isoformat()))]
+        return self._off_for_health(rows, now)
+
+    def _off_for_health(self, rows: list[dict], now: datetime) -> bool:
         ended = False
         for row in rows:
             if self._close(row, "cancelled", "health_or_safety", now):
@@ -1035,13 +1038,25 @@ class ObedienceTasks:
                     logger.exception("The task could not be taken back in Chaster after a safeword; it is already closed here.")
         return ended
 
+    def _session_not_given(self, day: date):
+        """Today's session that has no row yet, or None."""
+        return self._ports.training(day) if self._ports.training is not None and self._ports.feature_on("workouts") and self._training_today(day) else None
+
+    def can_rest(self, now: datetime) -> bool:
+        """D178, read-only: today has a session that isn't decided yet."""
+        day = self._ports.today(now)
+        row = self._row_for(day)
+        if row is None:
+            return self._training_today(day) and self._ports.feature_on("workouts")
+        return str(row["catalog_key"]).startswith("training:") and row["status"] in ("planned", "asking", "assigned")
+
     def rest_today(self, now: datetime) -> bool:
         """D174: they say they are hurt or ill on a training day. Today's session is off as a health need, also when it hasn't been given yet. False when
         today has no open session."""
         day = self._ports.today(now)
         row = self._row_for(day)
         if row is None:
-            training = self._ports.training(day) if self._ports.training is not None and self._ports.feature_on("workouts") and self._training_today(day) else None
+            training = self._session_not_given(day)
             if training is None:
                 return False
             row_id = str(uuid.uuid4())
@@ -1051,7 +1066,7 @@ class ObedienceTasks:
         elif not str(row["catalog_key"]).startswith("training:") or row["status"] not in ("planned", "asking", "assigned"):
             return False
         decision("obedience", "Today's workout is off: the wearer is hurt or ill; no consequence.", day=day.isoformat())
-        return self.stop_today(now)
+        return self._off_for_health([self._row_for(day)], now)
 
     def move_offer(self, now: datetime) -> OutgoingMessage | None:
         """D174: "I don't have time for the workout today": the same choice as "I have plans", in words that fit. None without an open session today."""
@@ -1061,9 +1076,11 @@ class ObedienceTasks:
             return None
         if str(row["catalog_key"]).startswith("training:short:"):
             return OutgoingMessage(text="Today's session is optional, so leave it out. No consequence.")
-        until = f" You have until {self._ports.local_clock(_parse_iso(row['deadline']))}." if row["deadline"] else ""
+        lead = "It's about half an hour. " if self.generic_names else ""          # the owner's own sessions are longer
+        if row["deadline"]:
+            lead += f"You have until {self._ports.local_clock(_parse_iso(row['deadline']))}. "
         return OutgoingMessage(
-            text=(f"It's about half an hour.{until} If today really leaves no room for it, I move it: no consequence, today counts as a paused day (your streak stays, no token). "
+            text=(f"{lead}If today really leaves no room for it, I move it: no consequence, today counts as a paused day (your streak stays, no token). "
                   f"{moved_line(self._landing(row))}"),
             actions=(ActionSpec(action_id=f"obedience:move:{row['id']}", label="Move it"),))
 

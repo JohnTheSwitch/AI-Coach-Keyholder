@@ -13,6 +13,29 @@ __all__ = ["how_to", "asks_how", "says_unfamiliar"]
 
 # (pattern on the exercise's name, instructions). The first match counts, so the special ones come before the general ones.
 _HOW = tuple((re.compile(p), text) for p, text in (
+    (r"front squat", "Rest the bar on the front of your shoulders, elbows high and pointing forward. Sit straight down with your chest up and your heels on the floor, then drive up with your elbows "
+                     "still high. If the bar rolls, the weight is too much."),
+    (r"back squat|^squat", "Set the bar on your upper back, not your neck, feet a bit wider than your hips. Breathe in, sit down between your heels with your chest up until your hips are about level with "
+                           "your knees, then push the floor away. Set the safety bars just below your lowest point."),
+    (r"bench press", "Lie with your eyes under the bar, shoulder blades pulled together, feet flat. Lower the bar to the lower part of your chest with your elbows at about 45 degrees, then press up and "
+                     "slightly back. Alone, set the safety bars at chest height."),
+    (r"incline dumbbell press", "Set the bench to about 30 degrees, shoulder blades pulled together. Lower the weights beside your upper chest with your elbows at about 45 degrees, then press them up and "
+                                "slightly together."),
+    (r"hip thrust", "Upper back against the bench, the bar with a pad across your hips, shins upright at the top. Push through your heels until your hips are level with your shoulders, chin down, hold for a "
+                    "second and lower slowly. The push comes from your bottom, not your lower back."),
+    (r"glute ham raise|nordic", "Knees on the pad, feet held firmly, body straight from knees to head. Lower yourself as slowly as you can, catch yourself with your hands at the bottom, and push off just "
+                                "enough to come back up."),
+    (r"leg extension", "Set the pad just above your feet and your knees in line with the machine's hinge. Straighten your legs, hold for a second at the top, and lower slowly without letting the weight rest."),
+    (r"leg curl", "Set the pad just above your heel and your knee in line with the machine's hinge. Pull your heel towards your bottom without lifting your hips, then let it back slowly."),
+    (r"seated calf", "Balls of your feet on the edge, the weight on your knees. Let your heels sink until you feel the stretch, wait a second, then push up as high as you can."),
+    (r"calf raise", "Balls of your feet on an edge, legs straight, the bar on your back. Let your heels sink and stay in the stretch, then push up as high as you can without bouncing."),
+    (r"pull.?ups?", "Hang with your hands a bit wider than your shoulders. Pull your shoulder blades down first, then your elbows to your ribs until your chin is over the bar, and lower all the way without "
+                    "swinging."),
+    (r"cable row", "Sit tall, knees slightly bent. Pull the handle to your belly with your elbows close, squeeze your shoulder blades together, and let it forward slowly without rounding your back."),
+    (r"pushdown", "Elbows at your sides and still. Push the handle down until your arms are straight, then let it up slowly to about chest height."),
+    (r"pec deck", "Set the seat so the handles are at chest height, elbows slightly bent. Bring your arms together in a wide arc, squeeze for a second, and open slowly only as far as your shoulders feel good."),
+    (r"lateral raise", "A weight in each hand, elbows slightly bent. Lift your arms out to the sides up to shoulder height, leading with your elbows and without swinging, then lower slowly."),
+    (r"decline crunch", "Hook your feet in, hands at your chest. Curl up rib by rib and stop before you sit upright, then lower slowly without dropping back."),
     (r"goblet", "Hold one weight upright against your chest with both hands, feet a bit wider than your hips. Sit down between your knees with your heels on the floor and your chest up, "
                 "as deep as feels good, then stand up."),
     (r"romanian deadlift|\brdl\b", "Stand with the weights in front of your thighs, knees slightly bent. Push your hips back and let the weights slide down your legs to just below the knee, back flat. "
