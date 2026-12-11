@@ -29,6 +29,7 @@ from infrastructure.text import plain_text
 from schedule_settings.alone import DAY_NAMES
 from custom_tasks.service import plan_buttons
 from system.gear_talk import mentioned
+from training.adjust import flat_walk, without_incline
 from training.how_to import asks_how, how_to, says_unfamiliar
 from training.plan import short_name
 from training.service import named_exercises
@@ -480,11 +481,24 @@ class Everyday:
         there is neither. `at`: when they wrote it, for an older message."""
         if user_id != self._user:
             return None
-        hours = self._hours_notice(user_id, text, now, at=at)
+        saved = [line for line in (self._hours_notice(user_id, text, now, at=at), self._plan_notice(text, now)) if line is not None]
+        hours = "\n".join(saved) or None
         asked = self.gear.notice(user_id, text, now, sure=tuple(gym_from_words(text))) if self.gear is not None else None
         if asked is None:
             return hours
         return asked if hours is None else replace(asked, text=f"{hours}\n{asked.text}")
+
+    def _plan_notice(self, text: str, now: datetime) -> str | None:
+        """D180: what their machine can't do changes the plan's wording at once, not only today's session."""
+        if not self.fit_plan(text, now):
+            return None
+        return "(Saved: from now on your plan says a brisk walk instead of the uphill one.)"
+
+    def fit_plan(self, text: str, now: datetime) -> bool:
+        if self.custom is None or not without_incline(text) or not self.custom.adjust_plan(flat_walk, now):
+            return False
+        decision("settings", "The wearer's treadmill has no incline; their plan has a brisk walk now.")
+        return True
 
     def take_gym(self, text: str, now: datetime) -> list[str]:
         """D163: the gym pieces named in a message that aren't known yet, saved; their names."""
@@ -507,7 +521,7 @@ class Everyday:
             days = {d: found.hours for d in found.days if len(d) == 1 or d >= today}
             if days and self._alone.set(days, now):
                 self._asked_at = None
-                out.append(f"you're alone {_named(found, here)}, so tasks come then")
+                out.append(f"you're alone {_named(found, here)}, and tasks come only while you are")
         hours = work_hours_from_words(text)
         if hours is not None and not self._schedule.ends.all():              # only until they set their own week
             said = self._schedule.command(user_id, f"schedule weekdays {hours[1]:%H:%M}", now) or ""

@@ -743,3 +743,9 @@ for. The engine asks for one more draft with `MISSED_RETRY` and uses it. Two cer
 
 `refusals.only_slogans`: a reply with a slogan ("stay focused", "keep it up") that picks up no word of a message that said something is written once more with
 `SLOGAN_RETRY`, like a reply that misses the point (D161). Another wearer's profile also says how far teasing goes, from their rating of humiliation.
+
+## A reply that misses the point (D161, D163, D175, D179)
+
+`refusals.py` recognises in code: nearly the same words as one of the last three replies (70 % shared), a "no" to a release nobody asked for, a promise to check something, "you'll know
+when the time is right", and empty slogans. The reply is written once more, without the repeated one in the conversation; if that misses too, `another_line` answers. `just_said` gives the model
+the fixed reply code sent right before the message (it is not kept in working memory).

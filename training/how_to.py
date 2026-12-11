@@ -23,7 +23,7 @@ _HOW = tuple((re.compile(p), text) for p, text in (
                                 "slightly together."),
     (r"hip thrust", "Upper back against the bench, the bar with a pad across your hips, shins upright at the top. Push through your heels until your hips are level with your shoulders, chin down, hold for a "
                     "second and lower slowly. The push comes from your bottom, not your lower back."),
-    (r"glute ham raise|nordic", "Knees on the pad, feet held firmly, body straight from knees to head. Lower yourself as slowly as you can, catch yourself with your hands at the bottom, and push off just "
+    (r"glute ham raise|nordic(?! walk)", "Knees on the pad, feet held firmly, body straight from knees to head. Lower yourself as slowly as you can, catch yourself with your hands at the bottom, and push off just "
                                 "enough to come back up."),
     (r"leg extension", "Set the pad just above your feet and your knees in line with the machine's hinge. Straighten your legs, hold for a second at the top, and lower slowly without letting the weight rest."),
     (r"leg curl", "Set the pad just above your heel and your knee in line with the machine's hinge. Pull your heel towards your bottom without lifting your hips, then let it back slowly."),
@@ -62,6 +62,7 @@ _HOW = tuple((re.compile(p), text) for p, text in (
     (r"rotation|rotator", "Fix a light band to something solid at elbow height and stand side-on to it. Keep your elbow bent and pressed against your side, turn your forearm outwards, and come back slowly. "
                           "It should feel easy; never push into pain."),
     (r"row(?:ing|er)\b", "Push with your legs first, then lean back a little, then pull the handle to your ribs. Go back in the opposite order: arms, body, legs. Long and calm beats fast."),
+    (r"brisk walk", "Walk as fast as you can without running, tall, with your arms swinging. You should breathe harder but still be able to talk. Don't hold on to the rails."),
     (r"uphill|incline walk", "Walk at your usual pace and raise the incline a little until you breathe harder but can still talk. Don't hold on to the rails."),
 ))
 

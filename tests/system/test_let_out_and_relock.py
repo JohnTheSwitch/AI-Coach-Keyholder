@@ -100,12 +100,14 @@ class Life(E2E):
 
     def earn(self) -> None:
         """A token, and the secret moment is now."""
-        now = self.w.clock.now()
+        now, before = self.w.clock.now(), len(self.releases())
         with self.runtime.core.transaction() as tx:
             insert_entry(tx, user_id=self.runtime.wearer_user_id, delta=1, entry_type=LedgerEntryType.EARN, reason_code="test", now=now)
         for _ in range(8):
             if self.q("SELECT 1 FROM release_plans WHERE status = 'planned'"):
                 break
+            if len(self.releases()) > before:                            # the secret moment is random and can come within these minutes
+                return
             self.live(5 if self.frozen else 1)                           # the next reading of the lock shows the freeze
         with self.runtime.core.transaction() as tx:
             assert tx.execute("UPDATE release_plans SET target_at = ? WHERE status = 'planned'", (iso(self.w.clock.now()),)).rowcount == 1

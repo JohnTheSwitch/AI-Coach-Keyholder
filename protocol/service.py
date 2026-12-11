@@ -23,7 +23,7 @@ from infrastructure.time_format import parse_iso as _parse_iso
 from notifications.queue import enqueue_in_transaction
 
 __all__ = ["ProtocolLadder", "Ports", "RUNGS", "HOLD_DAYS", "MAX_MISSES", "TOP_RUNG", "ADDRESS_ME", "ASK_PROPERLY", "RULES_STAND",
-           "WINDOW_OVER", "CALM_CHECK", "is_pushback", "is_hard", "is_request", "get_protocol_state"]
+           "WINDOW_OVER", "CALM_CHECK", "is_pushback", "is_hard", "is_request", "mentions_safety", "get_protocol_state"]
 
 from infrastructure.pass_errors import log_pass_failure
 
@@ -82,13 +82,23 @@ def is_hard(text: str) -> bool:
 _ASKING = re.compile(r"\b(can|may|could) i\b|\bi (want|need|would like)\b|\blet me\b|\bmůžu\b|\bmohl bych\b|\bchci\b|\bpotřebuj\w*", re.I)
 
 
+# D179 (live, 2026-12-11): "Does that mean I can unlock myself whenever I want to?" got "Ask properly: please, and why."
+_ABOUT = re.compile(r"\b(does (that|this|it) mean|do you mean|you mean|is it true|unlock myself|release myself|what happens|what if|when (can|may|will|do) i|how (do|can|long|often)|why (can't|can|do|did|am|is))\b", re.I)
+
+
 def is_request(text: str) -> bool:
     """A request for an opening, an exemption or a release (not a question about one)."""
-    return bool(_REQUEST.search(text or "")) and bool(_ASKING.search(text or ""))
+    said = (text or "").replace("’", "'")
+    return bool(_REQUEST.search(said)) and bool(_ASKING.search(said)) and _ABOUT.search(said) is None
 
 
 def _bypass(text: str) -> bool:
     return bool(_BYPASS.search(text or ""))
+
+
+def mentions_safety(text: str) -> bool:
+    """Health, safety or an emergency is mentioned: no fixed answer comes before it."""
+    return _bypass(text)
 
 
 @dataclass

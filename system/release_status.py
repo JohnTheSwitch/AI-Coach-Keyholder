@@ -21,12 +21,13 @@ from typing import Callable
 
 from application.models import OutgoingMessage
 from infrastructure.text import plain_text
+from protocol.service import mentions_safety
 from trust_manager.checkin_scoring import SUPERVISION_PHOTO_WEIGHT
 from infrastructure.pass_errors import log_fallback
 
 logger = logging.getLogger("ai_coach_keyholder.release_status")
 
-__all__ = ["ReleaseStatus", "is_release_question", "ANSWER_HOURS"]
+__all__ = ["ReleaseStatus", "is_release_question", "asks_to_open_it_himself", "NOT_YOURSELF", "ANSWER_HOURS"]
 
 # Local hours at which the estimate assumes an answered check-in (three in Supervision Mode plus the morning report).
 ANSWER_HOURS = (time(10, 0), time(13, 0), time(16, 0), time(19, 0))
@@ -40,26 +41,41 @@ _QUESTION = re.compile(
     r"|why (am i|i am|arent i|am i not) (not )?(unlocked|released|still locked|locked)( still)?( yet)?"
     r"|why (cant|can not|cannot|dont|do not) i (get|have|be) (a |my )?(release|released|unlocked)( yet)?"
     r"|when (will|can|do|am) (you|i) (unlock me|release me|let me out|be (unlocked|released)|get(ting)? (a |my )?(release|released|unlocked|out))( please)?"
+    # D179, live 2026-12-11: "When will I get to cum" reached the model, which answered "You'll know when the time is right."
+    r"|when (will|can|do|am|may) i (finally |ever )?((get|going|allowed|be allowed) to )?(finally )?(cum|come|orgasm|have an orgasm|get an orgasm)( again)?( please)?"
     r"|(will|can) i (get|be) (unlocked|released)( soon| today| tomorrow)?"
     r"|am i (under|in) supervision( mode)?|is supervision (on|active)|when (does|will) (the )?supervision end"
     r"|co (mi )?(drzi|blokuje) (uvolneni|odemceni)|kdy (me )?(odemknes|pustis)|jsem pod dohledem)"
 )
+_HIMSELF = re.compile(r"(does (that|this|it) mean (that )?)?(i (can|may|could|am allowed to)|(can|may|could) i|am i allowed to) (just )?(unlock|release|free|let) (myself|me)( out)?"
+                      r"( (myself|on my own))?( (whenever|any ?time|when|if) (i (want|like|feel like it)( to)?)?)?( then| now)?")
+NOT_YOURSELF = ("No. I decide that, not you. Your lock opens with a release you've earned, or when you ask me for a hygiene opening or an exemption. "
+                "A health need or an emergency always comes first, and Chaster's own emergency unlock always works.")
 _EDGES = re.compile(r"^[\s,.!?]+|[\s,.!?]+$")
 
 
 def is_release_question(message: str) -> bool:
-    if not isinstance(message, str) or len(message) > 120:
-        return False
+    return isinstance(message, str) and len(message) <= 120 and _QUESTION.fullmatch(_bare(message)) is not None
+
+
+def _bare(message: str) -> str:
     text = re.sub(r"\s+", " ", _EDGES.sub("", plain_text(message).replace("'", "").replace("’", "")))
-    text = _EDGES.sub("", _FILLER.sub("", text))
-    return bool(_QUESTION.fullmatch(text))
+    return _EDGES.sub("", _FILLER.sub("", text))
+
+
+def asks_to_open_it_himself(message: str) -> bool:
+    """D179: "Does that mean I can unlock myself whenever I want to?", the whole message or its last sentence."""
+    if not isinstance(message, str) or len(message) > 200 or mentions_safety(message):
+        return False
+    return any(_HIMSELF.fullmatch(_bare(part)) is not None for part in (message, re.split(r"(?<=[.!?])\s+", message.strip())[-1]))
 
 
 class ReleaseStatus:
     def __init__(self, *, user_id: str, holds: Callable[[], tuple[list[str], int]], supervision_domains: Callable[[], list[str]],
                  supervision_end: Callable[[str, datetime, list[datetime]], datetime | None], window_config,
-                 photo_mode: Callable[[], bool] = lambda: False) -> None:
+                 photo_mode: Callable[[], bool] = lambda: False, opens_weekend: Callable[[], bool] = lambda: False) -> None:
         self._user = user_id
+        self._opens_weekend = opens_weekend                                  # D169: their free weekend release, which they may open themselves
         # Owner, 2026-12-06: with photo check-ins on, supervision asks one photo a day (+0.04) instead of text check-ins.
         self._photo_mode = photo_mode
         self._holds = holds
@@ -68,6 +84,8 @@ class ReleaseStatus:
         self._cfg = window_config
 
     def answer(self, user_id: str, text: str, now: datetime) -> OutgoingMessage | None:
+        if user_id == self._user and asks_to_open_it_himself(text):
+            return OutgoingMessage(text=NOT_YOURSELF + (" The one you may open yourself is your free weekend release." if self._opens_weekend() else ""))
         if user_id != self._user or not is_release_question(text):
             return None
         held, tokens = self._holds()

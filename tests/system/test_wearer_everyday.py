@@ -312,6 +312,24 @@ class TestShapedAroundThem:
         tick(NOW + timedelta(minutes=16)), tick(NOW + timedelta(minutes=32))
         assert len(told()) == 1 and "a free release of 3 hours" in told()[0] and "If I don't answer on the weekend, open it without me" in told()[0]
 
+    def test_a_treadmill_without_an_incline_changes_the_plan(self, day) -> None:
+        """D180: said in an ordinary message, also in one from before this was read."""
+        said, changes = "I'll do it, though my treadmill doesn't have an incline. A fast walk instead?", []
+        everyday = day.rt.everyday
+        plan = SimpleNamespace(adjust_plan=lambda change, now: not changes and bool(changes.append(change) or True), plan_in_force_since=lambda: NOW - timedelta(hours=2))
+        everyday.custom = plan
+        assert everyday.notice(day.user, "I like my treadmill", NOW) is None and changes == []
+        line = everyday.notice(day.user, said, NOW)
+        assert getattr(line, "text", line) == "(Saved: from now on your plan says a brisk walk instead of the uphill one.)" and everyday.notice(day.user, said, NOW) is None
+        changes.clear()
+        asked = []
+        db = SimpleNamespace(get_user_messages_between=lambda a, b: asked.append((a, b)) or [(NOW, "Good morning"), (NOW, said)])
+        TenantFactory._plan_fits(day.rt, db, NOW)
+        assert len(changes) == 1 and asked == [(NOW - timedelta(hours=2), NOW)]
+        TenantFactory._plan_fits(day.rt, SimpleNamespace(get_user_messages_between=lambda a, b: 1 / 0), NOW)                # never in the way of the start
+        everyday.custom = None
+        TenantFactory._plan_fits(day.rt, db, NOW)
+
     def test_gear_that_was_refused_is_saved_once(self, day) -> None:
         self.with_tasks(day)
         db = SimpleNamespace(get_user_messages_between=lambda a, b: [(NOW, "Gear add blindfold.  Gear add leash"), (NOW, "I have a collar"), (NOW, "gear add wand")])

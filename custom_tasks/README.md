@@ -50,3 +50,8 @@ task here is approved or a catalogue task fits. `tenants limits` shows their kin
 exercise and has gym equipment on their list, and to anyone who says `workouts on` without a plan. `answer` takes their ordinary messages for 14 days: code finds the topics, the
 local model says whether the message answers the questions, and the reply names what is still missing. A message only about pain is left to the normal path. The answers stay in
 their own words in `training_interviews` (migration 124); `tenants limits` shows them to who writes the plan (`tenants training-propose`), and the keyholder is told that they came.
+
+## A plan that fits their equipment (D180, 2026-12-11)
+
+`adjust_plan(change, now)` replaces the approved plan by the same one worded differently, as a new approved version; the old one stays as `replaced`. Only for what the wearer themselves said
+(today: a treadmill without an incline, `training/adjust.py`), so it asks for no second yes and sends no notice. Exercise keys stay, and with them their weights and history.

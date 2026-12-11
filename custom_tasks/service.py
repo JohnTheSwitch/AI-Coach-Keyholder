@@ -20,7 +20,7 @@ setting up"):
   `temptations on` waits for one, and only approved ones are ever offered.
 
 The only writer of `wearer_limits`, `custom_tasks` (migrations 093, 094) and `wearer_training_plans` (094). Events: `custom_tasks.limits_set`,
-`custom_tasks.proposed`, `custom_tasks.decided`, `custom_tasks.plan_proposed`, `custom_tasks.plan_decided`. Not wired for the owner: his catalogue is his own, and a wearer must never be able to write their own tasks into a
+`custom_tasks.proposed`, `custom_tasks.decided`, `custom_tasks.plan_proposed`, `custom_tasks.plan_decided`, `custom_tasks.plan_adjusted`. Not wired for the owner: his catalogue is his own, and a wearer must never be able to write their own tasks into a
 database someone else keeps (a brat would write easy ones). A wearer running the bot on their own PC is that install's owner.
 """
 
@@ -36,6 +36,7 @@ from infrastructure.database import Database as CoreDatabase
 from infrastructure.database import Transaction, apply_transition
 from infrastructure.outbox import DomainEvent, write_event
 from infrastructure.time_format import iso as _iso
+from infrastructure.time_format import parse_iso as _parse_iso
 from application.models import ActionSpec
 from notifications.queue import enqueue_in_transaction
 
@@ -214,6 +215,34 @@ class CustomTasks:
             what = _PLAN_WORDS[low.strip(" .!")]
             return self._show_plan() if what == "show" else self._decide_plan(what == "approve", now)
         return None
+
+    def plan_in_force_since(self) -> datetime | None:
+        """Read-only: when the plan in force was approved (or last adjusted)."""
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT decided_at FROM wearer_training_plans WHERE user_id = ? AND status = 'approved' ORDER BY number DESC LIMIT 1", (self.user_id,))
+        return None if row is None or row["decided_at"] is None else _parse_iso(row["decided_at"])
+
+    def adjust_plan(self, change, now: datetime) -> bool:
+        """D180: the plan in force, worded for what the wearer says their equipment can do (`change`: the plan's JSON -> the new one, or None for nothing to
+        change). It is their own request, so it needs no second yes; the plan they approved is kept as 'replaced'. False when nothing changed."""
+        from training.plan import plan_from_json
+        row = self._plan_row("approved")
+        data = None if row is None else change(json.loads(row["plan_json"]))
+        if data is None:
+            return False
+        plan_from_json(data)                                              # raises ValueError: a broken plan never replaces a good one
+
+        def write(tx: Transaction, _s: object) -> bool:
+            if not tx.execute("UPDATE wearer_training_plans SET status = 'replaced' WHERE id = ? AND status = 'approved'", (row["id"],)).rowcount:
+                return False
+            number = int(tx.fetch_one("SELECT MAX(number) + 1 AS n FROM wearer_training_plans WHERE user_id = ?", (self.user_id,))["n"])
+            tx.execute("INSERT INTO wearer_training_plans (id, user_id, number, plan_json, status, proposed_at, decided_at) VALUES (?, ?, ?, ?, 'approved', ?, ?)",
+                       (str(uuid.uuid4()), self.user_id, number, json.dumps(data), _iso(now), _iso(now)))
+            write_event(tx, DomainEvent(event_type="custom_tasks.plan_adjusted", source_module="custom_tasks", occurred_at=now,
+                                        payload={"user_id": self.user_id, "number": number, "was": int(row["number"])}))
+            return True
+
+        return apply_transition(self._core, write=write)
 
     def _show_plan(self) -> str:
         from training.plan import plan_from_json, plan_summary

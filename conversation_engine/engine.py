@@ -143,7 +143,7 @@ class ConversationEngine:
     def generate_response(
         self, *, subject_key: str, current_user_message: str, language: str, identity_id: str, now: datetime,
         extra_system_context: str | None = None, remember_exchange: bool = False, allow_side_data: bool = True,
-        coach_guidance: str | None = None,
+        coach_guidance: str | None = None, just_said: str | None = None,
     ) -> ConversationResponse:
         """`extra_system_context` is verified, application-supplied DATA
         for this one reply (e.g. freshly read Chaster lock state). When
@@ -159,7 +159,9 @@ class ConversationEngine:
         the model that figures in earlier turns may be outdated.
 
         `coach_guidance` (Phase J3) makes this a COACH turn: one JSON reply that may carry a `proposal`, handed to the coach port. Tools are never offered
-        on it, and `extra_system_context`, when given, stays in the prompt. Never on an untrusted channel (`allow_side_data=False`)."""
+        on it, and `extra_system_context`, when given, stays in the prompt. Never on an untrusted channel (`allow_side_data=False`).
+
+        `just_said` (D179): what code answered right before this message; it is in the prompt only and changes neither the tools nor what is remembered."""
         with self._queue.turn(subject_key):
             working_memory_snapshot = self._read_working_memory(subject_key)
 
@@ -180,7 +182,7 @@ class ConversationEngine:
             # Guardrails (prompt confidentiality, pleas for early unlock) apply to
             # every reply, as the last system message before the user turn.
             request = ModelGenerationRequest(
-                messages=self._with_tool_guidance(request.messages, build_guardrails()),
+                messages=self._with_tool_guidance(request.messages, build_guardrails() if not just_said else f"{build_guardrails()}\n\n{just_said}"),
                 max_output_characters=request.max_output_characters,
             )
 
@@ -214,7 +216,7 @@ class ConversationEngine:
                         request, subject_key=subject_key, now=now, allow_side_data=allow_side_data, user_message=current_user_message)
                 else:
                     raw_text = self._model.generate(request=request)
-                raw_text = self._on_the_point(self._unrefused(raw_text, request), request, current_user_message, working_memory_snapshot)
+                raw_text = self._on_the_point(self._unrefused(raw_text, request), request, current_user_message, working_memory_snapshot, extra_system_context)
             except LLMGenerationError as exc:
                 logger.warning(
                     "Conversation Engine generation failed",
@@ -275,10 +277,12 @@ class ConversationEngine:
         logger.warning("The model refused again; the fixed in-character line is used.", extra={"error_code": "model_refusal_fallback"})
         return REFUSAL_FALLBACK
 
-    def _on_the_point(self, raw_text: str, request: ModelGenerationRequest, user_message: str, memory: WorkingMemorySnapshot) -> str:
-        """D161 (live, 2026-12-10): a reply that repeats an earlier one, or refuses a release nobody asked for, is written once more. The second
-        draft is used whatever it says; without one the first stays."""
-        from conversation_engine.refusals import MISSED_RETRY, SLOGAN_RETRY, is_model_refusal, misses_the_point, only_slogans
+    def _on_the_point(self, raw_text: str, request: ModelGenerationRequest, user_message: str, memory: WorkingMemorySnapshot,
+                      context: str | None = None) -> str:
+        """D161 (live, 2026-12-10): a reply that repeats an earlier one, or refuses a release nobody asked for, is written once more; D179: from a conversation
+        without the repeated words, because the model copies them from there, and with the `context` the first draft had. A second draft that misses the point
+        too is never sent: a short line from code asks what they mean."""
+        from conversation_engine.refusals import MISSED_RETRY, SLOGAN_RETRY, another_line, is_model_refusal, misses_the_point, only_slogans, same_reply
         earlier = tuple((getattr(t.role, "value", str(t.role)), t.content) for t in memory.turns)
         if misses_the_point(raw_text, user_message, earlier):
             again = MISSED_RETRY
@@ -287,12 +291,21 @@ class ConversationEngine:
         else:
             return raw_text
         logger.warning("The reply missed the point (a repeat, a refusal nobody asked for, or only slogans); written once more.", extra={"error_code": "missed_the_point"})
+        messages = request.messages if context is None else self._with_tool_guidance(request.messages, context)
+        if again is MISSED_RETRY:
+            messages = tuple(m for m in messages if m.role is not ModelMessageRole.ASSISTANT or not same_reply(m.content, raw_text))
+            again = f'{again} Do not use these words or anything close to them: "{raw_text}"'
         try:
-            retry = self._model.generate(request=ModelGenerationRequest(messages=self._with_tool_guidance(request.messages, again),
+            retry = self._model.generate(request=ModelGenerationRequest(messages=self._with_tool_guidance(messages, again),
                                                                         max_output_characters=request.max_output_characters))
         except LLMGenerationError:
+            retry = None
+        if retry and not is_model_refusal(retry) and not misses_the_point(retry, user_message, earlier):
+            return retry
+        if not misses_the_point(raw_text, user_message, earlier):       # only a slogan: dull, but an answer
             return raw_text
-        return retry if retry and not is_model_refusal(retry) else raw_text
+        logger.warning("The second draft missed the point too; a line from code is used.", extra={"error_code": "missed_the_point_fallback"})
+        return another_line(earlier)
 
     def _started(self) -> float | None:
         if self._runtime_sink is None:

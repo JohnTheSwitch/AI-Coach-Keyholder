@@ -91,7 +91,7 @@ def test_the_app_hands_pictures_to_the_reader_first() -> None:
     import inspect
 
     from application import service
-    src = inspect.getsource(service.ApplicationService._handle_for)
+    src = inspect.getsource(service.ApplicationService._reply_for)
     assert src.index("self.sleep_photo.handle") < src.index("self._confirm_pending_forget")
 
 

@@ -55,7 +55,7 @@ def test_guardrail_text_covers_confidentiality_commands_begging_safety_and_addre
 def test_every_reply_gets_the_general_block_plus_the_english_rules() -> None:
     text = build_guardrails()
     assert text.startswith(CONVERSATION_GUARDRAILS) and text.endswith(ENGLISH_BEHAVIOR_RULES)
-    assert "natural, correct English" in ENGLISH_BEHAVIOR_RULES and "I can't unlock you early." in ENGLISH_BEHAVIOR_RULES
+    assert "natural, correct English" in ENGLISH_BEHAVIOR_RULES and "unlock you early" not in ENGLISH_BEHAVIOR_RULES
 
 
 def test_the_engine_sends_the_same_guardrails_whatever_the_stored_language() -> None:

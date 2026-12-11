@@ -169,7 +169,7 @@ class TestHowItIsDone:
     def test_every_exercise_here_has_instructions_that_fit(self) -> None:
         assert "against your chest" in how_to("Goblet squat") and "opposite leg" in how_to("Dead bug") and "Push with your legs" in how_to("Rowing machine") == how_to("Steady rowing")
         assert "bench" in how_to("One-arm row") and "edge of the bench" in how_to("Push-up on the bench") and "wider than your shoulders" in how_to("Push-up")
-        assert "light band" in how_to("Band rotation outwards") and how_to("Underwater basket weaving") is None and how_to("Brisk walk") is None and how_to("Arrow") is None
+        assert "light band" in how_to("Band rotation outwards") and how_to("Underwater basket weaving") is None and how_to("Nordic walking") is None and how_to("Arrow") is None
 
     @pytest.mark.parametrize("text, asks", [("How do I do a goblet squat?", True), ("What is a band pull-apart, Sir?", True), ("Can you explain the one-arm row", True), ("How many push-ups today?", False),
                                             ("How heavy should the goblet squat be", False), ("Goblet squats 12, 12, 12", False)])

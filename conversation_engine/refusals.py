@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 
-__all__ = ["is_model_refusal", "REFUSAL_RETRY", "REFUSAL_FALLBACK", "claims_fabricated_record", "CONTRACT_TRUTH", "misses_the_point", "MISSED_RETRY", "only_slogans", "SLOGAN_RETRY"]
+__all__ = ["is_model_refusal", "REFUSAL_RETRY", "REFUSAL_FALLBACK", "claims_fabricated_record", "CONTRACT_TRUTH", "misses_the_point", "same_reply", "another_line", "MISSED_RETRY", "only_slogans", "SLOGAN_RETRY"]
 
 _PATTERNS = re.compile(
     r"(i can(?:no|')t engage in this (?:conversation|discussion|topic)"
@@ -38,14 +38,34 @@ _RELEASE_NO = re.compile(r"\b(?:can(?:no|')t|won't|will not|am not going to|'m n
 _RELEASE_TALK = re.compile(r"\b(?:un-?lock\w*|releas\w*|free|freed|let (?:me|you) out|out|off|early|earlier|key|keys|open\w*|lock\w*|cage\w*|token\w*|beg\w*|please let|odem\w*|pust\w*)\b",
                            re.IGNORECASE)
 MISSED_RETRY = ("IMPORTANT: your last draft missed the point: it repeated an earlier reply, refused a release the user did not ask for, or promised to check something. You can't "
-                "check anything after your reply: say now what you know, or plainly that you don't know it. Read the user's latest "
+                "check anything after your reply: say now what you know, or plainly that you don't know it. Never say that the user will know when the time is right: you decide, "
+                "not they. Read the user's latest "
                 "message again and answer exactly that, in one to three sentences. Do not mention unlocking or release unless that message does.")
 _LOOK_BACK = 6                              # turns, so the last three replies
 _SHORTEST = 25                              # "Good." may be said twice
+# D179 (live, 2026-12-11): "Keep working on your goals, and you'll know when the time is right" came after "Focus on your goals and keep working toward them. You'll
+# know when the time is right." Such pairs share 0.86 of their words; no two different replies in the log shared half.
+_SAME = 0.7
+# ...and the wearer understood it as "you decide when you get out". Nobody but the keyholder decides that, so it is never said.
+_THEY_DECIDE = re.compile(r"\byou(?:'ll| will) know when (?:the time is right|it's time|the time comes|you're ready)\b", re.IGNORECASE)
+MISSED_LINES = ("Ask me the exact thing you want to know, and you get a straight answer.", "You have my answer on that. What else is on your mind?",
+                "Tell me what you really mean by that, in one sentence.")
 
 
 def _plain(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", text.lower().replace("’", "'")).strip()
+
+
+def same_reply(a: str, b: str) -> bool:
+    """The same words, or nearly."""
+    one, two = set(_plain(a).split()), set(_plain(b).split())
+    return _plain(a) == _plain(b) or (min(len(one), len(two)) >= 6 and len(one & two) / len(one | two) >= _SAME)
+
+
+def another_line(earlier: tuple[tuple[str, str], ...]) -> str:
+    """D179: when the second draft is no better either: a line that wasn't said in the last turns."""
+    said = [text for role, text in earlier[-_LOOK_BACK:] if role == "assistant"]
+    return next((line for line in MISSED_LINES if line not in said), MISSED_LINES[0])
 
 
 # D175 (live, 2026-12-11): "I don't know yet whether you're locked. Let me check." was the whole answer. Nothing is checked after a reply.
@@ -58,11 +78,11 @@ def misses_the_point(reply: str | None, user_message: str, earlier: tuple[tuple[
     if not reply:
         return False
     recent = earlier[-_LOOK_BACK:]
-    if _LATER.search(reply.strip()) is not None:
+    if _LATER.search(reply.strip()) is not None or _THEY_DECIDE.search(reply.replace("’", "'")) is not None:
         return True
-    if len(reply) >= _SHORTEST and any(role == "assistant" and _plain(text) == _plain(reply) for role, text in recent):
+    if len(reply) >= _SHORTEST and any(role == "assistant" and same_reply(text, reply) for role, text in recent):
         return True
-    asked = [user_message, *[text for role, text in recent[-2:] if role == "user"]]
+    asked = [user_message, *[text for role, text in recent if role == "user"]]                  # D179: "You always say that" two messages after the plea
     return _RELEASE_NO.search(reply.replace("’", "'")) is not None and not any(_RELEASE_TALK.search(t) for t in asked)
 
 

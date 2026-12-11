@@ -493,6 +493,7 @@ class TenantFactory:
         self._recover_hours(runtime, core, db, tenant, now)
         self._read_again(runtime, core, db, tenant, now)
         self._gear_again(runtime, core, db, tenant, now)
+        self._plan_fits(runtime, db, now)
         self._lock_setup(runtime, core, cfg, source, exemptions, wearer.id)
         if getattr(wiring, "daily", None) is not None and tenant.accepted_at is not None:
             wiring.daily.first_day = window.local(tenant.accepted_at).date()         # D157: never a day before they joined
@@ -788,6 +789,20 @@ class TenantFactory:
             logger.exception("The new partner weekend could not be told; `ways out` shows it.")
 
     @staticmethod
+    def _plan_fits(runtime, db, now) -> None:
+        """D180: what they said about their equipment since their plan began, before this was read (or while a pass failed). Silent: it is what they asked for.
+        Never raises."""
+        day = getattr(runtime, "everyday", None)
+        try:
+            since = day.custom.plan_in_force_since() if day is not None and day.custom is not None else None
+            if since is not None:
+                for _at, text in db.get_user_messages_between(since, now):
+                    if day.fit_plan(text, now):
+                        break
+        except Exception:
+            logger.exception("What the wearer said about their equipment could not be read again; the plan stays as it was.")
+
+    @staticmethod
     def _gear_again(runtime, core: CoreDatabase, db, tenant, now) -> None:
         """D165, once: gear they had sent with `gear add` and that was refused is saved and told. Never raises."""
         from system.wearer_own_words import LOOK_BACK
@@ -944,9 +959,10 @@ class TenantFactory:
             service.held_lock_clock = lambda at, c=window: c.local(at).strftime("%d %b %H:%M")
         rt = getattr(wiring, "release_task", None)
         if rt is not None and getattr(wiring, "supervision", None) is not None and hasattr(rt, "holds"):
+            from exemptions.service import get_partner_weekend
             from system.release_status import ReleaseStatus
             service.release_status = ReleaseStatus(
-                user_id=rt.user_id, holds=rt.holds, supervision_domains=wiring.supervision.get_active_domains,
+                user_id=rt.user_id, opens_weekend=lambda c=runtime.core, u=rt.user_id: get_partner_weekend(c, u), holds=rt.holds, supervision_domains=wiring.supervision.get_active_domains,
                 supervision_end=wiring.supervision.get_estimated_end, window_config=window,
                 photo_mode=lambda w=wiring: getattr(w, "check_ins", None) is not None and w.check_ins.photos_on()).answer
         if coach_dm is not None:

@@ -114,6 +114,7 @@ def requires_unlocked(*, always: bool = False):
     return wrap
 
 
+CODE_SAID_FOR = timedelta(minutes=10)          # D179: how long a fixed reply is still what the next message reacts to
 CHECK_IN_RECEIVED_WITHOUT_MODEL = "Got your check-in answer, it's recorded. I can't say more right now; give me a minute and talk to me again."
 
 # Live, 2026-11-12: a confession of edging during a hygiene opening got "Good for you, taking care of your hygiene needs", and an earlier one was
@@ -278,6 +279,7 @@ class ApplicationService:
         self.chaster_lock_client = ChasterLockClient()
 
         self.router = CommandRouter()
+        self._code_said: dict[str, tuple[str, datetime] | None] = {}        # D179: user -> (the last reply, when), when code wrote it
         self._register_commands()
 
     def handle_message(self, incoming: IncomingMessage) -> OutgoingMessage:
@@ -317,6 +319,21 @@ class ApplicationService:
             return None
 
     def _handle_for(self, user, incoming: IncomingMessage) -> OutgoingMessage:
+        """D179 (live, 2026-12-11): the model never sees what code answered, so "What?" right after a fixed reply was answered as if it had never been sent. A short
+        plain one is remembered for the next message only; cards, buttons and lock data are not."""
+        reply = self._reply_for(user, incoming)
+        plain = not reply.from_model and reply.embed is None and not reply.actions and 0 < len(reply.text) <= 300
+        self._code_said[user.id] = (reply.text, incoming.received_at) if plain else None
+        return reply
+
+    def _just_said(self, user_id: str, now: datetime) -> str | None:
+        said = self._code_said.get(user_id)
+        if said is None or now - said[1] > CODE_SAID_FOR:
+            return None
+        return (f"Your own last message to the user, right before theirs, was: \"{said[0]}\" They may be reacting to it: answer with that in mind, explain it in your own words if they "
+                "didn't understand it, and don't repeat it.")
+
+    def _reply_for(self, user, incoming: IncomingMessage) -> OutgoingMessage:
         try:
             from application.secret_text import SECRET_REPLY, looks_like_secret
             if looks_like_secret(incoming.text):
@@ -576,6 +593,9 @@ class ApplicationService:
             context_kwargs: dict = (
                 {"extra_system_context": chat_context, "remember_exchange": True} if chat_context is not None else {}
             )
+            just_said = self._just_said(user.id, incoming.received_at)
+            if just_said is not None:
+                context_kwargs["just_said"] = just_said
             guidance = None if confession else self._coach_guidance(user.id, incoming.text, incoming.received_at, check_in_reply)
             if guidance:
                 context_kwargs["coach_guidance"] = guidance

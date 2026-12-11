@@ -151,6 +151,25 @@ def test_a_new_plan_replaces_the_old_only_when_approved(tmp_path) -> None:
     assert custom.training_plan().proof == "Photo of the mat only."
 
 
+def test_the_plan_follows_what_their_equipment_can_do(tmp_path) -> None:
+    """D180 (live, 2026-12-11): their treadmill has no incline; next week's session must not ask for one again."""
+    from training.adjust import flat_walk
+    w = World(tmp_path)
+    custom = _custom(w)
+    assert custom.plan_in_force_since() is None and not custom.adjust_plan(flat_walk, NOW)
+    hill = {**_ex("hill", "Treadmill, uphill walk"), "note": "some incline"}
+    custom.propose_plan({**PLAN, "exercises": [*PLAN["exercises"], hill]}, NOW)
+    assert not custom.adjust_plan(flat_walk, NOW)                                                 # only a plan they approved
+    custom.command(U, "training plan approve", NOW)
+    told = len(_notices(w))
+    assert custom.adjust_plan(flat_walk, NOW) and not custom.adjust_plan(flat_walk, NOW)
+    assert custom.training_plan().exercises["hill"].name == "Treadmill, brisk walk" and custom.plan_in_force_since() == NOW and len(_notices(w)) == told
+    with w.core.transaction() as tx:
+        rows = [(r["number"], r["status"]) for r in tx.fetch_all("SELECT number, status FROM wearer_training_plans ORDER BY number")]
+    assert rows == [(1, "replaced"), (2, "approved")]
+    assert custom.command(U, "training plan reject", NOW).startswith("Rejected") and custom.training_plan() is None
+
+
 def test_a_broken_plan_is_refused(tmp_path) -> None:
     custom = _custom(World(tmp_path))
     for bad in ({}, {**PLAN, "sessions": {}}, {**PLAN, "exercises": [{**_ex("goblet", "Goblet squat"), "unit": "stones"}]},
