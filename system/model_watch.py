@@ -29,7 +29,7 @@ __all__ = ["ModelWatch", "start_ollama_task", "DOWN_TEXT", "BACK_TEXT"]
 logger = logging.getLogger("ai_coach_keyholder.model_watch")
 
 CHECK_EVERY = timedelta(minutes=5)
-PROBE_AFTER = timedelta(minutes=30)
+PROBE_AFTER = timedelta(hours=3)              # D184: was 30 minutes; every question loads the model, and a large one fills the graphics card he may be playing on
 RESTART_AFTER = timedelta(minutes=15)
 ALERT_AFTER = timedelta(minutes=30)
 BOOT_TASK = "AI Coach Ollama"

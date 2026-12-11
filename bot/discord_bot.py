@@ -33,6 +33,7 @@ import asyncio
 import os
 import collections
 import logging
+import time
 from pathlib import Path
 import uuid
 
@@ -192,6 +193,8 @@ class CoachKeyholderBot(discord.Client):
         self._notification_task: asyncio.Task | None = None
         self.detectors = None                    # infractions.wiring.detector_loop coroutine when a watch is active
         self.model_warmup = None                 # warm_model coroutine: the model is loaded before the first message needs it
+        self.chat_model = None                   # D184: the model itself when it can be loaded ahead (Ollama); see on_typing
+        self._preloaded_at = float("-inf")
         self.model_watch = None                  # system.model_watch.ModelWatch.loop: the owner hears when the model is down (owner, 2026-11-25)
         self._detector_task: asyncio.Task | None = None
         self.extension_guard = None              # chaster_execution.extension_guard.extension_guard_loop coroutine
@@ -476,6 +479,14 @@ class CoachKeyholderBot(discord.Client):
         with self.application_service._core.transaction() as tx:
             return [r["external_id"] for r in tx.fetch_all("SELECT external_id FROM user_channel_identities WHERE channel = 'discord'")
                     if str(r["external_id"]).isdigit()]
+
+    async def on_typing(self, channel, user, when) -> None:
+        """D184: he is writing, so the model is loaded now instead of after his message. Once a minute at most, and only in a DM."""
+        model, now = self.chat_model, time.monotonic()
+        if model is None or user == self.user or not isinstance(channel, discord.DMChannel) or now - self._preloaded_at < 60:
+            return
+        self._preloaded_at = now
+        await asyncio.to_thread(model.preload)
 
     async def on_message(self, message: discord.Message) -> None:
         # Ignore the bot's own messages so it doesn't loop on itself.
@@ -1153,6 +1164,7 @@ def main() -> None:
     application_service.features_command = (lambda user_id, text, now, f=features.command, s=schedule.command:
                                             f(user_id, text, now) or s(user_id, text, now))
     bot.model_warmup = warm_model(ollama_model)
+    bot.chat_model = ollama_model if callable(getattr(ollama_model, "preload", None)) else None
     # Owner, 2026-11-25: Ollama was broken for 9.5 hours and nobody knew. The watch restarts it once if it isn't running and tells him.
     from system.model_watch import ModelWatch, start_ollama_task
 

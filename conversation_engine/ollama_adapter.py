@@ -13,6 +13,7 @@ model-initiated tool calls.
 from __future__ import annotations
 
 import json
+import logging
 import time
 from dataclasses import dataclass
 
@@ -39,7 +40,12 @@ __all__ = [
 ]
 
 DEFAULT_CONNECT_TIMEOUT_SECONDS = 5.0
+logger = logging.getLogger("ai_coach_keyholder.conversation_engine")
+
 DEFAULT_READ_TIMEOUT_SECONDS = 30.0
+# D184 (owner, 2026-12-11: gemma4:26b): Ollama unloads a model after 5 quiet minutes and loading this one takes about 15 seconds, 40 when something else uses the GPU.
+LOADING_READ_TIMEOUT_SECONDS = 120.0
+STAYS_LOADED_SECONDS = 240.0
 DEFAULT_MAX_RESPONSE_BODY_BYTES = 1_000_000
 STRUCTURED_OVERHEAD_CHARACTERS = 2000   # JSON keys + the two side notes (300 + 500) + escaping
 DEFAULT_HTTP_CHUNK_SIZE_BYTES = 8192  # a reasonable default read-chunk size only --
@@ -135,6 +141,7 @@ class OllamaConversationModel:
         self._max_body_bytes = max_response_body_bytes
         self._keep_alive = keep_alive
         self._num_ctx = num_ctx
+        self._answered_at: float | None = None                        # monotonic; None: not since the start
 
     def check_ready(self) -> ModelReadiness:
         """Read-only, for diagnostics and a startup warning: is Ollama up, and does it have this model? Never raises."""
@@ -225,12 +232,40 @@ class OllamaConversationModel:
             },
         }
 
+    def _probably_loaded(self) -> bool:
+        return self._answered_at is not None and time.monotonic() - self._answered_at < STAYS_LOADED_SECONDS
+
+    def preload(self) -> bool:
+        """D184: loads the model without asking it anything, so that it is ready when the message arrives. False when that wasn't needed or didn't work; never raises."""
+        if self._probably_loaded():
+            return False
+        body: dict = {"model": self._model_name, "messages": [], "stream": False}
+        if self._keep_alive:
+            body["keep_alive"] = self._keep_alive
+        if self._num_ctx:
+            body["options"] = {"num_ctx": self._num_ctx}              # the same as every request, or Ollama would load it again
+        try:
+            response = requests.post(f"{self._host}/api/chat", json=body, timeout=(self._connect_timeout, LOADING_READ_TIMEOUT_SECONDS), stream=True, allow_redirects=False)
+        except requests.RequestException as exc:
+            logger.info("The model could not be loaded ahead of a message (%s).", type(exc).__name__)
+            return False
+        try:
+            loaded = response.status_code == 200 and bool(_read_bounded_response_body(response, max_bytes=self._max_body_bytes))
+        except LLMGenerationError:
+            loaded = False
+        finally:
+            response.close()
+        if loaded:
+            self._answered_at = time.monotonic()
+        return loaded
+
     def _post_chat(self, *, request: ModelGenerationRequest, tools: tuple[ToolDefinition, ...],
                    response_format: dict | None = None) -> dict:
         """Every exchange goes to logs/model.log (owner, 2026-11-10): what the model was given and what it answered, so anyone can see why."""
         started, payload, error = time.monotonic(), None, None
         try:
             payload = self._post_chat_once(request=request, tools=tools, response_format=response_format)
+            self._answered_at = time.monotonic()
             return payload
         except LLMGenerationError as exc:
             error = str(exc)
@@ -265,11 +300,12 @@ class OllamaConversationModel:
             response = requests.post(
                 f"{self._host}/api/chat",
                 json=body,
-                timeout=(self._connect_timeout, self._read_timeout),
+                timeout=(self._connect_timeout, self._read_timeout if self._probably_loaded() else max(self._read_timeout, LOADING_READ_TIMEOUT_SECONDS)),
                 stream=True,
                 allow_redirects=False,
             )
         except requests.Timeout:
+            self._answered_at = None                                  # perhaps unloaded for another model: the next call waits longer
             raise LLMGenerationError("ollama_timeout")
         except requests.RequestException:
             raise LLMGenerationError("ollama_connection_error")
