@@ -651,3 +651,23 @@ class TestCheckInRescue:
         e.svc.on_user_message(U, "I trained and finished my chores", e.due + timedelta(minutes=5))
         e.svc.tick(e.due + timedelta(minutes=35))
         assert self._reminders(e) == []
+
+
+class TestOwnHours:
+    """D187 (live, 2026-12-12): their own hours, read from the database by the real wiring, inside the scheduling."""
+
+    def test_check_ins_go_inside_their_own_hours_and_planned_ones_move(self, tmp_path) -> None:
+        from datetime import time as _time
+
+        from supervision.check_in_window import get_check_in_window, set_check_in_window
+        e = Env(tmp_path, score=0.6)
+        e.svc.tick(local(MON, 7, 30))
+        before = [r["due_at"] for r in e.rows()]
+        assert before
+        e.svc.own_hours = lambda: get_check_in_window(e.core, U)
+        set_check_in_window(e.core, U, _time(17, 0), _time(19, 0), reason="test", now=local(MON, 7, 40))
+        e.svc.tick(local(MON, 7, 45))
+        for row in e.rows():
+            if row["status"] == "scheduled" and row["kind"] is None and row["slot_index"] < 90:
+                due = datetime.fromisoformat(row["due_at"].replace("Z", "+00:00")).astimezone(PRAGUE)
+                assert (17, 0) <= (due.hour, due.minute) < (19, 0), row

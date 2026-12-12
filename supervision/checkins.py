@@ -402,6 +402,7 @@ class CheckInService:
             # (_schedule_photo); without it, the three text check-ins as before (no photo demands without consent).
             n = 0 if self._photos_on() else max(n, SUPERVISION_CHECK_INS)
         local_date = self._cfg.local(now).date()
+        own = self._own_hours()             # D187; read before the transaction (live, 2026-12-12: inside it, it failed as a nested one)
 
         def write(tx: Transaction, _s: object) -> int:
             # Level improved (or is now 4): unsent slots beyond the new count are skipped.
@@ -410,7 +411,6 @@ class CheckInService:
                        (_iso(now), self._user, local_date.isoformat(), n, MORNING_SLOT))
             made = 0
             window = max(self._timeouts[0], self._strict_timeouts[0])      # the whole time to answer lies before quiet hours
-            own = self._own_hours()
             for index, due in enumerate(slots_for_day(self._cfg, local_date, n, self._rand, answer_window=window, own=own)):
                 if due <= now + timedelta(minutes=1):
                     continue
