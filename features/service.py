@@ -44,6 +44,7 @@ FEATURES: dict[str, tuple[str, str]] = {
     "milestones": ("milestones", "milestone cards: days in the lock and tasks done (D116)"),
     "sleep_score": ("sleep score", "a Sleep Score screenshot each morning: a night of 70+ adds to the next token (D141; per wearer D151)"),
     "duolingo": ("duolingo", "a Duolingo streak screenshot each day: +0.05 toward the next token, a reminder at 20:00 (D148)"),
+    "chats": ("chats", "a short message from me once a day in your free time, about something you told me (D188)"),
     "release_relock": ("release relock", "the 2-hour window to relock after a token release (off: no consequence for relocking later)"),
 }
 _BY_WORDS = {words: key for key, (words, _about) in FEATURES.items()}

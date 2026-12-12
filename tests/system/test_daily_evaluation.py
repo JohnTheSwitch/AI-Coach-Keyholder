@@ -515,3 +515,34 @@ class TestSleepBonus:
                            (U, d.isoformat(), hours, awake, iso(local(d - timedelta(days=1), 23, 35)), iso(local(d, 8))))
         assert [w.task._facts(d).sleep for d in (MON, TUE, WED)] == [GOOD_SLEEP_BONUS, GOOD_SLEEP_BONUS / 2, Decimal(0)]
         assert w.task._facts(WED + timedelta(days=1)).sleep == Decimal(0)              # no data, no bonus
+
+
+class TestAnExcusedCheckIn:
+    """D187 (owner, 2026-12-12): a day that was not clean only because of a check-in excused afterwards is evaluated again, once."""
+
+    def test_the_day_is_evaluated_again_as_clean(self, w) -> None:
+        from supervision.checkins import excuse_missed_check_in
+        w.check_in(MON, 0, "answered")
+        w.task.run(local(TUE, 1))
+        w.check_in(TUE, 0, "answered")
+        w.check_in(TUE, 1, "missed")
+        w.task.run(local(WED, 1))
+        assert w.streak() == 0 and w.rows()[-1]["clean"] == 0
+        pool_before = Decimal(w.rows()[0]["pool_after"])
+        assert excuse_missed_check_in(w.core, user_id=U, check_in_id=f"c{TUE}1", reason="test", now=local(WED, 9)) == TUE.isoformat()
+        w.task.run(local(WED, 10))
+        row = w.rows()[-1]
+        assert (row["local_date"], row["clean"], row["check_ins_due"], row["check_ins_ok"]) == (TUE.isoformat(), 1, 1, 1)
+        assert w.streak() == 2 and w.pool() == pool_before + Decimal(row["progress"]) and len(w.rows()) == 2
+        w.task.run(local(WED, 11))
+        assert len(w.rows()) == 2 and w.streak() == 2                       # once
+
+    def test_left_alone_when_something_else_changed_since(self, w) -> None:
+        from supervision.checkins import excuse_missed_check_in
+        w.check_in(MON, 0, "missed")
+        w.task.run(local(TUE, 1))
+        with w.core.transaction() as tx:
+            tx.execute("UPDATE token_pool_state SET pool = '0.5' WHERE user_id = ?", (U,))
+        excuse_missed_check_in(w.core, user_id=U, check_in_id=f"c{MON}0", reason="test", now=local(TUE, 9))
+        w.task.run(local(TUE, 10))
+        assert w.rows()[0]["clean"] == 0 and w.pool() == Decimal("0.5")

@@ -425,6 +425,8 @@ def build_rules_and_execution(
                     notify=_warning_notifier(notifications, check_in_sender, user, clock),
                 ),
             )
+            from supervision.check_in_window import get_check_in_window
+            out.check_ins.own_hours = lambda u=user: get_check_in_window(core, u)          # D187: a wearer's own check-in hours, when set
             out.notes.append("Proactive check-ins enabled (discretionary window only).")
 
     out.penalty_hold = PenaltyHold(core)

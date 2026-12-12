@@ -968,6 +968,21 @@ class TenantFactory:
         if coach_dm is not None:
             runtime.extra_ticks.append(("commitment questions", coach_dm.queue_asks))
 
+    def _conversation_starter(self, runtime, service, core: CoreDatabase, window) -> None:
+        """D188 (owner, 2026-12-12): the keyholder writes first once a day in their free time, behind their `chats` switch."""
+        try:
+            from features.service import get_feature_on
+            from system.conversation_starter import ConversationStarter
+            wearer = runtime.wearer_user_id
+            vacation = getattr(runtime.wiring, "vacation", None)
+            starter = ConversationStarter(core, user_id=wearer, window_config=window, write_first=lambda now: service.write_first(wearer, now),
+                                          enabled=lambda: get_feature_on(core, wearer, "chats"),
+                                          paused=lambda now: vacation is not None and vacation.is_paused(wearer, now))
+        except Exception:
+            logger.exception("Tenant %s: the keyholder writing first could not be set up; NOT active.", runtime.tenant_id)
+            return
+        runtime.extra_ticks.append(("writing first", starter.tick))
+
     def _sleep_score(self, runtime, service, core: CoreDatabase, window) -> None:
         """D151: the morning Sleep Score screenshot (owner's since 2026-12-03, D141) for THIS wearer, behind their `sleep score` switch, which
         starts off. A night of 70+ adds to their next token through their own daily evaluation; a short night eases their own training plan."""
@@ -1307,6 +1322,7 @@ class TenantFactory:
         runtime.extra_ticks.append(("milestones", build_milestones(core, user_id=wearer, lock_days=getattr(source, "lock_days", None)).tick))
         self._duolingo(runtime, service, core, window)
         self._sleep_score(runtime, service, core, window)                # D151
+        self._conversation_starter(runtime, service, core, window)       # D188
         recovery = None
         checks = runtime.proof_checks
         if checks is not None:

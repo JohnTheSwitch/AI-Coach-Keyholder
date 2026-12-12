@@ -1119,6 +1119,7 @@ def main() -> None:
             token_day=lambda w=wiring: w.daily.get_expected_release_token_day() if getattr(w, "daily", None) is not None else None).answer       # D181
     from features.service import Features
     features = Features(core)                     # owner, 2026-11-16: per-wearer feature switches (`features`, `<feature> off|on`)
+    features.unavailable["chats"] = "That one is only for the other wearers so far."      # D188: not built for him until he says yes
     # Owner, 2026-11-25: `schedule`: his own end of the school day per weekday (schedule_settings/).
     from schedule_settings.service import ScheduleSettings
     _sched_cfg = window_config_from(config)

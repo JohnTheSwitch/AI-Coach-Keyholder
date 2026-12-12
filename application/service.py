@@ -114,6 +114,12 @@ def requires_unlocked(*, always: bool = False):
     return wrap
 
 
+OPENER_CUE = "(No new message from the user. You are writing to them first.)"
+OPENER_NOTE = ("You are writing to the user first, unprompted, because you like hearing from them. One or two short sentences: pick up the most recent concrete thing they "
+               "told you about their life (plans, family, work, something they made or did; in the notes or the conversation above) and ask one question about it, "
+               "the way a friend would; a workout or a task only if they told you nothing else. No task, "
+               "no deadline, no photo, nothing about the release or the timer, no reminder of a duty, and no stock greeting like \"Hey there\".")
+OPENED_FOR = timedelta(hours=12)                # D188: how long the keyholder's first message is still what their next one may answer
 CODE_SAID_FOR = timedelta(minutes=10)          # D179: how long a fixed reply is still what the next message reacts to
 CHECK_IN_RECEIVED_WITHOUT_MODEL = "Got your check-in answer, it's recorded. I can't say more right now; give me a minute and talk to me again."
 
@@ -280,6 +286,7 @@ class ApplicationService:
         self.chaster_lock_client = ChasterLockClient()
 
         self.router = CommandRouter()
+        self._opened: dict[str, tuple[str, datetime]] = {}                    # D188: user -> (the keyholder's first message, when)
         self._code_said: dict[str, tuple[str, datetime] | None] = {}        # D179: user -> (the last reply, when), when code wrote it
         self._register_commands()
 
@@ -327,10 +334,36 @@ class ApplicationService:
         self._code_said[user.id] = (reply.text, incoming.received_at) if plain else None
         return reply
 
+    def write_first(self, user_id: str, now: datetime) -> str | None:
+        """D188 (system/conversation_starter.py): the keyholder's first message of a conversation, written by the model with the usual guardrails, or None.
+        Nothing of it enters the working memory; their next message is told about it (`_just_said`). Never raises."""
+        from application.reply_guard import reveals_internals
+        if self._conversation_engine is None:
+            return None
+        try:
+            preferences, created = self.onboarding_service.get_or_create_preferences(user_id, now=now)
+            if created or not self.onboarding_service.is_complete(preferences) or preferences.identity_id is None:
+                return None
+            response = self._conversation_engine.generate_response(subject_key=user_id, current_user_message=OPENER_CUE, language="en",
+                                                                   identity_id=preferences.identity_id, now=now, extra_system_context=OPENER_NOTE,
+                                                                   remember_exchange=False)
+        except Exception:
+            logger.exception("The keyholder's first message could not be written; maybe on the next try.")
+            return None
+        text = (response.text or "").strip()
+        if not text or text == render_fallback(FallbackReason.GENERATION_UNAVAILABLE).text or reveals_internals(text):
+            return None
+        self._opened[user_id] = (text, now)
+        return text
+
     def _just_said(self, user_id: str, now: datetime) -> str | None:
         said = self._code_said.get(user_id)
         if said is None or now - said[1] > CODE_SAID_FOR:
-            return None
+            opened = getattr(self, "_opened", {}).pop(user_id, None)
+            if opened is None or now - opened[1] > OPENED_FOR:
+                return None
+            return (f"Earlier today you wrote to the user first: \"{opened[0]}\" Their message may be the answer to it; react to it as such, and don't ask the "
+                    "same again.")
         return (f"Your own last message to the user, right before theirs, was: \"{said[0]}\" They may be reacting to it: answer with that in mind, explain it in your own words if they "
                 "didn't understand it, and don't repeat it.")
 

@@ -226,3 +226,12 @@ about it and one with the answer, without the number.
 How a picture gets here over Chaster: `messaging/chaster_adapter.py` `picture_urls` (the message's `attachments`) and `fetch_pictures`, then `ChasterConversationClient.download_picture`
 (https on `chaster.app` hosts only, no redirects, at most 10 MB, the token only to the API host). One that can't be opened is logged with its host and answered. The chat model never sees a
 picture and is told so.
+
+## The keyholder writes first (D188)
+
+`conversation_starter.py` owns `conversation_starts` (migration 127). Once a day, in the wearer's free time while the bot runs, `ApplicationService.write_first`
+asks the model for one or two sentences that pick up something they told her, and it goes out as a `conversation` notification. Not when either side wrote in
+the last 3 hours, while a check-in waits for an answer, on a vacation, or within 45 minutes of quiet hours. Wired for other wearers only (their `chats` switch).
+
+`daily_evaluation.DailyEvaluationTask._look_again` (D187): the newest evaluated day is evaluated again when a check-in of it was excused afterwards and that was all
+that kept it from being clean; only without tokens and when nothing else changed the pool or the streak since.

@@ -139,6 +139,10 @@ class DailyEvaluationTask:
     def run(self, now: datetime) -> list[str]:
         """Evaluates every finished local day that has not been evaluated yet; returns the dates done."""
         done: list[str] = []
+        try:
+            self._look_again(now)
+        except Exception:
+            logger.exception("An evaluated day could not be looked at again; it stays as it was.")
         for day in self._pending_days(now):
             if self._evaluate(day, now):
                 done.append(day.isoformat())
@@ -466,6 +470,47 @@ class DailyEvaluationTask:
         except Exception:
             logger.exception("Whether a day had plans could not be read; it is evaluated as usual.")
             return False
+
+    def _look_again(self, now: datetime) -> bool:
+        """D187 (owner, 2026-12-12): the newest evaluated day is evaluated again when it was not clean only because of a check-in that has since been excused
+        (supervision.excuse_missed_check_in). Only when it earned no token, was not paused, nothing changed the pool or the streak since, and the day is clean
+        now. The old numbers stay in the event. True when it was evaluated again."""
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT * FROM daily_evaluations WHERE user_id = ? ORDER BY local_date DESC LIMIT 1", (self._user,))
+        if row is None or row["clean"] or row["paused"] or int(row["tokens_earned"] or 0):
+            return False
+        with self._core.transaction() as tx:                     # cheap gate first: a check-in of that day excused after it was evaluated
+            if tx.fetch_one("SELECT 1 FROM check_ins WHERE user_id = ? AND local_date = ? AND status = 'skipped' AND updated_at > ?",
+                            (self._user, row["local_date"], row["created_at"])) is None:
+                return False
+        day = date.fromisoformat(row["local_date"])
+        facts = self._facts(day)
+        if (facts.check_ins_due, facts.check_ins_ok) == (row["check_ins_due"], row["check_ins_ok"]) or not is_clean_day(
+                violations=facts.violations, goals_assigned=facts.goals_assigned, goals_met=facts.goals_met,
+                check_ins_due=facts.check_ins_due, check_ins_ok=facts.check_ins_ok):
+            return False
+
+        def undo(tx: Transaction, _s: object) -> bool:
+            pool = tx.fetch_one("SELECT pool FROM token_pool_state WHERE user_id = ?", (self._user,))
+            streak = tx.fetch_one("SELECT streak FROM clean_streak_state WHERE user_id = ?", (self._user,))
+            if pool is None or Decimal(pool["pool"]) != Decimal(row["pool_after"]) or (streak is not None and int(streak["streak"]) != int(row["streak_after"])):
+                return False                                     # something changed them since: left alone
+            before = tx.fetch_one("SELECT pool_after, streak_after FROM daily_evaluations WHERE user_id = ? AND local_date < ? ORDER BY local_date DESC LIMIT 1",
+                                  (self._user, row["local_date"]))
+            tx.execute("UPDATE token_pool_state SET pool = ?, updated_at = ? WHERE user_id = ?", (before["pool_after"] if before else "0", _iso(now), self._user))
+            tx.execute("INSERT INTO clean_streak_state (user_id, streak, updated_at) VALUES (?, ?, ?) "
+                       "ON CONFLICT(user_id) DO UPDATE SET streak = excluded.streak, updated_at = excluded.updated_at",
+                       (self._user, int(before["streak_after"]) if before else 0, _iso(now)))
+            tx.execute("DELETE FROM daily_evaluations WHERE user_id = ? AND local_date = ?", (self._user, row["local_date"]))
+            write_event(tx, DomainEvent(event_type="daily_evaluation.looked_again", source_module="system", occurred_at=now,
+                                        payload={"local_date": row["local_date"], "was": {k: row[k] for k in ("check_ins_due", "check_ins_ok", "progress", "pool_after",
+                                                                                                             "clean", "streak_after", "bonus")}}))
+            return True
+
+        if not apply_transition(self._core, write=undo):
+            return False
+        decision("daily_evaluation", "A day is evaluated again: a missed check-in of it was excused.", local_date=row["local_date"])
+        return self._evaluate(day, now)
 
     def correct_as_paused(self, days: list[date], *, reason: str, now: datetime) -> list[str]:
         """Owner, 2026-11-28 ("Take it back"): days that were evaluated as locked days although he was unlocked (the lock ended while the bot

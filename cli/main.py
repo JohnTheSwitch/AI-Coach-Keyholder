@@ -867,6 +867,73 @@ def run_tamper_review(args, *, out, now, sources=None) -> int:
     return 0
 
 
+def _wearer_db(args, out, sources=None):
+    """D187: (database, wearer's user id, label) of `--tenant` (default: his own), or None after printing why. Owner id checked."""
+    config, core = _owner_core(args, out)
+    if core is None:
+        return None
+    tenant = getattr(args, "tenant", None) or "tenant_0"
+    if tenant == "tenant_0":
+        user = getattr(config, "check_in_user_id", None) or config.owner_user_id
+        return core, user, tenant
+    from infrastructure.database import Database as CoreDatabase
+    try:
+        _owner, found = (sources or build_idea_sources)()
+    except Exception as exc:
+        print(f"Refused: the other wearers could not be read ({exc.__class__.__name__}).", file=out)
+        return None
+    match = [path for label, path in found if label == tenant]
+    if not match or not Path(match[0]).exists():
+        print(f"Refused: no managed wearer database for {tenant}.", file=out)
+        return None
+    db = CoreDatabase(match[0])
+    with db.transaction() as tx:
+        users = [r["user_id"] for r in tx.fetch_all("SELECT DISTINCT user_id FROM check_ins")]
+    if len(users) != 1:
+        print(f"Refused: {tenant} has {len(users)} wearers with check-ins; expected one.", file=out)
+        return None
+    return db, users[0], tenant
+
+
+def run_check_in_excuse(args, *, out, now, sources=None) -> int:
+    """D187 (owner, 2026-12-12): a missed check-in that should not count is excused; its Trust comes back and its day is evaluated again."""
+    if not args.reason or not args.yes:
+        print("Refused: give a --reason and --yes.", file=out)
+        return 3
+    found = _wearer_db(args, out, sources)
+    if found is None:
+        return 3
+    db, user, label = found
+    from supervision.checkins import excuse_missed_check_in
+    day = excuse_missed_check_in(db, user_id=user, check_in_id=args.check_in, reason=args.reason, now=now())
+    if day is None:
+        print("Nothing changed: no missed check-in with that id.", file=out)
+        return 3
+    print(f"{label}: the missed check-in of {day} is excused ({args.reason}). Its Trust comes back and the day is evaluated again in the next cycle.", file=out)
+    return 0
+
+
+def run_check_in_window(args, *, out, now, sources=None) -> int:
+    """D187 (owner, 2026-12-12): a wearer's own check-in hours, local HH:MM (`--clear` removes them)."""
+    from datetime import time as _time
+    if not args.reason or not args.yes or (args.clear == bool(args.starts or args.ends)):
+        print("Refused: give --from and --to (or --clear), a --reason and --yes.", file=out)
+        return 3
+    found = _wearer_db(args, out, sources)
+    if found is None:
+        return 3
+    db, user, label = found
+    from supervision.check_in_window import set_check_in_window
+    try:
+        starts, ends = (None, None) if args.clear else (_time.fromisoformat(args.starts), _time.fromisoformat(args.ends))
+        set_check_in_window(db, user, starts, ends, reason=args.reason, now=now())
+    except ValueError as exc:
+        print(f"Refused: {exc}", file=out)
+        return 3
+    print(f"{label}: " + ("their own check-in hours are removed." if args.clear else f"check-ins go out between {args.starts} and {args.ends} their time."), file=out)
+    return 0
+
+
 def run_obedience_credit(args, *, out, now) -> int:
     import hmac
 
@@ -1549,6 +1616,20 @@ def main(argv: list[str], *, out: TextIO | None = None,
     tr.add_argument("--reason")
     tr.add_argument("--yes", action="store_true", help="confirm")
     tr.add_argument("--tenant", help="D151: another wearer's tenant id, as the list shows it (default: your own, tenant_0)")
+    ce = sub.add_parser("check-in-excuse", help="D187, LIVE, owner only: a missed check-in that should not count is excused (Trust back, day evaluated again).")
+    ce.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
+    ce.add_argument("--check-in", required=True)
+    ce.add_argument("--reason")
+    ce.add_argument("--yes", action="store_true", help="confirm")
+    ce.add_argument("--tenant", help="another wearer's tenant id, as `tamper-review` lists it (default: your own, tenant_0)")
+    cw = sub.add_parser("check-in-window", help="D187, LIVE, owner only: a wearer's own check-in hours (their local time).")
+    cw.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
+    cw.add_argument("--from", dest="starts", help="HH:MM")
+    cw.add_argument("--to", dest="ends", help="HH:MM")
+    cw.add_argument("--clear", action="store_true", help="remove their own hours")
+    cw.add_argument("--reason")
+    cw.add_argument("--yes", action="store_true", help="confirm")
+    cw.add_argument("--tenant", help="another wearer's tenant id (default: your own, tenant_0)")
     oc = sub.add_parser("obedience-credit-training", help="Owner, 2026-11-15: count a training session a wear exemption cancelled as verified.")
     oc.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
     oc.add_argument("--date", required=True, help="the local date YYYY-MM-DD")
@@ -1820,6 +1901,10 @@ def main(argv: list[str], *, out: TextIO | None = None,
         return run_incident_withdraw(args, out=out, now=now)
     if args.command == "tamper-review":
         return run_tamper_review(args, out=out, now=now)
+    if args.command == "check-in-excuse":
+        return run_check_in_excuse(args, out=out, now=now)
+    if args.command == "check-in-window":
+        return run_check_in_window(args, out=out, now=now)
     if args.command == "release-test-override":
         return run_release_test_override(args, out=out, now=now, factory=release_test_factory)
     if args.command == "single-account-check":

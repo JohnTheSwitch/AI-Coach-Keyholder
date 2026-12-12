@@ -67,7 +67,7 @@ from infrastructure.pass_errors import log_fallback, log_pass_failure
 
 logger = logging.getLogger("ai_coach_keyholder.supervision.checkins")
 
-__all__ = [
+__all__ = ["excuse_missed_check_in", 
     "CheckInService", "CheckInSender", "SendOutcome", "RESPONSE_TIMEOUT", "FOLLOW_UP_WINDOW", "MAX_LATE", "PROMPTS",
     "STRICT_RESPONSE_TIMEOUT", "STRICT_FOLLOW_UP_WINDOW", "RELEASE_SLOT", "RELEASE_CHECK_IN_VALIDITY",
 ]
@@ -239,6 +239,8 @@ class CheckInService:
         # Owner, 2026-11-16 (6e, A5): how many days the current lock has run, or None; +1 photo check-in a week from 7 days, +2 from 21.
         self.lock_days: Callable[[datetime], float | None] = lambda now: None
         self.online_since: datetime | None = None
+        # D187 (owner, 2026-12-12): `own_hours()` -> the wearer's own check-in hours (local from, to) or None (supervision/check_in_window.py).
+        self.own_hours: Callable[[], tuple | None] = lambda: None
 
     # ------------------------------------------------------------------ driver
 
@@ -408,11 +410,16 @@ class CheckInService:
                        (_iso(now), self._user, local_date.isoformat(), n, MORNING_SLOT))
             made = 0
             window = max(self._timeouts[0], self._strict_timeouts[0])      # the whole time to answer lies before quiet hours
-            for index, due in enumerate(slots_for_day(self._cfg, local_date, n, self._rand, answer_window=window)):
+            own = self._own_hours()
+            for index, due in enumerate(slots_for_day(self._cfg, local_date, n, self._rand, answer_window=window, own=own)):
                 if due <= now + timedelta(minutes=1):
                     continue
-                if tx.fetch_one("SELECT 1 FROM check_ins WHERE user_id = ? AND local_date = ? AND slot_index = ?",
-                                (self._user, local_date.isoformat(), index)):
+                there = tx.fetch_one("SELECT id, status, due_at FROM check_ins WHERE user_id = ? AND local_date = ? AND slot_index = ?",
+                                     (self._user, local_date.isoformat(), index))
+                if there is not None:
+                    if own is not None and there["status"] == "scheduled" and not self._inside(own, local_date, _parse_iso(there["due_at"])):
+                        # D187: planned before their own hours were set: moved into them
+                        tx.execute("UPDATE check_ins SET due_at = ?, updated_at = ? WHERE id = ? AND status = 'scheduled'", (_iso(due), _iso(now), there["id"]))
                     continue
                 tx.execute(
                     "INSERT INTO check_ins (id, user_id, local_date, slot_index, level, due_at, status, created_at, updated_at) "
@@ -423,6 +430,16 @@ class CheckInService:
             return made
 
         apply_transition(self._core, write=write)
+
+    def _own_hours(self) -> tuple | None:
+        try:
+            return self.own_hours()
+        except Exception:
+            logger.exception("Their own check-in hours could not be read; the usual time of day applies.")
+            return None
+
+    def _inside(self, own: tuple, local_date, due: datetime) -> bool:
+        return self._cfg.to_utc(local_date, own[0]) <= due < self._cfg.to_utc(local_date, own[1])
 
     def _send_due(self, now: datetime) -> None:
         with self._core.transaction() as tx:
@@ -921,6 +938,25 @@ class CheckInService:
             return True
 
         return apply_transition(self._core, write=write)
+
+
+def excuse_missed_check_in(core: CoreDatabase, *, user_id: str, check_in_id: str, reason: str, now: datetime) -> str | None:
+    """D187 (owner, 2026-12-12): Claude, on the owner's word (`python -m cli check-in-excuse`): a missed check-in that should not count becomes `skipped`.
+    `check_in.voided` gives its Trust back (trust_manager), and the daily evaluation looks at its day again (system/daily_evaluation.py). Returns its local
+    date, or None when there is no such missed check-in."""
+    def write(tx: Transaction, _s: object) -> str | None:
+        row = tx.fetch_one("SELECT local_date FROM check_ins WHERE id = ? AND user_id = ? AND status = 'missed'", (check_in_id, user_id))
+        if row is None:
+            return None
+        tx.execute("UPDATE check_ins SET status = 'skipped', updated_at = ? WHERE id = ? AND status = 'missed'", (_iso(now), check_in_id))
+        write_event(tx, DomainEvent(event_type="check_in.voided", source_module="supervision", occurred_at=now,
+                                    payload={"check_in_id": check_in_id, "reason": "excused", "why": reason[:300], "local_date": row["local_date"]}))
+        return row["local_date"]
+
+    day = apply_transition(core, write=write)
+    if day:
+        decision("check_ins", "A missed check-in was excused: it no longer counts.", check_in_id=check_in_id, reason=reason)
+    return day
 
 
 def get_duty_misses(core: CoreDatabase, user_id: str, since: str) -> int:

@@ -169,3 +169,10 @@ proves more than a text reply"); the release-status estimate then counts one pho
 
 Owner: "I didn't know I was in a supervision" (chose "Yes, both"): `system/supervision_notice.py` consumes `supervision.entered|exited` and
 queues one DM each (what changes, that it holds the release, what ends it; never a score). Wired for the owner and for each tenant.
+
+## A wearer's own check-in hours (D187)
+
+`check_in_window.py` owns `check_in_windows` (migration 127): local hours in which the wearer's regular check-ins go out, set by Claude with
+`python -m cli check-in-window --tenant <id> --from HH:MM --to HH:MM --reason ... --yes` (or `--clear`). `slots_for_day(own=...)` plans inside them, also in work
+time, and never lets the answer run into quiet hours; a check-in already planned outside them is moved. `excuse_missed_check_in` (`python -m cli
+check-in-excuse`) turns a missed check-in into `skipped` with `check_in.voided`: Trust takes the miss back, and the daily evaluation looks at its day again.

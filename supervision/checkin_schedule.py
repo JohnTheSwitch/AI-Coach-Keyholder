@@ -12,7 +12,7 @@ due at 22:15 or 22:45, while the wearer may be asleep).
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Callable
 
 from schedule_windows.windows import WindowConfig, WindowKind, classify, discretionary_interval
@@ -24,13 +24,19 @@ EDGE_MARGIN = timedelta(minutes=15)
 
 def slots_for_day(
     cfg: WindowConfig, local_date: date, count: int, rand_fraction: Callable[[], float], *, answer_window: timedelta = timedelta(0),
+    own: tuple[time, time] | None = None,
 ) -> list[datetime]:
     """UTC instants, in order, length `count` (or fewer if the interval is too short).
-    `rand_fraction()` returns a float in [0, 1)."""
+    `rand_fraction()` returns a float in [0, 1). `own` (D187): the wearer's own hours (local); the check-ins go out inside them, also in work time, and the
+    answer may run past their end, never into quiet hours."""
     if count <= 0:
         return []
-    start, end = discretionary_interval(cfg, local_date)
-    end = end - answer_window
+    if own is not None:
+        quiet = cfg.to_utc(local_date, cfg.quiet_start) - answer_window
+        start, end = cfg.to_utc(local_date, own[0]), min(cfg.to_utc(local_date, own[1]), quiet)
+    else:
+        start, end = discretionary_interval(cfg, local_date)
+        end = end - answer_window
     if end <= start:
         return []
     if count == 1:
@@ -45,6 +51,6 @@ def slots_for_day(
             continue
         slot = lo + (hi - lo) * rand_fraction()
         slot = slot.replace(microsecond=0)
-        if classify(cfg, slot) is WindowKind.DISCRETIONARY:
+        if classify(cfg, slot) is WindowKind.DISCRETIONARY or (own is not None and classify(cfg, slot) is not WindowKind.QUIET):
             slots.append(slot)
     return slots
