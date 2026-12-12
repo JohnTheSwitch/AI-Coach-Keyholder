@@ -87,6 +87,7 @@ SENTENCES = {
     "SYSTEM_TAMPERING": "I never change my keyholder's system behind its back.",
     "CAGED_ORGASM": "I do not cum without my keyholder's permission.",
     "HYGIENE_LATE_SHORT": "I relock on time, every time.",
+    "RESPECT": "I speak to my Mistress with respect.",                  # D186 (owner, 2026-12-12): a second insult within 7 days
 }
 _NUMBER = re.compile(r"^\s*\d{1,3}\s*[.):-]\s*")
 _QUOTES = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"'})
@@ -125,6 +126,7 @@ class LineService:
         return {
             "penalty_warning.recorded": lambda tx, event: self._assign(tx, event, LINES_WARNING),
             "extension.decision_recorded": lambda tx, event: self._assign(tx, event, LINES_WINDOW),
+            "respect.repeated": lambda tx, event: self._assign(tx, event, LINES_WARNING),       # D186 (protocol/respect.py)
             "incident.withdrawn": self._withdraw,
         }
 

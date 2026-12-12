@@ -199,6 +199,7 @@ class ApplicationService:
         self.weekly_review = None
         # Brat taming B2 (owner, 2026-11-14): lines.service.LineService; a DM holding the owed sentence is counted before any model.
         self.lines = None
+        self.respect = None             # D186: protocol.respect.RespectRule.before_model, right before the conversation (owner only)
         self.sleep_photo = None         # health_data.sleep_photo.SleepPhoto (owner, 2026-12-03): a Sleep Score screenshot in a DM
         self.duolingo = None            # learning.duolingo.DuolingoStreak (D148, owner 2026-12-08): a Duolingo streak screenshot
         # Work queue Q4c (owner, 2026-11-15): training.service.TrainingPlan; `log squat 105 4x9` is recorded before any model.
@@ -572,6 +573,15 @@ class ApplicationService:
 
             check_in_reply = self._notify_check_in(user.id, incoming.text, incoming.received_at)
 
+            respect = None
+            if self.respect is not None:                                # D186: after an insult, the conversation waits for an apology
+                try:
+                    respect = self.respect(user.id, incoming.text, incoming.received_at)
+                except Exception:
+                    logger.exception("The respect rule failed; the message is handled normally.")
+                if respect is not None and respect.reply is not None:
+                    return OutgoingMessage(text=respect.reply)
+
             kept = self._asked(self.noticed, user.id, incoming) if self.noticed is not None else None     # before the model, so it knows it too
 
             if self._conversation_engine is None:
@@ -587,6 +597,8 @@ class ApplicationService:
             if incoming.images or incoming.pictures_unread:             # D168: the chat model never saw it, so it must not act as if it had
                 unseen = "The user attached a picture to this message. You cannot see it. Do not describe or judge it; if it matters, say that you can't see pictures."
                 chat_context = unseen if chat_context is None else f"{chat_context}\n\n{unseen}"
+            if respect is not None and respect.note is not None:
+                chat_context = respect.note if chat_context is None else f"{chat_context}\n\n{respect.note}"
             confession = self._is_confession(incoming.text)
             if confession:
                 chat_context = CONFESSION_NOTE if chat_context is None else f"{chat_context}\n\n{CONFESSION_NOTE}"

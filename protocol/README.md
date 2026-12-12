@@ -26,3 +26,16 @@ Owner, 2026-11-15/16 (roadmap 6b, 6c, 6d, P2; autonomous queue A2, A3, A4).
   normally (boy / pet / toy / sub for variety), "good boy" only after a verified task in the last 24 hours, no title and no praise during a
   Penalty Window; when the window ends, one DM: "Window's over. Good boy for getting through it."
 - Health, safety and emergency words always pass the gate untouched.
+
+## Respect toward the keyholder (D186)
+
+Owner, 2026-12-11/12, after calling his keyholder a name: "I don't like that I could speak to my mistress like that", then "Yes, I want you to add this rule".
+His rule only (wired in `bot/discord_bot.py`); `respect.py` owns `respect_incidents` (migration 126).
+
+- A clear insult aimed at the keyholder (`conversation_engine/insults.py`) gets "Nobody speaks to me like that. Apologise, in your own words. Until you do, I
+  don't talk with you." Until he apologises, every message that would reach the conversation gets only "Apologise first."
+- Another insult within 7 days of the last one: the same, and 20 lines, "I speak to my Mistress with respect." (`respect.repeated`, consumed by `lines`).
+- Insults within 10 minutes of the one that opened an incident are the same outburst.
+- An apology ends it; the model accepts it briefly.
+- It sits right before the conversation, so everything earlier works as always: commands, buttons, the stop word, task reports, check-ins (recorded
+  before it), explanations, exemptions, lines. Health, safety and a hard moment always reach the conversation and never count (philosophy 2.19, 3.9).
