@@ -149,7 +149,9 @@ def _build_discord_card(spec: EmbedSpec, heading: str | None = None):
     if png:
         files = (discord.File(io.BytesIO(png), filename="card.png"),)
         embed.set_image(url="attachment://card.png")
-    return RichCard(embed=embed, files=files, content=heading)
+    # D193 (owner, 2026-12-12, about "🏅 Milestone" over a card titled "🏅 Milestone": "Why is it twice?"): no heading line when the card says it already.
+    same = heading is not None and heading.strip() == (spec.title or "").strip()
+    return RichCard(embed=embed, files=files, content=None if same else heading)
 
 
 def _styled_delivery(**kwargs):

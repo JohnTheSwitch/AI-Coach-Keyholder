@@ -149,6 +149,7 @@ _UNTIL_WORDS = frozenset({"until", "till", "still", "more", "left", "remaining",
 _OTHER_SUBJECT_PREFIXES = (
     "task", "ukol", "timer", "meeting", "schuzk", "film", "movie", "game", "hra", "hry", "work", "prac", "shift", "smen",
     "class", "lesson", "lekc", "vacation", "dovolen", "battery", "baterk", "download", "stahov", "trip", "vylet", "school", "skol",
+    "penalt", "window", "trest", "okn",                   # D192 (live, 2026-12-12): a Penalty Window question got the lock's status
 )
 _TOKEN_SPLIT = re.compile(r"[^a-z0-9]+")
 _REQUEST_PREFIXES = ("exempt", "vyjimk", "extend", "extension", "prodlouz", "hygien", "releas", "propust")

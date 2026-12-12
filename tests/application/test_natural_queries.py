@@ -141,3 +141,13 @@ class TestLockFactsNeverPassThroughAModel:
         assert reply.embed is not None
         shown = " ".join(f"{f.name} {f.value}" for f in reply.embed.fields) + (reply.embed.description or "")
         assert shown.count("Keyholder lock") == 2
+
+
+def test_a_penalty_window_question_gets_the_penalty_status_not_the_lock() -> None:
+    """D192 (live, 2026-12-12): "How long till the end of penalty window?" got the lock's status."""
+    from chaster.llm_tools import is_chaster_status_query
+    for text in ("How long till the end of penalty window?", "When does my penalty window end?", "How much time is left on my penalty?",
+                 "When is my penalty over?", "how long until the penalty window ends"):
+        assert read_only_command(text) == "status" and not is_chaster_status_query(text), text
+    for text in ("How long till I am unlocked?", "How long is left on my lock?"):
+        assert read_only_command(text) is None and is_chaster_status_query(text), text
