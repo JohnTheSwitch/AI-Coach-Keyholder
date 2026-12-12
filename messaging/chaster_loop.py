@@ -25,11 +25,16 @@ async def run_chaster_chat_loop(poller: ChasterConversationPoller, adapter: Chas
     interval = max(float(interval_seconds), MIN_POLL_SECONDS)
     while True:
         try:
-            for message in await asyncio.to_thread(poller.poll_once):
+            from application.models import more_follows
+            messages = await asyncio.to_thread(poller.poll_once)
+            for i, message in enumerate(messages):
+                token = more_follows.set(any(getattr(m, "user_id", None) == getattr(message, "user_id", None) for m in messages[i + 1:]))   # D189
                 try:
                     await adapter.handle_incoming_message(message)
                 except Exception:
                     logger.exception("Handling a Chaster chat message failed.")
+                finally:
+                    more_follows.reset(token)
         except asyncio.CancelledError:
             raise
         except Exception:

@@ -764,3 +764,10 @@ After a change to the guardrails, the brief or the model, run `python -m scripts
 
 `insults.py` (D185) recognises a clear insult aimed at the keyholder and an apology. `drafts.respect_note` turns that into the tone: short and cold, then cool until the apology, then over.
 It has no consequence and never applies to someone who is unwell.
+
+## voice.py (D190)
+
+Which notices are put into the keyholder's own words (`VOICED_KINDS`, at most 700 characters, no list) and when a rewrite may be sent instead of the
+original: every time, number, **bold** part, `command`, quote and link kept, no number added, the same count of "no"/"not"/"never", three quarters of the
+words still there, and a length close to the original's. A check-in question must stay a question without a time of its own. Pure; the model call is
+`ApplicationService.in_her_words`.

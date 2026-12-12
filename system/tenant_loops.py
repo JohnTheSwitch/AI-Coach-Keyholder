@@ -180,15 +180,20 @@ class TenantLoopSupervisor:
         if poller is None or adapter is None or not self._registry.is_managed(runtime.tenant_id):
             return True
         try:
-            for message in await asyncio.to_thread(poller.poll_once):
+            from application.models import more_follows
+            messages = await asyncio.to_thread(poller.poll_once)
+            for i, message in enumerate(messages):
                 if not self._registry.is_managed(runtime.tenant_id):           # they left with an earlier message of this poll
                     return True
+                follows = any(getattr(m, "user_id", None) == getattr(message, "user_id", None) for m in messages[i + 1:])   # D189: answered together
                 self._answering.add(runtime.tenant_id)
+                token = more_follows.set(follows)
                 try:
                     await adapter.handle_incoming_message(message)
                 except Exception:
                     logger.exception("Handling a Chaster chat message of tenant %s failed.", runtime.tenant_id)
                 finally:
+                    more_follows.reset(token)
                     self._answering.discard(runtime.tenant_id)
         except asyncio.CancelledError:
             raise

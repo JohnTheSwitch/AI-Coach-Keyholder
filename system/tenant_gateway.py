@@ -146,11 +146,13 @@ class GatewayReply:
     actions: tuple = ()
     followups: tuple = ()
     wearer: str | None = None               # D155: the additional wearer's tenant id, for the log lines (None: the owner, or nobody's)
+    held: bool = False                      # D189: answered together with their next message; nothing is sent
 
 
 def _reply(outgoing: OutgoingMessage, log_db) -> GatewayReply:
     return GatewayReply(outgoing.text, outgoing.embed, log_db, getattr(outgoing, "from_model", False),
-                        tuple(getattr(outgoing, "actions", ()) or ()), tuple(getattr(outgoing, "followups", ()) or ()))
+                        tuple(getattr(outgoing, "actions", ()) or ()), tuple(getattr(outgoing, "followups", ()) or ()),
+                        held=bool(getattr(outgoing, "held", False)))
 
 
 class TenantGateway:
@@ -207,6 +209,8 @@ class TenantGateway:
             if not rest and not incoming.images:
                 return GatewayReply(said, log_db=log_db)
             answer = await self._to_runtime(tenant, replace(incoming, text=rest), log_db)
+            if answer.held:                                                  # D189: the rest is answered with their next message
+                return GatewayReply(said, log_db=log_db)
             return replace(answer, text=f"{said}\n\n{answer.text}")
 
         if tenant.is_tenant_zero:

@@ -32,8 +32,29 @@ INTERNAL_PREFIX = "internal:"            # a press on behalf of an internal user
 _ACTION = re.compile(r"^(?P<scope>[a-z_]{1,30}):(?P<action>[a-z0-9_]{1,20}):(?P<ident>[0-9a-z-]{1,64})$")
 
 
+# D191 (owner, 2026-12-12, about "Answer with the number: 1 = Yes, 2 = No": "Why like this?"): a plain yes-or-no question goes without a numbered list, and
+# any yes or no answers it (the numbers still work).
+_YES_WORDS = re.compile(r"(?:yes|yeah|yep|yup|ya|yes sir|yes ma'?am|yes mistress|sure|ok|okay|of course|absolutely|definitely|correct|right|i did|i have|i am|i'm|that's right|it is|it's done|done)(?: (?:sir|mistress|ma'?am))?")
+_NO_WORDS = re.compile(r"(?:no|nope|nah|not yet|no sir|no mistress|i didn't|i haven't|i'm not|i am not|not really|not now)(?: (?:sir|mistress|ma'?am))?")
+_NEGATIVE_LABEL = re.compile(r"^(?:no\b|not\b|don't\b|i don't\b|nothing\b|never\b)", re.IGNORECASE)
+
+
+def _yes_no(labels: list[str]) -> tuple[int, int] | None:
+    """(position of the yes, position of the no) for a pair of options that a yes or a no answers, else None."""
+    if len(labels) != 2:
+        return None
+    negative = [i for i, label in enumerate(labels, 1) if _NEGATIVE_LABEL.match(label.strip())]
+    if len(negative) != 1:
+        return None
+    no = negative[0]
+    yes = 3 - no
+    return (yes, no) if labels[yes - 1].strip().lower().startswith(("yes", "i'm", "i am", "i have", "i did", "done", "approve", "ok")) else None
+
+
 def render_options(text: str, actions) -> str:
     if not actions:
+        return text
+    if _yes_no([a.label or "" for a in actions]) is not None:
         return text
     lines = [f"{i} = {a.label}" for i, a in enumerate(actions, 1)]
     return f"{text}\n\nAnswer with the number:\n" + "\n".join(lines)
@@ -71,6 +92,11 @@ class TypedActions:
             if said == str(r["position"]) or said == " ".join(r["label"].lower().split()):
                 pick = r
                 break
+        pair = _yes_no([r["label"] for r in rows]) if pick is None else None
+        if pair is not None:                                   # D191: "yeah" or "not yet" answers a yes-or-no question
+            bare = said.strip(" ,.!")
+            position = pair[0] if _YES_WORDS.fullmatch(bare) else pair[1] if _NO_WORDS.fullmatch(bare) else None
+            pick = next((r for r in rows if r["position"] == position), None)
         if pick is None:
             return None
 

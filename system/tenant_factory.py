@@ -472,6 +472,9 @@ class TenantFactory:
         if dispatcher is not None:
             from system.penalty_notices import penalty_notice_handlers
             runtime.notifications, runtime.penalty_notices = dispatcher, penalty_notice_handlers(wearer.id)
+            dispatcher.voice = lambda n, svc=service, c=self._shared.clock: svc.in_her_words(n.user_id, n.text, c.now())    # D190
+        if wiring.check_ins is not None:
+            wiring.check_ins.in_her_words = lambda text, now, svc=service, u=wearer.id: svc.in_her_words(u, text, now, question=True)   # D190
         if chat:
             chat[3]["service"] = service
             chat[3]["runtime"] = runtime
@@ -974,10 +977,12 @@ class TenantFactory:
             from features.service import get_feature_on
             from system.conversation_starter import ConversationStarter
             wearer = runtime.wearer_user_id
-            vacation = getattr(runtime.wiring, "vacation", None)
+            from system.protocol_wiring import window_left_hours_for
+            vacation, window_left = getattr(runtime.wiring, "vacation", None), window_left_hours_for(core)
             starter = ConversationStarter(core, user_id=wearer, window_config=window, write_first=lambda now: service.write_first(wearer, now),
                                           enabled=lambda: get_feature_on(core, wearer, "chats"),
-                                          paused=lambda now: vacation is not None and vacation.is_paused(wearer, now))
+                                          # in a Penalty Window she is businesslike, so no small talk
+                                          paused=lambda now: (vacation is not None and vacation.is_paused(wearer, now)) or window_left(now) is not None)
         except Exception:
             logger.exception("Tenant %s: the keyholder writing first could not be set up; NOT active.", runtime.tenant_id)
             return
@@ -1631,12 +1636,10 @@ class TenantFactory:
         def turn(unified):
             user_id, text, message_id = unified.user_id, unified.content, (unified.raw_payload or {}).get("chaster_message_id")
             from messaging.chaster_reply import ChasterReply
-            from messaging.late import SENT_OFFLINE, moment_of
-            reply, late = _turn(user_id, text, message_id, unified), moment_of(unified, s.clock.now())[1]
+            reply = _turn(user_id, text, message_id, unified)
             if reply is not None:                                  # D177: a fault is for the log, not for the wearer
                 reply = replace(reply, text=without_fault(reply.text)) if isinstance(reply, ChasterReply) else without_fault(reply)
-            if late and reply is not None:
-                reply = replace(reply, text=f"{SENT_OFFLINE}\n{reply.text}") if isinstance(reply, ChasterReply) else f"{SENT_OFFLINE}\n{reply}"
+            # Owner, 2026-12-12: no "(You sent this while I was offline.)" any more; she answers as at the time it was sent.
             from database.database import Database as _Db
             from messaging.chaster_log import log_chaster_exchange
             said = getattr(reply, "text", reply)
@@ -1677,7 +1680,7 @@ class TenantFactory:
             from messaging.chaster_reply import chaster_reply
             from visuals.cards import render
             if done is not None:
-                out = replace(out, text=f"{done}\n\n{out.text}") if out is not None else OutgoingMessage(text=done)
+                out = OutgoingMessage(text=done) if out is None or out.held else replace(out, text=f"{done}\n\n{out.text}")
             return chaster_reply(out, typed=typed, user_id=user_id, now=now, picture_for=render)
 
         async def handler(unified):

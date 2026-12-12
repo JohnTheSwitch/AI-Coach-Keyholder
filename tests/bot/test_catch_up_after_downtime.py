@@ -53,7 +53,7 @@ class TestMessagesSentWhileOffline:
         assert channel.history.after == 103 and bot._caught_up.is_set()
         reply = missed.channel.send.call_args
         text = reply.args[0] if reply.args else reply.kwargs.get("content", "")
-        assert "while I was offline" in text
+        assert "while I was offline" not in text      # owner, 2026-12-12: no note any more
 
     def test_old_ones_and_already_handled_ones_are_left(self, bot) -> None:  # noqa: F811
         _complete_onboarding(bot)

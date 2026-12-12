@@ -68,6 +68,8 @@ from datetime import time as dt_time, timedelta
 from infrastructure.clock import Clock, SystemClock
 
 REPLAY_MAX_AGE = timedelta(days=3)          # older unanswered DMs are history, not something to answer now
+GATHER_STEP, GATHER_QUIET, GATHER_MAX = 0.5, 4.0, 30.0       # D189: seconds; a reply waits until they have stopped writing
+TYPING_LASTS = 10.0                                            # Discord shows "typing" about this long after each signal
 REPLAY_MAX_MESSAGES = 30
 REPLAY_WAIT_SECONDS = 180
 # BOOTSTRAP_DEFAULT(owner=undecided, mechanism=code): chat older than this is no longer part of the conversation the model reads (owner, 2026-11-12).
@@ -195,6 +197,11 @@ class CoachKeyholderBot(discord.Client):
         self.model_warmup = None                 # warm_model coroutine: the model is loaded before the first message needs it
         self.chat_model = None                   # D184: the model itself when it can be loaded ahead (Ollama); see on_typing
         self._preloaded_at = float("-inf")
+        # D189: a DM waits until they have stopped writing, then everything they sent is handled in order and answered once (application/models.more_follows).
+        self._gathered: dict[int, list] = {}
+        self._gathering: set[int] = set()
+        self._last_in: dict[int, float] = {}
+        self._typing_at: dict[int, float] = {}
         self.model_watch = None                  # system.model_watch.ModelWatch.loop: the owner hears when the model is down (owner, 2026-11-25)
         self._detector_task: asyncio.Task | None = None
         self.extension_guard = None              # chaster_execution.extension_guard.extension_guard_loop coroutine
@@ -216,6 +223,7 @@ class CoachKeyholderBot(discord.Client):
         self.obedience_loop = None               # obedience.service.ObedienceTasks.loop coroutine: daily obedience tasks (Q4b)
         self.claude_ops_loop = None              # claude_ops.service.ClaudeOps.loop: Claude's queued commands (owner, 2026-12-01)
         self.health_data = None                  # health_data.service.HealthData (owner, 2026-12-03: Claude enters Apple's Sleep Score)
+        self.conversation_starter_loop = None    # D188: system.conversation_starter.ConversationStarter.loop, she writes first once a day
         self.sleep_photo_loop = None             # health_data.sleep_photo.SleepPhoto.loop: the morning Sleep Score question (owner, 2026-12-03)
         self.duolingo_loop = None                # learning.duolingo.DuolingoStreak.loop: the 20:00 reminder (D148)
         self.milestones_loop = None              # milestones.service.Milestones.loop: milestone cards (D116, owner 2026-12-05)
@@ -306,6 +314,8 @@ class CoachKeyholderBot(discord.Client):
             self._health_pattern_task = asyncio.create_task(self.health_pattern_loop, name="health-pattern")
         if self.sleep_photo_loop is not None:
             self._sleep_photo_task = asyncio.create_task(self.sleep_photo_loop, name="sleep-photo")
+        if self.conversation_starter_loop is not None:
+            self._conversation_starter_task = asyncio.create_task(self.conversation_starter_loop, name="writing-first")
         if self.duolingo_loop is not None:
             self._duolingo_task = asyncio.create_task(self.duolingo_loop, name="duolingo")
         if self.milestones_loop is not None:
@@ -416,15 +426,14 @@ class CoachKeyholderBot(discord.Client):
             for external_id, last in accounts:
                 try:                                                    # one unknown or closed account never stops the others
                     channel = await dm_history_channel(self, int(external_id))
+                    missed = []
                     async for message in channel.history(after=discord.Object(id=last), oldest_first=True, limit=REPLAY_MAX_MESSAGES):
                         if (message.author == self.user or message.created_at < since or message.id in self._handled_ids
                                 or not ((message.content or "").strip() or _has_picture(message))):
                             continue
-                        if self.gateway is not None:
-                            await self._on_message_via_gateway(message, received_at=message.created_at, late=True)
-                        else:
-                            await self._handle_dm(message, received_at=message.created_at, late=True)
-                        replayed += 1
+                        missed.append((message, message.created_at))
+                    await self._handle_batch(missed, late=True)        # D189: answered together, like messages sent in a row
+                    replayed += len(missed)
                 except Exception as exc:
                     # Bug fix 2026-11-16: a leftover test identity ("123", 2026-10-03) logged this on every restart. An account Discord
                     # does not know has nothing to read; only other failures are worth the log.
@@ -483,6 +492,9 @@ class CoachKeyholderBot(discord.Client):
     async def on_typing(self, channel, user, when) -> None:
         """D184: he is writing, so the model is loaded now instead of after his message. Once a minute at most, and only in a DM."""
         model, now = self.chat_model, time.monotonic()
+        typing = getattr(self, "_typing_at", None)
+        if typing is not None and user != self.user and isinstance(channel, discord.DMChannel):
+            typing[getattr(user, "id", 0)] = now                            # D189: they are still writing
         if model is None or user == self.user or not isinstance(channel, discord.DMChannel) or now - self._preloaded_at < 60:
             return
         self._preloaded_at = now
@@ -499,11 +511,46 @@ class CoachKeyholderBot(discord.Client):
         if not isinstance(message.channel, discord.DMChannel):
             return
 
-        if self.gateway is not None:
-            await self._on_message_via_gateway(message)
-            return
+        await self._gather(message, self.clock.now())
 
-        await self._handle_dm(message, received_at=self.clock.now())
+    async def _gather(self, message: discord.Message, received_at) -> None:
+        """D189: their messages are handled once they have stopped writing (GATHER_QUIET after the last one, longer while Discord shows them typing, at
+        most GATHER_MAX), oldest first; all but the last are marked `more_follows`, so the model answers them together and code answers each."""
+        key = message.author.id
+        self._gathered.setdefault(key, []).append((message, received_at))
+        self._last_in[key] = time.monotonic()
+        if key in self._gathering:
+            return
+        self._gathering.add(key)
+        try:
+            while self._gathered.get(key):
+                first = time.monotonic()
+                while True:
+                    await asyncio.sleep(GATHER_STEP)
+                    now, last = time.monotonic(), self._last_in.get(key, 0.0)
+                    typing = self._typing_at.get(key, float("-inf"))
+                    still_typing = typing > last and now - typing < TYPING_LASTS
+                    if (now - last >= GATHER_QUIET and not still_typing) or now - first >= GATHER_MAX:
+                        break
+                batch, self._gathered[key] = self._gathered[key], []
+                await self._handle_batch(batch)
+        finally:
+            self._gathering.discard(key)
+            self._gathered.pop(key, None)
+
+    async def _handle_batch(self, batch: list, *, late: bool = False) -> None:
+        from application.models import more_follows
+        for i, (message, received_at) in enumerate(batch):
+            token = more_follows.set(i < len(batch) - 1)
+            try:
+                if self.gateway is not None:
+                    await self._on_message_via_gateway(message, received_at=received_at, late=late)
+                else:
+                    await self._handle_dm(message, received_at=received_at, late=late)
+            except Exception:
+                logger.exception("A DM of a batch could not be handled; the rest of it is.")
+            finally:
+                more_follows.reset(token)
 
     async def _handle_dm(self, message: discord.Message, *, received_at, late: bool = False) -> None:
         if message.id in self._handled_ids:
@@ -543,14 +590,15 @@ class CoachKeyholderBot(discord.Client):
             conversation_log("In.", kept, late=late or None, **_picture_details(message, incoming.images))
             async with typing_in(message.channel) as hold:
                 outgoing = await asyncio.to_thread(self.application_service.handle_message, incoming)
+                if outgoing.held:                                        # D189: answered with their next message
+                    conversation_log("Held: answered together with the next message.")
+                    return
                 reply_text = outgoing.text
                 from_model = bool(getattr(outgoing, "from_model", False))     # restored after a restart only when the model wrote it
                 if from_model and not late:
                     await hold(reply_text)
             conversation_log("Reply.", reply_text, written_by="model" if from_model else "code",
                              buttons=[a.label for a in outgoing.actions] if outgoing.actions else None)
-            if late:
-                reply_text = f"*(You sent this while I was offline: {discord.utils.format_dt(message.created_at, 't')}.)*\n{reply_text}"
             reply_embed = _build_discord_embed(outgoing.embed) if outgoing.embed is not None else None
             reply_view = actions_view(outgoing.actions) if outgoing.actions else None      # Phase J1: buttons, if any
             followups = tuple(getattr(outgoing, "followups", ()))
@@ -624,8 +672,7 @@ class CoachKeyholderBot(discord.Client):
 
     async def _answer_via_gateway(self, message: discord.Message, incoming: IncomingMessage, reply, *, now, late: bool) -> None:
         text = reply.text if reply is not None else "Something went wrong handling that. It's been logged."
-        if late:
-            text = f"*(You sent this while I was offline: {discord.utils.format_dt(message.created_at, 't')}.)*\n{text}"
+        # Owner, 2026-12-12: no "(You sent this while I was offline)" any more: she answers as at the time it was sent, and it told them the system was down.
         embed = _build_discord_embed(reply.embed) if reply is not None and reply.embed is not None else None
         log_db = reply.log_db if reply is not None else None
         if log_db is not None:
@@ -636,6 +683,9 @@ class CoachKeyholderBot(discord.Client):
             conversation_log("In.", kept, late=late or None, **_picture_details(message, incoming.images))
         else:
             conversation_log("In, from someone who is not a wearer (or the handling failed); the text is not kept.", late=late or None)
+        if reply is not None and reply.held:                             # D189: answered with their next message
+            conversation_log("Held: answered together with the next message.")
+            return
         conversation_log("Reply.", text, written_by="model" if getattr(reply, "from_model", False) else "code",
                          buttons=[a.label for a in getattr(reply, "actions", ()) or ()] or None)
         actions = tuple(getattr(reply, "actions", ()) or ()) if reply is not None else ()
@@ -1119,7 +1169,6 @@ def main() -> None:
             token_day=lambda w=wiring: w.daily.get_expected_release_token_day() if getattr(w, "daily", None) is not None else None).answer       # D181
     from features.service import Features
     features = Features(core)                     # owner, 2026-11-16: per-wearer feature switches (`features`, `<feature> off|on`)
-    features.unavailable["chats"] = "That one is only for the other wearers so far."      # D188: not built for him until he says yes
     # Owner, 2026-11-25: `schedule`: his own end of the school day per weekday (schedule_settings/).
     from schedule_settings.service import ScheduleSettings
     _sched_cfg = window_config_from(config)
@@ -1767,7 +1816,9 @@ def main() -> None:
         if notice_user == config.owner_user_id:
             # D186 (owner, 2026-12-12): his respect rule; an insult to his keyholder waits for an apology, a second within 7 days gets lines.
             from protocol.respect import RespectRule
-            application_service.respect = RespectRule(core, user_id=notice_user, lines_on=line_service.enabled).before_model
+            _respect = RespectRule(core, user_id=notice_user, lines_on=line_service.enabled)
+            application_service.respect = _respect.before_model
+            application_service.respect_owed = _respect.owed                 # D188: she doesn't write first while he owes an apology
         if weekly_review is not None:
             weekly_review.lines_between = line_service.get_lines_between           # work queue Q4
             weekly_review.lines_owed = lambda u=notice_user: line_service.open_lines(u)
@@ -1911,11 +1962,27 @@ def main() -> None:
         logger.info("Claude commands are active: `cli claude run` queues them, the bot carries them out every 30 s.")
     except Exception:
         logger.exception("Claude commands could not be set up; NOT active.")
-    bot.notifications = notification_loop(
-        NotificationDispatcher(notification_queue, is_quiet=is_quiet, settle=SETTLE, label_for=_heading_for, deliver=_styled_delivery(
-            discord=discord_adapter, discord_id_for=message_routes.discord_id_for, router=bot.messaging_router,
-            typed=typed_actions if chat_ready else None, now=clock.now)),
-        clock)
+    owner_dispatcher = NotificationDispatcher(notification_queue, is_quiet=is_quiet, settle=SETTLE, label_for=_heading_for, deliver=_styled_delivery(
+        discord=discord_adapter, discord_id_for=message_routes.discord_id_for, router=bot.messaging_router,
+        typed=typed_actions if chat_ready else None, now=clock.now))
+    owner_dispatcher.voice = lambda n: application_service.in_her_words(n.user_id, n.text, clock.now())     # D190: notices in her words
+    if wiring.check_ins is not None:
+        wiring.check_ins.in_her_words = lambda text, now, u=wiring.check_ins.user_id: application_service.in_her_words(u, text, now, question=True)
+        # D188 for him too (owner, 2026-12-12: an improvement reaches everyone who benefits): she writes first once a day in his free time.
+        try:
+            from features.service import get_feature_on as _chats_on
+            from system.conversation_starter import ConversationStarter
+            from system.protocol_wiring import window_left_hours_for as _left
+            _him, _pw = wiring.check_ins.user_id, _left(core)
+            _owes = getattr(application_service, "respect_owed", None)
+            bot.conversation_starter_loop = ConversationStarter(
+                core, user_id=_him, window_config=quiet_config_from(config), write_first=lambda now: application_service.write_first(_him, now),
+                enabled=lambda: _chats_on(core, _him, "chats"),
+                paused=lambda now: (wiring.vacation is not None and wiring.vacation.is_paused(_him, now)) or _pw(now) is not None
+                or (_owes is not None and _owes())).loop(clock)
+        except Exception:
+            logger.exception("Writing first could not be set up for him; NOT active.")
+    bot.notifications = notification_loop(owner_dispatcher, clock)
     # Phase J2: the watch can produce confirmed Incidents, so the outbox must be drained continuously, not only at start.
     bot.penalty_barrier = wiring.penalty_barrier
     if any(x is not None for x in (wiring.rules_engine, wiring.supervision, wiring.release_task, wiring.check_ins, wiring.daily, peer.watch,

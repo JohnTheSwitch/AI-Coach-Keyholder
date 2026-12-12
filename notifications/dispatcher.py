@@ -42,6 +42,9 @@ class NotificationDispatcher:
         self._label_for = label_for
         self._merge = merge or settle is not None
         self._seen: dict[str, datetime] = {}      # notice id -> first pass that saw it due (memory only: a restart just starts over)
+        # D190 (owner, 2026-12-12): `(notice) -> text in the keyholder's own words, or None`. Routine notices only (conversation_engine/voice.py);
+        # a failure sends the original. Set by the wiring.
+        self.voice: Callable[[Notification], str | None] | None = None
 
     def _ready_users(self, due: list[tuple[str, str, bool]], now: datetime) -> set[str]:
         for nid, _user, _imm in due:
@@ -71,6 +74,8 @@ class NotificationDispatcher:
             if not users:
                 return 0
         claimed = await asyncio.to_thread(self._queue.claim_due, now, quiet=quiet, user_ids=users)
+        if self.voice is not None:
+            claimed = [await self._in_her_words(n) for n in claimed]
         groups = combine(claimed, label_for=self._label_for) if self._merge else [(n, [n]) for n in claimed]
         for sent, rows in groups:
             try:
@@ -86,6 +91,20 @@ class NotificationDispatcher:
             else:
                 logger.warning("A %s notice was not delivered (%s); retrying later.", sent.kind, result.value)
         return delivered
+
+
+    async def _in_her_words(self, notification: Notification) -> Notification:
+        from dataclasses import replace
+
+        from conversation_engine.voice import voiceable
+        if notification.embed is not None or not voiceable(notification.kind, notification.text):
+            return notification
+        try:
+            said = await asyncio.to_thread(self.voice, notification)
+        except Exception:
+            logger.exception("A %s notice could not be put into her words; the original goes.", notification.kind)
+            return notification
+        return replace(notification, text=said) if said else notification
 
 
 async def notification_loop(dispatcher: NotificationDispatcher, clock: Clock, *, interval_seconds: float = DEFAULT_INTERVAL_SECONDS,

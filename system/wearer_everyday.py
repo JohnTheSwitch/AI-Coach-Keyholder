@@ -37,6 +37,7 @@ from system.seal_check import wants_seal_check
 from system.wearer_rules import rule_answer, rule_question
 from system.wearer_intent import may_be_a_request
 from system.wearer_words import gym_from_words
+from obedience.naming import task_name
 from system.wearer_requests import (AloneWords, alone_from_words, hours_alone, safeword, says_back, never_again, says_done, says_no_time, says_session_done, says_unwell, explains, about_the_plan, says_not_alone, switch_request, wants_a_task, wants_to_stop,
                                     work_hours_from_words)
 
@@ -259,7 +260,10 @@ class Everyday:
         card = str(uuid4())
         self._meant = (card, label)
         decision("settings", "The wearer is asked whether a message meant a request.", label=label)
-        return OutgoingMessage(text=MEANT[label][0], actions=(ActionSpec(action_id=f"wearer:meant_yes:{card}", label="Yes", style="primary"),
+        question = MEANT[label][0]
+        if label == "TASK_DONE" and (named := task_name(self.obedience.open_task())) is not None:
+            question = f"{named[0].upper()}{named[1:]}: is it done?"          # D191: which task, in plain words
+        return OutgoingMessage(text=question, actions=(ActionSpec(action_id=f"wearer:meant_yes:{card}", label="Yes", style="primary"),
                                                              ActionSpec(action_id=f"wearer:meant_no:{card}", label="No")))
 
     def _possible(self, label: str, now: datetime) -> bool:
@@ -317,7 +321,8 @@ class Everyday:
             return UNWELL
         if self.obedience is not None and self._on("workouts") and says_no_time(text) and (offer := self.obedience.move_offer(now)) is not None:
             return offer
-        if self.obedience is not None and not self.photos() and says_done(text) and (task := self.obedience.open_task()) is not None:
+        if (self.obedience is not None and not self.photos() and (task := self.obedience.open_task()) is not None
+                and says_done(text, workout=str(task.get("catalog_key") or "").startswith("training:"))):
             return self.obedience.press(user_id=user_id, row_id=task["id"], action="done", now=now)
         if never_again(text) and (gone := self._never_again(now)) is not None:
             return gone

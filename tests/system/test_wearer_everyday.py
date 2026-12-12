@@ -182,8 +182,9 @@ class TestAsking:
         self.ready(day)
         for text in ("hi", "english", "male", "1"):                                        # onboarding
             day.e.say(text)
-        assert "1 = Yes, that's fine" in day.e.say("Thank you, Sir. Erotic tasks on")
-        day.e.say("1")
+        asked = day.e.say("Thank you, Sir. Erotic tasks on")
+        assert asked.endswith("Is that all right with you?") and "Answer with the number" not in asked      # D191: a yes-or-no has no list
+        day.e.say("1")                                                                     # the number still works
         assert day.rt.features.is_on(day.user, "erotic_tasks")
 
     def test_yes_and_more_in_one_message(self, day) -> None:
@@ -363,7 +364,7 @@ class TestShapedAroundThem:
         real = engine.generate_response
         monkeypatch.setattr(engine, "generate_response", lambda **kw: seen.update(kw) or real(**kw))
         said = day.e.say("By the way, I have a collar and I like it")
-        assert said.count("Do you want me to add a collar to your gear?") == 1 and "1 = Yes" in said and "2 = No" in said
+        assert said.count("Do you want me to add a collar to your gear?") == 1 and "Answer with the number" not in said
         assert "do not say it is done" in seen["extra_system_context"] and seen["remember_exchange"] is True
         assert "Added: collar" in day.e.say("1") and gear == {"collar"}
 
@@ -478,8 +479,8 @@ class TestAnyWording:
         for text in ("hi", "english", "male", "1"):
             day.e.say(text)
         asked = day.e.say("I was hoping the naughty part could begin")
-        assert "Do you want your erotic tasks to start?" in asked and "1 = Yes" in asked and not day.rt.features.is_on(day.user, "erotic_tasks")
-        assert "Good. Erotic tasks are on" in day.e.say("1") and day.rt.features.is_on(day.user, "erotic_tasks")
+        assert "Do you want your erotic tasks to start?" in asked and "1 = Yes" not in asked and not day.rt.features.is_on(day.user, "erotic_tasks")
+        assert "Good. Erotic tasks are on" in day.e.say("yeah") and day.rt.features.is_on(day.user, "erotic_tasks")      # any yes (D191)
         assert day.ask("I was hoping the naughty part could begin") is None                # already on: nothing to ask
 
     def test_a_no_a_doubt_and_a_failure(self, day) -> None:

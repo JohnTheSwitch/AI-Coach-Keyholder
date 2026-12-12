@@ -333,3 +333,16 @@ doing?" / "jak mi to jde?" deterministically, after the lock-status check and be
 completed in the last 7 days) and vacation; for the OWNER only (`ApplicationService(owner_user_id=...)`, set by the bot from
 `OWNER_USER_ID`) also the community photo reviews of the last 7 days, the rejections still waiting for the keyholder's decision and
 whether a penalty window runs. The Trust score is never shown and the module reads no Trust state (tested).
+
+## Several messages, one answer (D189)
+
+A transport sets `application.models.more_follows` while it hands on a message that has another one from the same person right behind it (a Discord DM
+waits until they have stopped writing; a Chaster poll and a catch-up know their batch). Code answers each message as before; a message that would go to the
+model is held (`OutgoingMessage.held`, nothing is sent) and the model answers it together with the next one. When the last one of a batch is answered by code,
+the talk before it gets the model's answer as one more message. A safeword or the respect rule's silence drops what waited.
+
+## Her words (D190)
+
+`ApplicationService.in_her_words(user_id, text, now, question=False)` puts a text that code wrote into the keyholder's own words with the conversation model,
+or returns None. The notification dispatcher uses it for routine notices and `CheckInService` for every regular check-in question; the rules for what may
+be rewritten and what a rewrite must keep are in `conversation_engine/voice.py`.

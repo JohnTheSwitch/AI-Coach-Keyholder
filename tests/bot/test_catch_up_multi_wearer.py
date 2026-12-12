@@ -41,7 +41,7 @@ def test_the_owners_missed_messages_are_handled_once_at_the_time_they_were_sent(
     run(bot._replay_missed_dms())
     run(bot._replay_missed_dms())                                                          # a reconnect never answers it again
     assert [(i.images, i.received_at) for i in seen] == [((b"png",), NOW - timedelta(hours=8))]
-    assert "while I was offline" in missed.channel.send.await_args.args[0] and not empty.channel.send.called
+    assert "while I was offline" not in missed.channel.send.await_args.args[0] and not empty.channel.send.called
 
 
 def test_each_wearer_is_caught_up_from_their_own_last_message(g) -> None:  # noqa: F811
@@ -56,7 +56,7 @@ def test_each_wearer_is_caught_up_from_their_own_last_message(g) -> None:  # noq
     missed = _sent_at(message("2000002", "help", mid=20), NOW - timedelta(hours=2))
     histories["2000002"] = [missed]
     run(bot._replay_missed_dms())
-    assert "while I was offline" in missed.channel.send.await_args.args[0]
+    assert "while I was offline" not in missed.channel.send.await_args.args[0]
     logged = TestBotWiring()._logged
     assert "help" in logged(g.supervisor.runtimes[tenant.id].core) and "help" not in logged(g.w.main)
 

@@ -12,3 +12,8 @@ A button on a queued card must match a pattern in `bot/action_buttons.REGISTERED
 
 Notices that wait for the end of quiet hours are marked (`held_since`, `get_held_keys`), so a deadline that belongs to one starts on delivery (owner, 2026-11-30). Since D174 the dispatcher
 marks them also in a pass with nothing to send (`NotificationQueue.mark_held`).
+
+## Her words (D190)
+
+`NotificationDispatcher.voice`, set by the wiring, puts a routine notice into the keyholder's own words before it is combined and sent
+(`conversation_engine/voice.py` decides which and checks the result). A failure or a rewrite that loses a fact sends the original. The log shows what was sent.

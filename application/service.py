@@ -22,6 +22,7 @@ from uuid import uuid4
 
 import functools
 import logging
+import threading
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -39,7 +40,7 @@ from advanced_mode.models import (
     is_lowering,
 )
 from advanced_mode.repository import AdvancedMode, AdvancedModeAdministration
-from application.models import ActionSpec, EmbedField, EmbedSpec, IncomingMessage, OutgoingMessage
+from application.models import ActionSpec, EmbedField, EmbedSpec, IncomingMessage, OutgoingMessage, more_follows
 from application.onboarding_service import OnboardingService
 from application.router import CommandRouter, RequestContext
 from conversation_engine.engine import ConversationEngine
@@ -69,6 +70,7 @@ from chaster.token_manager import (
 )
 from goal_management.repository import GoalManager
 from infrastructure.database import Database as CoreDatabase
+from infrastructure.decision_log import decision
 from infrastructure.pass_errors import log_fallback
 from iron_contract.vacation import MAX_LEAD_DAYS as VACATION_MAX_LEAD_DAYS
 from iron_contract.vacation import MAX_VACATION_DAYS as VACATION_MAX_DAYS
@@ -114,11 +116,23 @@ def requires_unlocked(*, always: bool = False):
     return wrap
 
 
+def _joined(parts) -> str | None:
+    """D189: the notes of several messages, each once, in order; None when there are none."""
+    out = []
+    for part in parts:
+        for note in (part or "").split("\n\n"):
+            if note.strip() and note not in out:
+                out.append(note)
+    return "\n\n".join(out) or None
+
+
 OPENER_CUE = "(No new message from the user. You are writing to them first.)"
 OPENER_NOTE = ("You are writing to the user first, unprompted, because you like hearing from them. One or two short sentences: pick up the most recent concrete thing they "
                "told you about their life (plans, family, work, something they made or did; in the notes or the conversation above) and ask one question about it, "
                "the way a friend would; a workout or a task only if they told you nothing else. No task, "
                "no deadline, no photo, nothing about the release or the timer, no reminder of a duty, and no stock greeting like \"Hey there\".")
+_HELD_LOCK = threading.Lock()
+HELD_FOR = timedelta(minutes=10)                # D189: a message held longer than this (a transport failed half-way) is not answered
 OPENED_FOR = timedelta(hours=12)                # D188: how long the keyholder's first message is still what their next one may answer
 CODE_SAID_FOR = timedelta(minutes=10)          # D179: how long a fixed reply is still what the next message reacts to
 CHECK_IN_RECEIVED_WITHOUT_MODEL = "Got your check-in answer, it's recorded. I can't say more right now; give me a minute and talk to me again."
@@ -286,6 +300,7 @@ class ApplicationService:
         self.chaster_lock_client = ChasterLockClient()
 
         self.router = CommandRouter()
+        self._held: dict[str, list[tuple[str, str | None, bool, datetime]]] = {}   # D189: user -> messages answered with the next one
         self._opened: dict[str, tuple[str, datetime]] = {}                    # D188: user -> (the keyholder's first message, when)
         self._code_said: dict[str, tuple[str, datetime] | None] = {}        # D179: user -> (the last reply, when), when code wrote it
         self._register_commands()
@@ -330,9 +345,41 @@ class ApplicationService:
         """D179 (live, 2026-12-11): the model never sees what code answered, so "What?" right after a fixed reply was answered as if it had never been sent. A short
         plain one is remembered for the next message only; cards, buttons and lock data are not."""
         reply = self._reply_for(user, incoming)
+        if not reply.held and not more_follows.get() and self.__dict__.get("_held"):
+            reply = self._answer_held(user, reply, incoming.received_at)       # D189: the messages before this one, answered by the model
         plain = not reply.from_model and reply.embed is None and not reply.actions and 0 < len(reply.text) <= 300
         self._code_said[user.id] = (reply.text, incoming.received_at) if plain else None
         return reply
+
+    def in_her_words(self, user_id: str, text: str, now: datetime, *, question: bool = False) -> str | None:
+        """D190 (owner, 2026-12-12: automated messages "should have a touch from the bot"): `text`, which code wrote, in the keyholder's own words, or None
+        (the caller sends the original). A notice keeps every fact (conversation_engine/voice.py); a check-in question stays a question. Nothing of it enters
+        the working memory. Never raises."""
+        from application.reply_guard import reveals_internals
+        from conversation_engine.structured_output import hints_at_release
+        from conversation_engine.voice import NOTICE_NOTE, QUESTION_NOTE, keeps_the_facts, keeps_the_question
+        if self._conversation_engine is None or not isinstance(text, str) or not text.strip():
+            return None
+        try:
+            preferences, created = self.onboarding_service.get_or_create_preferences(user_id, now=now)
+            if created or not self.onboarding_service.is_complete(preferences) or preferences.identity_id is None:
+                return None
+            cue = f"(No new message from the user. {'Your check-in question' if question else 'The message to say in your own words'}:)\n\n{text}"
+            response = self._conversation_engine.generate_response(subject_key=user_id, current_user_message=cue, language="en",
+                                                                   identity_id=preferences.identity_id, now=now,
+                                                                   extra_system_context=QUESTION_NOTE if question else NOTICE_NOTE,
+                                                                   remember_exchange=False)
+        except Exception:
+            logger.exception("A message could not be put into the keyholder's words; the original goes.")
+            return None
+        said = (response.text or "").strip().strip('"').strip()
+        if (not said or said == render_fallback(FallbackReason.GENERATION_UNAVAILABLE).text or reveals_internals(said)
+                or (hints_at_release(said) and not hints_at_release(text))):
+            return None
+        if not (keeps_the_question(text, said) if question else keeps_the_facts(text, said)):
+            decision("voice", "Her words did not keep the facts; the original goes.", question=question)
+            return None
+        return said
 
     def write_first(self, user_id: str, now: datetime) -> str | None:
         """D188 (system/conversation_starter.py): the keyholder's first message of a conversation, written by the model with the usual guardrails, or None.
@@ -422,6 +469,7 @@ class ApplicationService:
             if self.stop_word is not None:
                 stopped = self._asked(self.stop_word, user.id, incoming)
                 if stopped is not None:
+                    self._take_held(user.id)                            # D189: nothing that waited is answered after a safeword
                     return stopped
             vacation = self._vacation_schedule(incoming.text, context)
             if vacation is not None:
@@ -613,6 +661,7 @@ class ApplicationService:
                 except Exception:
                     logger.exception("The respect rule failed; the message is handled normally.")
                 if respect is not None and respect.reply is not None:
+                    self._take_held(user.id)                            # D189: what waited is not answered during the silence either
                     return OutgoingMessage(text=respect.reply)
 
             kept = self._asked(self.noticed, user.id, incoming) if self.noticed is not None else None     # before the model, so it knows it too
@@ -632,6 +681,22 @@ class ApplicationService:
                 chat_context = unseen if chat_context is None else f"{chat_context}\n\n{unseen}"
             if respect is not None and respect.note is not None:
                 chat_context = respect.note if chat_context is None else f"{chat_context}\n\n{respect.note}"
+            if more_follows.get() and not (kept is not None and kept.actions) and not incoming.images:
+                self._hold(user.id, incoming.text, chat_context, check_in_reply, incoming.received_at)
+                return OutgoingMessage(text="", held=True)
+            earlier = self._take_held(user.id)
+            if earlier:                                                  # D189: their quick messages get one answer
+                incoming = replace(incoming, text="\n\n".join([e[0] for e in earlier] + [incoming.text]))
+                chat_context = _joined([e[1] for e in earlier] + [chat_context])
+                check_in_reply = check_in_reply or any(e[2] for e in earlier)
+            return self._converse(user, preferences, incoming, chat_context, check_in_reply, kept)
+        except Exception:
+            logger.exception("ApplicationService.handle_message failed for channel=%r", incoming.channel)
+            return OutgoingMessage(text="Something went wrong handling that. It's been logged.")
+
+    def _converse(self, user, preferences, incoming: IncomingMessage, chat_context: str | None, check_in_reply: bool, kept) -> OutgoingMessage:
+        """The model's reply to `incoming` (D189: one or several messages in one text). Never raises."""
+        try:
             confession = self._is_confession(incoming.text)
             if confession:
                 chat_context = CONFESSION_NOTE if chat_context is None else f"{chat_context}\n\n{CONFESSION_NOTE}"
@@ -666,8 +731,37 @@ class ApplicationService:
             # Only the model's own words are restored after a restart; a fallback text is not the model speaking.
             return replace(reply, from_model=getattr(response.response_category, "value", None) != "error_fallback")
         except Exception:
-            logger.exception("ApplicationService.handle_message failed for channel=%r", incoming.channel)
+            logger.exception("The model's reply failed.")
             return OutgoingMessage(text="Something went wrong handling that. It's been logged.")
+
+    def _hold(self, user_id: str, text: str, chat_context: str | None, check_in_reply: bool, at: datetime) -> None:
+        with _HELD_LOCK:
+            self.__dict__.setdefault("_held", {}).setdefault(user_id, []).append((text, chat_context, bool(check_in_reply), at))
+
+    def _take_held(self, user_id: str) -> list[tuple[str, str | None, bool, datetime]]:
+        """D189: what this user wrote that waits for an answer, oldest first; anything older than HELD_FOR is dropped (a transport that failed half-way)."""
+        with _HELD_LOCK:
+            held = self.__dict__.setdefault("_held", {}).pop(user_id, [])
+        if not held:
+            return []
+        newest = held[-1][3]
+        return [h for h in held if newest - h[3] <= HELD_FOR]
+
+    def _answer_held(self, user, reply: OutgoingMessage, now: datetime) -> OutgoingMessage:
+        """D189: their last message of a batch was answered by code, so the ones before it get the model's answer now, as one more message."""
+        earlier = self._take_held(user.id)
+        if not earlier:
+            return reply
+        try:
+            preferences, _created = self.onboarding_service.get_or_create_preferences(user.id, now=now)
+            incoming = IncomingMessage(channel="held", external_user_id=user.id, text="\n\n".join(e[0] for e in earlier), received_at=earlier[-1][3])
+            answer = self._converse(user, preferences, incoming, _joined([e[1] for e in earlier]), any(e[2] for e in earlier), None)
+        except Exception:
+            logger.exception("Messages that waited for an answer could not be answered.")
+            return reply
+        if not (answer.text or "").strip():
+            return reply
+        return replace(reply, followups=tuple(reply.followups) + (answer,))
 
     def _asked(self, hook, user_id: str, incoming: IncomingMessage) -> OutgoingMessage | None:
         """One of the D161 hooks; a failure only means the message is handled normally."""

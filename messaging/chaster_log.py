@@ -36,4 +36,5 @@ def log_chaster_exchange(db, *, now: datetime, text: str, reply: str | None, con
         logger.exception("A Chaster exchange could not be logged; the reply went out anyway.")
     # D155 (2026-12-10): the texts too, as the first paragraph always said; before, only "a message came" was written. Never raises.
     conversation_log("In (Chaster).", kept)
-    conversation_log("Reply (Chaster)." if reply else "No reply (Chaster).", reply)
+    from application.models import more_follows
+    conversation_log("Reply (Chaster)." if reply else "Held (Chaster): answered together with the next message." if more_follows.get() else "No reply (Chaster).", reply)

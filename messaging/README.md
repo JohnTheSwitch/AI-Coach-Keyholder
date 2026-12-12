@@ -107,3 +107,9 @@ half full. Two messages of the same second were shown in the wrong order.
 
 Owner, 2026-12-11: another wearer is never told that something broke. `no_faults.without_fault` turns a failure reply into an ordinary sentence for them; the error stays in the log.
 A notice after a repair says only what is so now. What concerns their lock, health or consent is still said where it happens.
+
+## Yes or no over Chaster (D191)
+
+A message with exactly two options, one of them a "no" ("No", "Not alone"), goes without the numbered list: any yes or no answers it ("yeah", "not yet",
+"yes sir"), and the numbers still work. Three or more options keep the list. Messages sent while the bot was off are answered without a note (D189); a lock
+is still never opened late.

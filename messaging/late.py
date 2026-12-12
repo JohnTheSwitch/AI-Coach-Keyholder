@@ -15,8 +15,8 @@ from messaging.models import UnifiedMessage
 __all__ = ["LATE_AFTER", "moment_of", "too_late_to_open", "NOT_OPENED", "SENT_OFFLINE"]
 
 LATE_AFTER = timedelta(minutes=5)          # a poll round takes about a minute, an answer in front of it a little longer
-SENT_OFFLINE = "(You sent this while I was offline.)"
-NOT_OPENED = "You asked for this while I was offline, so nothing was opened. If you still need it, just tell me again."
+SENT_OFFLINE = "(You sent this while I was offline.)"   # no longer sent (owner, 2026-12-12); kept for older tests' imports
+NOT_OPENED = "You asked for this a while ago, so I didn't open anything. If you still need it, tell me again."
 _STILL_RIGHT = ("exemption:end:", "exemption:hcancel:")      # "I'm back" and "No, leave it"
 
 

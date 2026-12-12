@@ -11,6 +11,7 @@ OutgoingMessage.text back into whatever it sends.
 from __future__ import annotations
 
 import uuid
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -95,6 +96,13 @@ class OutgoingMessage:
     actions: tuple[ActionSpec, ...] = ()            # Phase J1: buttons (channel-agnostic), only for flows that register a handler
     from_model: bool = False                         # 2026-11-13: the conversation model wrote this reply (stored, so a restart restores only those)
     followups: tuple["OutgoingMessage", ...] = ()     # owner, 2026-11-14: further messages sent right after this one, each with its own buttons
+    held: bool = False                               # D189: answered together with their next message; nothing is sent for this one
+
+
+# D189 (owner, 2026-12-12: "does the bot every single time answer exactly the number of messages it received?"): set by a transport while it hands on
+# a message that has another one from the same person right behind it. The model's reply then waits and answers them together; code still answers each
+# at once. asyncio.to_thread carries it into the worker thread.
+more_follows: ContextVar[bool] = ContextVar("more_follows", default=False)
 
 
 @dataclass(kw_only=True)

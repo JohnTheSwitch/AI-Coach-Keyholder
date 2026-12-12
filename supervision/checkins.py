@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Callable, Protocol
 
 from infrastructure.database import Database as CoreDatabase
-from infrastructure.decision_log import decision
+from infrastructure.decision_log import conversation_log, decision
 from infrastructure.database import Transaction, apply_transition
 from infrastructure.outbox import DomainEvent, write_event
 from infrastructure.time_format import iso as _iso
@@ -223,6 +223,8 @@ class CheckInService:
         # Phase J3: `prompt_suffix(now)`, set by the composition when the coach is on: today's commitment and the invitation to make the next one. Scheduled
         # check-ins only; the release check-in keeps the owner's wording. A failure leaves the plain question.
         self.prompt_suffix: Callable[[datetime], str] | None = None
+        # D190 (owner, 2026-12-12: check-ins "should have a touch from the bot"): `(question, now) -> the question in her own words, or None`.
+        self.in_her_words: Callable[[str, datetime], str | None] | None = None
         # Photo check-ins (owner, 2026-11-13; supervision/photo_check_ins.py): `photo_times(now)` returns the submission times of the wearer's
         # verification pictures, or None when they cannot be read. Without it, or without the wearer's consent, there are none.
         self.photo_times: Callable[[datetime], list[datetime] | None] | None = None
@@ -474,7 +476,7 @@ class CheckInService:
             if prompt is None:                  # level 4 now: nothing to ask
                 self._cas(row["id"], ("scheduled",), "skipped", now)
                 continue
-            prompt = with_addition(prompt, self._suffix(now))
+            prompt = self._her_words(with_addition(prompt, self._suffix(now)), now)
             if not self._cas(row["id"], ("scheduled",), "sending", now, prompt_text=prompt, event="check_in.prompt_due"):
                 continue
             awaiting = True
@@ -483,6 +485,7 @@ class CheckInService:
             except Exception:
                 logger.exception("Check-in delivery raised; outcome unknown.")
                 outcome = SendOutcome.UNKNOWN
+            conversation_log("Sent.", prompt, kind="check_in_question", outcome=outcome.value)   # live, 2026-12-12: the question was not in the log
             decision("check_ins", f"Check-in sent: {outcome.value}.", check_in_id=row["id"], level=int(level),
                      answer_by=_iso(now + self._response_timeout()) if outcome is SendOutcome.DELIVERED else None)
             if outcome is SendOutcome.DELIVERED:
@@ -804,6 +807,16 @@ class CheckInService:
             if self._cas(row["id"], ("sent",), "missed", now, event="check_in.missed", payload={"streak": streak}):
                 decision("check_ins", "Photo check-in missed: no verification picture by the deadline.", check_in_id=row["id"], streak=streak)
                 self._photo_checked.pop(row["id"], None)
+
+    def _her_words(self, prompt: str, now: datetime) -> str:
+        if self.in_her_words is None:
+            return prompt
+        try:
+            said = self.in_her_words(prompt, now)
+        except Exception:
+            logger.exception("The check-in question could not be put into her words; the fixed one goes.")
+            return prompt
+        return said or prompt
 
     def _suffix(self, now: datetime) -> str:
         if self.prompt_suffix is None:

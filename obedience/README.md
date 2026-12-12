@@ -256,3 +256,8 @@ The same switch turns off spot checks, the relock picture and recovery chores, a
 
 `Ports.task_time` (another wearer): the moments a daily erotic task may come, from `schedule alone`. `replan_today` moves a task that is only planned when
 those hours change; `stop_today` ends the open ones after a safeword, with no consequence. None (the owner): free time, as before.
+
+## Naming a task (D191)
+
+`naming.task_name(row)` says a task in a few plain words ("your Lower body A workout"). The reply to a task asked for while one is out names it with its
+deadline, the question "is that what you mean?" names it, and a training session done on the wearer's word is named and asks what they managed.

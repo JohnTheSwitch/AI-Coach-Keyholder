@@ -45,6 +45,7 @@ from infrastructure.outbox import DomainEvent, write_event
 from infrastructure.time_format import iso as _iso
 from infrastructure.time_format import parse_iso as _parse_iso
 from notifications.queue import enqueue_in_transaction
+from obedience.naming import task_name
 
 from infrastructure.pass_errors import log_pass_failure
 
@@ -1769,6 +1770,9 @@ class ObedienceTasks:
         if row is None:
             return "There's no task for you today."
         if row["status"] != "planned" or _parse_iso(row["planned_at"]) <= now:
+            if row["status"] == "assigned" and (named := task_name(row)) is not None:     # D191 (live, 2026-12-11: they didn't know the workout was it)
+                due = f", due by {self._ports.local_clock(_parse_iso(row['deadline']))}" if row.get("deadline") else ""
+                return f"Today's task is already out: {named}{due}."
             return "Today's task is already out." if row["status"] in ("planned", "asking", "assigned") else "You've had today's task."
         soon = now + timedelta(seconds=1)
 
@@ -1995,6 +1999,9 @@ class ObedienceTasks:
         Returns (1 when it was decided now, what he is told)."""
         own = not row["catalog_key"].startswith(("training:", "board:", "kneel:"))
         surprise, text = None, "Good. Your task counts as done."
+        if row["catalog_key"].startswith("training:") and (named := task_name(row)) is not None:      # D191: which one, and what they managed
+            text = (f"Good. {named[0].upper()}{named[1:]} counts as done. How did it go? Tell me what you managed, the way you'd say it "
+                    "(\"Goblet squat 20 lb 12, 12, 10\"), and I keep track.")
         if own and row.get("slot") == 1:
             surprise, text = EXTRA_REWARD, f"Good. Your extra task counts as done: +{EXTRA_REWARD} toward your next token."
         elif own and self._rng.random() < SURPRISE_SHARE:

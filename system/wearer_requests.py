@@ -61,19 +61,32 @@ _DONE_WORD = r"(?:done|finished|completed|complete)"
 _TASK_WORD = r"(?:(?:my|the|your|today's|this|that) )?(?:(?:erotic|daily|obedience) )?task"
 _DONE_TAIL = (r"(?: (?:you (?:gave|set|sent|ordered) me|you asked (?:me )?for|for you|for today|today|already|as (?:ordered|told|instructed|you (?:said|asked|ordered))|"
               r"like you (?:said|asked|told me(?: to)?)))*")
-_DONE = re.compile(rf"(?:all |it's |it is |i'm |i am |that's |that is )?(?:all )?{_DONE_WORD}(?: with (?:it|{_TASK_WORD}))?(?: (?:it|{_TASK_WORD}))?"
-                   rf"|{_TASK_WORD}(?: is|'s| has been| was)? (?:now |all )?{_DONE_WORD}"
-                   rf"|i(?:'ve| have)? (?:just |now |already )*(?:did|done|finished|completed) (?:it|everything|{_TASK_WORD}|(?:just |exactly )?(?:what|as) you (?:asked|told me|ordered|said|wanted)(?: me)?(?: to(?: do)?)?)" + _DONE_TAIL)
+# D191 (live, 2026-12-11: a plain "done with my workout" on a training day got a numbered "Have you done your task?"): a workout's own words, when the task out is one.
+_WORKOUT_WORD = (r"(?:(?:my|the|your|today's|this|that) )?(?:(?:lower|upper)[ -]body (?:\w+ )?|leg |legs |full |short )?"
+                 r"(?:workout|work-?out|exercises?|training(?: session)?|session|leg day|lower body \w|upper body)")
+
+
+def _done_pattern(task: str) -> re.Pattern:
+    return re.compile(rf"(?:all |it's |it is |i'm |i am |that's |that is )?(?:all )?{_DONE_WORD}(?: with (?:it|{task}))?(?: (?:it|{task}))?"
+                      rf"|{task}(?: is|'s| has been| was)? (?:now |all )?{_DONE_WORD}"
+                      rf"|i(?:'ve| have)? (?:just |now |already )*(?:did|done|finished|completed) (?:it|everything|{task}|(?:just |exactly )?(?:what|as) you (?:asked|told me|ordered|said|wanted)(?: me)?(?: to(?: do)?)?)" + _DONE_TAIL)
+
+
+_DONE = _done_pattern(_TASK_WORD)
+_DONE_WORKOUT = _done_pattern(rf"(?:{_TASK_WORD}|{_WORKOUT_WORD})")
 _DONE_IN_PASSING = re.compile(rf"(?:all )?{_DONE_WORD}|.*\btask\b.*|.*\byou (?:asked|told me|ordered|said|wanted)\b.*")
+_DONE_IN_PASSING_WORKOUT = re.compile(rf"(?:all )?{_DONE_WORD}|.*\b(?:task|workout|work-?out|exercises?|training|session|leg day)\b.*|.*\byou (?:asked|told me|ordered|said|wanted)\b.*")
 
 
-def says_done(text: str) -> bool:
+def says_done(text: str, *, workout: bool = False) -> bool:
     """The message says that the task is done ("Done, Sir", "I've finished my task, it was great"). Only meant while a task is out. Beside other
-    words it has to name the task or stand alone as "Done": "I'm done, I need a coffee" is talk."""
-    if _whole(_DONE, text):
+    words it has to name the task or stand alone as "Done": "I'm done, I need a coffee" is talk. `workout`: the task out is a training session, so
+    "I'm done with my workout" names it too (D191)."""
+    done, passing = (_DONE_WORKOUT, _DONE_IN_PASSING_WORKOUT) if workout else (_DONE, _DONE_IN_PASSING)
+    if _whole(done, text):
         return True
     said = _clauses(text)
-    return any(_DONE.fullmatch(part) is not None and _DONE_IN_PASSING.fullmatch(part) is not None for part in said)
+    return any(done.fullmatch(part) is not None and passing.fullmatch(part) is not None for part in said)
 
 
 # ---------------------------------------------------------------- hurt, ill, no time, and what happened (D174)

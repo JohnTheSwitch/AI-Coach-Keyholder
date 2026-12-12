@@ -671,3 +671,20 @@ class TestOwnHours:
             if row["status"] == "scheduled" and row["kind"] is None and row["slot_index"] < 90:
                 due = datetime.fromisoformat(row["due_at"].replace("Z", "+00:00")).astimezone(PRAGUE)
                 assert (17, 0) <= (due.hour, due.minute) < (19, 0), row
+class TestHerWords:
+    """D190 (owner, 2026-12-12): the check-in question in her own words; the judge sees what was asked, and the log has it."""
+
+    def test_her_question_goes_and_is_stored(self, tmp_path) -> None:
+        e = Env(tmp_path)
+        e.svc.in_her_words = lambda text, now: "So, how did the gardening go, and how's the cage?"
+        e.svc.tick(local(MON, 9, 0))
+        e.svc.tick(e.first_due())
+        assert e.sender.sent[-1][1] == "So, how did the gardening go, and how's the cage?"
+        assert any(r["prompt_text"] == "So, how did the gardening go, and how's the cage?" for r in e.rows())
+
+    def test_a_failure_sends_the_fixed_question(self, tmp_path) -> None:
+        e = Env(tmp_path)
+        e.svc.in_her_words = lambda text, now: (_ for _ in ()).throw(RuntimeError("model down"))
+        e.svc.tick(local(MON, 9, 0))
+        e.svc.tick(e.first_due())
+        assert e.sender.sent and e.sender.sent[-1][1] != "" and "gardening" not in e.sender.sent[-1][1]

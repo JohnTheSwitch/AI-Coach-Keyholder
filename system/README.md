@@ -231,7 +231,7 @@ picture and is told so.
 
 `conversation_starter.py` owns `conversation_starts` (migration 127). Once a day, in the wearer's free time while the bot runs, `ApplicationService.write_first`
 asks the model for one or two sentences that pick up something they told her, and it goes out as a `conversation` notification. Not when either side wrote in
-the last 3 hours, while a check-in waits for an answer, on a vacation, or within 45 minutes of quiet hours. Wired for other wearers only (their `chats` switch).
+the last 3 hours, while a check-in waits for an answer, on a vacation, or within 45 minutes of quiet hours. Every wearer, behind their `chats` switch; not in a Penalty Window, and for the owner not while he owes an apology (D186).
 
 `daily_evaluation.DailyEvaluationTask._look_again` (D187): the newest evaluated day is evaluated again when a check-in of it was excused afterwards and that was all
 that kept it from being clean; only without tokens and when nothing else changed the pool or the streak since.

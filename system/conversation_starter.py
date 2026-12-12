@@ -57,6 +57,18 @@ class ConversationStarter:
             return False
         return bool(apply_transition(self._core, write=lambda tx, _s: self._record(tx, day, text.strip(), now)))
 
+    async def loop(self, clock, *, interval_seconds: float = 120.0) -> None:
+        """The owner's install, which has no tenant cycle: a tick every two minutes."""
+        import asyncio
+        while True:
+            try:
+                await asyncio.to_thread(self.tick, clock.now())
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Writing first failed; it tries again later.")
+            await asyncio.sleep(interval_seconds)
+
     def target(self, day: date) -> datetime:
         """The first free moment of the day plus a random part of SPREAD, the same all day (drawn from the wearer and the date)."""
         offset = int(hashlib.sha256(f"{self._user}:{day.isoformat()}".encode()).hexdigest()[:8], 16) % int(SPREAD.total_seconds() // 60)

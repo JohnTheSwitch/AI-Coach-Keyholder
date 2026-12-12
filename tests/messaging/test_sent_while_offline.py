@@ -108,7 +108,7 @@ class TestOverChaster:
         seen, sent = self.spy(e), NOW + timedelta(hours=1)
         e.later(8)
         [reply] = self.send(e, "I cleaned the kitchen, Sir", at=sent)
-        assert reply.startswith(SENT_OFFLINE + "\n") and seen == [("I cleaned the kitchen, Sir", sent)]
+        assert SENT_OFFLINE not in reply and seen == [("I cleaned the kitchen, Sir", sent)]
         [reply] = self.send(e, "And the hall", at=NOW + timedelta(hours=8) - timedelta(minutes=1))
         assert SENT_OFFLINE not in reply and seen[-1] == ("And the hall", NOW + timedelta(hours=8))
 
@@ -126,7 +126,7 @@ class TestOverChaster:
         offer = lambda: TypedActions(e.runtime.core).offer(user, "Choose", (ActionSpec(action_id="exemption:p3:new", label="Open for 3 hours"),), NOW + timedelta(minutes=30))
         offer()
         e.later(8)
-        assert self.send(e, "1", at=NOW + timedelta(hours=1)) == [f"{SENT_OFFLINE}\n{NOT_OPENED}"] and pressed == [] == seen
+        assert self.send(e, "1", at=NOW + timedelta(hours=1)) == [NOT_OPENED] and pressed == [] == seen
         e.runtime.exemptions = SimpleNamespace(awaiting_reason=lambda u: True)
         assert NOT_OPENED in self.send(e, "I need to shower", at=NOW + timedelta(hours=2))[0] and seen == []
 
@@ -137,4 +137,4 @@ class TestOverChaster:
         e.runtime.obedience = SimpleNamespace(press=lambda **kw: pressed.append((kw["action"], kw["row_id"], kw["now"])) or "Good.")
         TypedActions(e.runtime.core).offer(user, "Choose", (ActionSpec(action_id="obedience:done:t1", label="Done"),), NOW + timedelta(minutes=30))
         e.later(8)
-        assert self.send(e, "Done", at=sent) == [f"{SENT_OFFLINE}\nGood."] and pressed == [("done", "t1", sent)]
+        assert self.send(e, "Done", at=sent) == ["Good."] and pressed == [("done", "t1", sent)]
