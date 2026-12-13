@@ -57,7 +57,7 @@ _QUESTIONS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("vacation", r"am i on( a)? vacation|do i have a vacation( planned)?|is my vacation (on|running)|mam dovolenou"),
         ("status", r"how long is left on my penalty( window)?|how long is my penalty( window)?|is there a penalty window|am i in a penalty window"
                    r"|do i have a penalty( window)?|whats my penalty( window)?( status)?"
-                   # D192 (live, 2026-12-12: "How long till the end of penalty window?" got the lock's status)
+                   # D192 (live, 2026-12-12: a question about when the Penalty Window ends got the lock's status)
                    r"|how long (till|until|to|before) (the )?(end of )?(my |the )?penalty( window)?( ends?| is over)?"
                    r"|when (does|will) (my |the )?penalty( window)? (end|be over|finish|stop)|when is (my |the )?penalty( window)? over"
                    r"|how (much|many hours?)( time| longer)?( is)?( left)? (on|in|of) (my |the )?penalty( window)?"

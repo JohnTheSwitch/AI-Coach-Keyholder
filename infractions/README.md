@@ -9,7 +9,7 @@ There is no second person to press a keyholder button: the Keyholder is the syst
 
 1. **Asked.** The wearer gets what was found, with **Explain** and **It was a health or safety need**, and twelve hours to answer.
 2. **Health and safety, by code.** The health button, or an answer that mentions a health need, pain, an injury or an emergency, clears it without any
-   model (3.9, 3.10). An Emergency Override, an approved exemption or a vacation overlapping the finding clears it at every step.
+   model (3.9, 3.10). An Emergency Override, an approved exemption or a vacation overlapping the finding clears it at every step. A missed task is the exception for an exemption: it clears it only when it was still running in the task's last hour, or the last two hours of a full workout (D195).
 3. **Judged by the model** (`judge.py`), against the detector's facts, not on trust: `explained` clears it; `unclear` gets one follow-up question, and
    still unclear clears it (2.12); `not_explained` decides it. An apology or admission is not a reason (live, 2026-11-10, the model took one for one):
    it decides it too, and `admitted` makes the confirmed Incident self-disclosed, which softens its Trust effect. "Already explained" is judged on
@@ -128,11 +128,17 @@ by the deadline and before counting, so an answer could wait on a model that was
 ## Coming while locked (owner, 2026-11-29: "Token and incident"; migration 103)
 
 Live: "I just made myself cum in the cage." got small talk and nothing else. Now `is_caged_orgasm_confession` (first person, done, never a
-question) puts a card under the reply while he is locked (not during an exemption, a hygiene or partner opening, or with no lock:
+question) puts a card under the reply while he is locked (not during a hygiene or partner opening, or with no lock:
 `system/self_report_wiring.py`). Only his "Yes, I did" decides: a `caged_orgasm` signal, self-disclosed, rule group `CAGED_ORGASM` (MINOR,
 not warning-only: a second within 30 days can open a Penalty Window; lines "I do not cum without my keyholder's permission."). When its
 incident is confirmed, `release_engine/caged.py` charges 1 token in that event's transaction, whatever the balance; a withdrawal gives it
 back. His message of 29 Nov 22:41 got the card once (`offer_tonight_once`).
+
+D196 (owner, 2026-12-13, yes): an exemption is for wearing, so coming while the cage is off for one (also once its time is over and before he
+relocks) counts the same; the card says so (`EXEMPTION_ORGASM_QUESTION`). A hygiene or partner opening and a release are unchanged
+(`opening_allows_coming`). The model gets `CAGED_CONFESSION_NOTE` only when coming counts at that moment, and each of several quick messages is
+read on its own. A card may carry a fixed cost (`token_cost`, migration 128): Claude's `caged-offer` offers one for an earlier message, with the
+cost the owner agreed to.
 
 ## Claude's review (owner, 2026-11-30)
 

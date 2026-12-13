@@ -948,3 +948,64 @@ class TestClaudeCommands:
         assert w.signals.count_by_claude(signal["id"], reason="The records show no outage.", now=NOW + timedelta(minutes=5))
         assert w.status() == [("hygiene_duration", "decided")]
         assert not w.signals.count_by_claude(signal["id"], reason="again", now=NOW + timedelta(minutes=6))
+
+
+class TestAnExemptionExcusesAMissedTaskOnlyInItsLastHour:
+    """D195 (owner, 2026-12-12, yes): an exemption that ended early in a missed task's window does not excuse it; one still running in its last
+    hour does. Other findings keep the overlap rule. Invented times."""
+
+    def _missed(self, w, ended_after: timedelta):
+        start = NOW - timedelta(hours=7)
+        with w.core.raw_connection() as conn:
+            conn.execute("INSERT INTO wear_exemptions (id, user_id, status, created_at, kind, hours, decided_at, expires_at, ended_at) "
+                         "VALUES ('x', ?, 'ended', ?, 'exemption', 24, ?, ?, ?)",
+                         (USER, iso(start - timedelta(hours=2)), iso(start - timedelta(hours=2)), iso(start + timedelta(hours=22)), iso(start + ended_after)))
+            conn.commit()
+        with w.core.transaction() as tx:
+            w.signals.raise_in_transaction(tx, user_id=USER, kind=SignalKind.OBEDIENCE_MISSED, subject_id="task-1", trust_domain=DOMAIN,
+                                           detail="Today's task failed.", wearer_text="Why?", now=NOW, facts="Task: a workout. Assigned; missed",
+                                           window=(start, NOW))
+        signal = w.q("SELECT id FROM infraction_signals")[0]
+        w.at = NOW + timedelta(hours=1)
+        w.dm.press(discord_user_id="42", action="explain", ident=signal["id"])
+        return w.signals.capture(USER, "I was out with friends.", NOW + timedelta(hours=1))
+
+    def test_an_exemption_that_ended_early_in_the_window_is_no_excuse(self, tmp_path) -> None:
+        w = World(tmp_path)
+        w.model.replies = [verdict("explained")]
+        reply = self._missed(w, timedelta(minutes=40))
+        assert "covered" not in reply.text and w.model.prompts != []
+        assert w.q("SELECT cleared_reason FROM infraction_signals")[0]["cleared_reason"] != "exemption"
+
+    def test_one_still_running_in_the_last_hour_excuses_it(self, tmp_path) -> None:
+        w = World(tmp_path)
+        reply = self._missed(w, timedelta(hours=6, minutes=30))
+        assert "without consequence" in reply.text and w.model.prompts == []
+        assert w.q("SELECT status, cleared_reason FROM infraction_signals") == [{"status": "cleared", "cleared_reason": "exemption"}]
+
+    def test_a_full_workout_gets_the_two_hours_it_takes(self, tmp_path) -> None:
+        """Owner, same day: "The longer ones take me about hour and a half"."""
+        from obedience.naming import time_needed
+        w = World(tmp_path)
+        w.signals.task_needs = lambda task_id: time_needed({"catalog_key": "training:legs_b"} if task_id == "task-1" else None)
+        reply = self._missed(w, timedelta(hours=5, minutes=30))          # it ended 90 minutes before the deadline
+        assert "without consequence" in reply.text and w.model.prompts == []
+        assert time_needed({"catalog_key": "training:upper_short"}) is None and time_needed({"catalog_key": "ask"}) is None
+
+    def test_a_short_task_keeps_the_hour(self, tmp_path) -> None:
+        w = World(tmp_path)
+        w.signals.task_needs = lambda task_id: None
+        w.model.replies = [verdict("explained")]
+        self._missed(w, timedelta(hours=5, minutes=30))
+        assert w.model.prompts != []
+
+    def test_other_findings_keep_the_overlap(self, tmp_path) -> None:
+        w = World(tmp_path)
+        with w.core.raw_connection() as conn:
+            conn.execute("INSERT INTO wear_exemptions (id, user_id, status, created_at, kind, hours, decided_at, expires_at, ended_at) "
+                         "VALUES ('x', ?, 'ended', ?, 'exemption', 24, ?, ?, ?)",
+                         (USER, iso(NOW - timedelta(hours=9)), iso(NOW - timedelta(hours=9)), iso(NOW + timedelta(hours=15)), iso(NOW - timedelta(hours=6))))
+            conn.commit()
+        start = NOW - timedelta(hours=7)
+        assert Excuses(w.core).reason(USER, start, NOW) == "exemption"
+        assert Excuses(w.core).reason(USER, start, NOW, exemption_from=NOW - timedelta(hours=1)) is None

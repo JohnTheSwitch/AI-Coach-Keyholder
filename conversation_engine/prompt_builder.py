@@ -135,7 +135,20 @@ def _render_lock_state(data: object) -> str:
 
 
 def _render_held_lock(data: object) -> str:
-    """Bug fix 2026-11-16: the keyholder's view of the user's own lock (provider-reported by Chaster)."""
+    """Bug fix 2026-11-16: the keyholder's view of the user's own lock (provider-reported by Chaster). D196: an opening for an exemption or a
+    hygiene break comes first, because Chaster still shows that lock as locked."""
+    opening = data.get("opening")
+    if opening:
+        what = "an approved exemption" if opening.get("kind") == "exemption" else "a hygiene break"
+        rule = (" Coming while the cage is off for an exemption counts like coming while locked: if he says he came, the app asks him to confirm it, "
+                "and you never decide what it costs." if opening.get("kind") == "exemption" else "")
+        if opening.get("overdue"):
+            return (f"Lock: the cage is OFF. It was opened for {what} whose time ended at {opening.get('until')}, and he has not relocked it yet: "
+                    "tell him to relock in Chaster now. His lock session still runs in Chaster; where anything here says he is locked, it means "
+                    f"that session. Never say the cage is on.{rule}")
+        return (f"Lock: the cage is OFF right now for {what}, until {opening.get('until')}. His lock session still runs in Chaster and shows as "
+                "locked there; where anything here says he is locked, it means that session. Never say the cage is on or that he is locked in "
+                f"it right now.{rule}")
     if data["status"] == "locked":
         frozen = " and frozen by the keyholder" if data.get("frozen") else ""
         return (f"Lock (provider-reported by Chaster, read as the keyholder): the user IS locked{frozen}. Never tell them they are not locked "

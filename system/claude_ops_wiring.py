@@ -27,7 +27,7 @@ def _day(value: str) -> date:
 
 
 def build_claude_ops(core, *, owner_user_id: str, obedience=None, signals=None, trust_manager=None, penalty_engine=None,
-                     honesty_domain: str = "honesty", exemptions=None, lines=None, health=None) -> ClaudeOps:
+                     honesty_domain: str = "honesty", exemptions=None, lines=None, health=None, routine_domain: str = "routine") -> ClaudeOps:
     handlers = {}
 
     if health is not None:
@@ -147,6 +147,35 @@ def build_claude_ops(core, *, owner_user_id: str, obedience=None, signals=None, 
                 raise CommandRefused("no undecided finding with that id")
             return f"finding {args['signal_id']} counts"
         handlers["finding-clear"], handlers["finding-count"] = finding_clear, finding_count
+
+        def caged_offer(args, reason, now):
+            """D196: the card for an earlier message, as a notification, with a fixed cost. Never twice for the same message."""
+            from infractions.signals import EXEMPTION_ORGASM_DETAIL, SignalKind, past_caged_question, self_report_buttons
+            from infrastructure.database import apply_transition
+            from infrastructure.time_format import iso
+            from notifications.queue import enqueue_in_transaction
+            try:
+                said = datetime.fromisoformat(str(args["said_at"]).strip())
+            except ValueError as exc:
+                raise CommandRefused(f"not a time: {exc}") from exc
+            statement, during, tokens = str(args["statement"]).strip(), str(args["during"]).strip(), str(args["tokens"]).strip()
+            if said.tzinfo is None or said > now or not statement or during not in ("locked", "exemption") or tokens not in ("1", "2"):
+                raise CommandRefused("needs a past said_at with its UTC offset, the statement, during locked|exemption and tokens 1|2")
+            with core.transaction() as tx:
+                if tx.fetch_one("SELECT 1 FROM infraction_signals WHERE user_id = ? AND kind = ? AND explanation_at = ?",
+                                (owner_user_id, SignalKind.CAGED_ORGASM.value, iso(said))):
+                    raise CommandRefused("that message already has its card")
+            signal_id = signals.offer_self_report(user_id=owner_user_id, statement=statement, trust_domain=routine_domain, now=now,
+                                                  kind=SignalKind.CAGED_ORGASM, said_at=said, token_cost=int(tokens),
+                                                  detail=EXEMPTION_ORGASM_DETAIL if during == "exemption" else None)
+            if not signal_id:
+                raise CommandRefused("not offered")
+            text = past_caged_question(said.strftime("%a %d %b at %H:%M").replace(" 0", " "), statement, exemption=during == "exemption", tokens=int(tokens))
+            apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(
+                tx, user_id=owner_user_id, kind="infraction", dedupe_key=f"caged:offer:{signal_id}", now=now, immediate=True,
+                text=text, actions=self_report_buttons(signal_id)))
+            return f"card {signal_id} offered ({tokens} token(s))"
+        handlers["caged-offer"] = caged_offer
 
     if trust_manager is not None:
         def incident_withdraw(args, reason, now):

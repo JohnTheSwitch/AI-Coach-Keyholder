@@ -50,6 +50,9 @@ COMMANDS: dict[str, Command] = {c.name: c for c in (
     Command("task-excuse", ("task_id", "outcome"), True, "Cancel an obedience task with no consequence; outcome: plans | health_or_safety | exemption."),
     Command("task-to-plans", ("date",), True, "A training/obedience task that failed as missed on that local date becomes 'I have plans'."),
     Command("finding-clear", ("signal_id",), True, "Close an open detector finding without consequence."),
+    # D196 (owner, 2026-12-13): something he wrote before a rule covered it gets the card, with the cost he agreed to. Only his Yes decides.
+    Command("caged-offer", ("said_at", "statement", "during", "tokens"), False,
+            "Offer the coming-while-locked card for a message he wrote earlier (said_at: ISO with offset; during: locked | exemption; tokens: 1 | 2)."),
     Command("finding-count", ("signal_id",), False, "An open detector finding counts (not explained); it becomes an incident after the usual delay."),
     Command("incident-withdraw", ("incident_id",), True, "Withdraw a confirmed incident (Trust, warning and lines go back)."),
     Command("training-makeup", ("date", "session", "origin"), False, "Put a make-up session on a local date (session e.g. legs_b, upper; origin: the missed day)."),

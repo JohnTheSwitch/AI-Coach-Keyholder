@@ -137,6 +137,18 @@ def set_partner_weekend(core: CoreDatabase, user_id: str, on: bool, now: datetim
     decision("exemptions", f"Free partner weekend turned {'on' if on else 'off'}.", user_id=user_id)
 
 
+def get_opening_for_context(core: CoreDatabase, user_id: str, now: datetime, clock_text: Callable[[datetime], str]) -> dict | None:
+    """D196 (live, 2026-12-12: during an exemption the model told him "you're still locked"; Chaster shows a lock opened for an exemption as
+    locked): the cage is off for an approved exemption or hygiene break, until when, and whether its time is already over. Read-only."""
+    with core.transaction() as tx:
+        row = tx.fetch_one("SELECT kind, expires_at FROM wear_exemptions WHERE user_id = ? AND status = 'approved' AND opened_at IS NOT NULL "
+                           "AND expires_at IS NOT NULL ORDER BY opened_at DESC LIMIT 1", (user_id,))
+    if row is None:
+        return None
+    until = parse_iso(row["expires_at"])
+    return {"kind": "exemption" if (row["kind"] or "exemption") == "exemption" else "hygiene", "until": clock_text(until), "overdue": now >= until}
+
+
 def get_partner_weekend(core: CoreDatabase, user_id: str) -> bool:
     """Read-only: whether the free partner weekend is on for this wearer."""
     with core.transaction() as tx:
@@ -1139,6 +1151,13 @@ class ExemptionService:
         with self._core.transaction() as tx:
             row = tx.fetch_one("SELECT id FROM wear_exemptions WHERE user_id = ? AND status = 'approved'", (user_id,))
         return None if row is None else row["id"]
+
+    def in_force_kind(self, user_id: str) -> str | None:
+        """D196: the kind of the approved exemption in force ('exemption', 'hygiene', 'hygiene_health'), or None. Until it is relocked, so an
+        overdue one is still in force."""
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT kind FROM wear_exemptions WHERE user_id = ? AND status = 'approved'", (user_id,))
+        return None if row is None else (row["kind"] or "exemption")
 
     # ------------------------------------------------------------------ internals
 

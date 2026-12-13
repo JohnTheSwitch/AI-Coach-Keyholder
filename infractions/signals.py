@@ -92,6 +92,8 @@ _COMMUNITY_EVIDENCE = IncidentEvidence(
     evidence_confidence=EvidenceConfidenceLevel.LOW, intentionality=IntentAssessment.UNCLEAR)
 
 
+TASK_EXCUSED_FOR = timedelta(hours=1)     # D195: an exemption must still run in a missed task's last hour to excuse it (unless `task_needs` says longer)
+
 class SignalKind(StrEnum):
     HYGIENE_DURATION = "hygiene_duration"
     HYGIENE_FREQUENCY = "hygiene_frequency"
@@ -191,6 +193,23 @@ _DISOWNED = "Okay, I misread you. Nothing is recorded."
 CAGED_ORGASM_DETAIL = "The wearer said they came while locked."
 CAGED_ORGASM_QUESTION = ("**Owning up?** Did you just tell me you came while locked? If you did, say so: it costs a token (two during a Penalty Window) and counts as an incident, "
                          "but it weighs less because you told me yourself.")
+# D196 (owner, 2026-12-13, yes): coming while the cage is off for an exemption counts like coming while locked; only the words differ.
+EXEMPTION_ORGASM_DETAIL = "The wearer said they came while their cage was off for an exemption."
+EXEMPTION_ORGASM_QUESTION = ("**Owning up?** Did you just tell me you came while your cage was off for an exemption? An exemption is for wearing, not for "
+                             "that, so it counts like coming while locked. If you did, say so: it costs a token (two during a Penalty Window) and counts "
+                             "as an incident, but it weighs less because you told me yourself.")
+_OWNED_CAGED_ONE = ("Thank you for owning it. In two hours it counts as an incident and costs one token, softened because you told me yourself. "
+                    "If I misread you, you can appeal once.")
+
+
+def past_caged_question(when: str, statement: str, *, exemption: bool, tokens: int) -> str:
+    """D196 (owner, 2026-12-13): the card for something the wearer wrote earlier (Claude's `caged-offer`), with its fixed cost."""
+    where = "while your cage was off for an exemption" if exemption else "while locked"
+    cost = "one token" if tokens == 1 else "two tokens"
+    return (f"**Owning up?** On {when} you wrote: \"{statement[:200]}\"\n\nDid you come {where}? If you did, say so: it costs {cost} and counts as an "
+            "incident, but it weighs less because you told me yourself.")
+
+
 _OWNED_CAGED = ("Thank you for owning it. In two hours it counts as an incident and costs a token (two during a Penalty Window), softened because you told me yourself. "
                 "If I misread you, you can appeal once.")
 
@@ -208,6 +227,12 @@ def get_reported_at_in_transaction(tx, incident_id: str) -> datetime | None:
     """Read-only, inside a consumer's transaction (owner, 2026-12-01): when the finding behind this incident was raised."""
     row = tx.fetch_one("SELECT created_at FROM infraction_signals WHERE incident_id = ?", (incident_id,))
     return parse_iso(row["created_at"]) if row is not None and row["created_at"] else None
+
+
+def get_token_cost_in_transaction(tx, incident_id: str) -> int | None:
+    """Read-only, inside a consumer's transaction (D196): the token cost fixed when the card was offered, or None for the usual rule."""
+    row = tx.fetch_one("SELECT token_cost FROM infraction_signals WHERE incident_id = ?", (incident_id,))
+    return int(row["token_cost"]) if row is not None and row["token_cost"] is not None else None
 
 
 def get_admitted_in_transaction(tx, incident_id: str) -> bool:
@@ -297,6 +322,7 @@ class InfractionSignals:
         # Owner, 2026-11-30: `records(start, end)` -> one sentence on what the bot saw then (Chaster reads, gaps); wired in system/.
         self.records: Callable[[datetime, datetime], str] | None = None
         self.local: Callable[[datetime], datetime] | None = None          # D175: their own clock, for the day an incident counted
+        self.task_needs: Callable[[str], timedelta | None] | None = None  # D195: how long a missed task (by its id) takes; None = TASK_EXCUSED_FOR
         # Owner, 2026-11-17: a release he never opened is no overrun. `stayed_locked(start, end)` reads the lock observations; only True clears.
         self._stayed_locked = stayed_locked
 
@@ -329,11 +355,12 @@ class InfractionSignals:
         return True
 
     def offer_self_report(self, *, user_id: str, statement: str, trust_domain: str, now: datetime,
-                          kind: SignalKind = SignalKind.SELF_REPORT_HYGIENE, said_at: datetime | None = None) -> str | None:
+                          kind: SignalKind = SignalKind.SELF_REPORT_HYGIENE, said_at: datetime | None = None, detail: str | None = None,
+                          token_cost: int | None = None) -> str | None:
         """Owner, 2026-11-12 (option A): the wearer's own words read as a confession. Nothing is decided yet: the returned id goes on a card, and only
         their "Yes" decides it. One open offer at a time; an offer nobody answers lapses without a trace (`advance`). `kind`: hygiene misuse, or
         (owner, 2026-11-29) coming while locked. `said_at`: when he said it, if earlier than now."""
-        detail = SELF_REPORT_DETAIL if kind is SignalKind.SELF_REPORT_HYGIENE else CAGED_ORGASM_DETAIL
+        detail = detail or (SELF_REPORT_DETAIL if kind is SignalKind.SELF_REPORT_HYGIENE else CAGED_ORGASM_DETAIL)
 
         def write(tx: Transaction, _s: object) -> str | None:
             existing = tx.fetch_one("SELECT id FROM infraction_signals WHERE user_id = ? AND kind = ? AND status = 'offered'",
@@ -343,9 +370,9 @@ class InfractionSignals:
             signal_id = str(uuid4())
             said = said_at or now
             tx.execute("INSERT INTO infraction_signals (id, user_id, kind, subject_id, trust_domain, detail, status, review_after, incident_id, created_at, "
-                       "facts, explanation, explanation_at) VALUES (?, ?, ?, ?, ?, ?, 'offered', ?, ?, ?, ?, ?, ?)",
+                       "facts, explanation, explanation_at, token_cost) VALUES (?, ?, ?, ?, ?, ?, 'offered', ?, ?, ?, ?, ?, ?, ?)",
                        (signal_id, user_id, kind.value, signal_id, trust_domain, detail, _iso(now + GRACE), str(uuid4()),
-                        _iso(now), f"Self-reported in the chat at {_iso(said)}.", (statement or "")[:2000], _iso(said)))
+                        _iso(now), f"Self-reported in the chat at {_iso(said)}.", (statement or "")[:2000], _iso(said), token_cost))
             return signal_id
 
         signal_id = apply_transition(self._core, write=write)
@@ -490,7 +517,8 @@ class InfractionSignals:
             return OutgoingMessage(text="This one is already settled.")
         caged = row["kind"] == SignalKind.CAGED_ORGASM.value
         decision("infractions", "The wearer confirmed owning up: it counts after the appeal time, as self-disclosed.", signal_id=row["id"], kind=row["kind"])
-        return OutgoingMessage(text=_OWNED_CAGED if caged else _OWNED, actions=(ActionSpec(action_id=f"infraction:appeal:{row['id']}", label="Appeal"),))
+        owned = (_OWNED_CAGED_ONE if row["token_cost"] == 1 else _OWNED_CAGED) if caged else _OWNED
+        return OutgoingMessage(text=owned, actions=(ActionSpec(action_id=f"infraction:appeal:{row['id']}", label="Appeal"),))
 
     def capture(self, user_id: str, text: str, now: datetime) -> OutgoingMessage | None:
         """The wearer's next message after Explain or Appeal is their answer, judged at once. None: this message is not an answer to anything."""
@@ -881,7 +909,19 @@ class InfractionSignals:
         else:
             return None
         # An overrun's own exemption is what was overrun: it cannot also excuse it.
-        return self._excuses.reason(signal.user_id, start, end, ignore_exemption=signal.subject_id if signal.kind is SignalKind.EXEMPTION_OVERRUN else None)
+        # D195 (owner, 2026-12-12): a missed task is excused by an exemption only when it still ran in the task's last hour.
+        # Owner, same day: "The longer ones take me about hour and a half", so a full workout gets the time it takes (`task_needs`).
+        last_hour = end - self._needs(signal.subject_id) if signal.kind is SignalKind.OBEDIENCE_MISSED else None
+        return self._excuses.reason(signal.user_id, start, end, ignore_exemption=signal.subject_id if signal.kind is SignalKind.EXEMPTION_OVERRUN else None,
+                                    exemption_from=last_hour)
+
+    def _needs(self, task_id: str) -> timedelta:
+        try:
+            needs = self.task_needs(task_id) if self.task_needs is not None else None
+        except Exception:
+            logger.exception("How long the task takes could not be read; the usual hour applies.")
+            needs = None
+        return max(needs, TASK_EXCUSED_FOR) if needs is not None else TASK_EXCUSED_FOR
 
     def _clear(self, signal_id: str, reason: str, now: datetime, *, note: str | None = None) -> bool:
         detail = note

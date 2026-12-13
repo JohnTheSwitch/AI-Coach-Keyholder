@@ -119,9 +119,11 @@ def build_consumer_registry(
         p = event.payload
         if p.get("new_confirmation") == "confirmed" and p.get("rule_group_id") == RULE_GROUP and release_user_id:
             # Owner, 2026-12-01: 2 tokens when a Penalty Window was already running when he owned up.
-            from infractions.signals import get_reported_at_in_transaction
+            from infractions.signals import get_reported_at_in_transaction, get_token_cost_in_transaction
             window = penalty_engine.get_active_or_frozen_penalty_window_in_transaction(tx)
-            cost = caged_cost(window.created_at if window is not None else None, get_reported_at_in_transaction(tx, p["incident_id"]))
+            # D196 (owner, 2026-12-13): a card offered with its own cost (Claude's `caged-offer`) keeps it.
+            cost = get_token_cost_in_transaction(tx, p["incident_id"]) or caged_cost(
+                window.created_at if window is not None else None, get_reported_at_in_transaction(tx, p["incident_id"]))
             charge_in_transaction(tx, user_id=release_user_id, incident_id=p["incident_id"], now=event.occurred_at, cost=cost)
 
     def on_caged_orgasm_withdrawn(tx, event) -> None:

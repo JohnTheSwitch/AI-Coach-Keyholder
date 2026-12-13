@@ -368,7 +368,9 @@ class TenantFactory:
         # D161: a wearer who joined over Chaster has no connection of their own: the status tool would only tell the model to send them to
         # `chaster connect`. The keyholder's view of their lock is in the context above instead.
         by_keyholder = bool(tenant.chaster_account_id) and not tenant.discord_id
-        providers = providers + (HeldLockContextProvider(get_latest=source.get_latest), ObedienceTodayContextProvider(read=todays_tasks))
+        from system.self_report_wiring import opening_reader
+        providers = providers + (HeldLockContextProvider(get_latest=source.get_latest, opening=opening_reader(cfg, core)),
+                                 ObedienceTodayContextProvider(read=todays_tasks))
         # D160: what they told the system about themselves and who gives the tasks (filled once the runtime below exists).
         from conversation_engine.context_providers.wearer_profile_provider import WearerProfileContextProvider
         about: dict = {}
@@ -435,13 +437,20 @@ class TenantFactory:
             # a self-report, with the same buttons; the model only adds its CONFESSION_NOTE tone).
             from system.self_report_wiring import make_self_reports
 
+            from system.self_report_wiring import opening_allows_coming
+
             def _released_now(now, rt=runtime, user=wearer.id):
+                ex = getattr(rt, "exemptions", None)                # D196: not while the cage is off for an exemption
+                return (ex is not None and opening_allows_coming(ex.in_force_kind(user))) or rt.wiring.known_unlocked(now)
+
+            def _exemption_open(now, rt=runtime, user=wearer.id):
                 ex = getattr(rt, "exemptions", None)
-                return (ex is not None and ex.in_force(user) is not None) or rt.wiring.known_unlocked(now)
+                return ex is not None and ex.in_force_kind(user) == "exemption"
 
             offer_self_report, confession_check = make_self_reports(
                 detectors.signals, hygiene_domain=cfg.hygiene_trust_domain or "hygiene",
-                routine_domain=getattr(cfg, "check_in_trust_domain", None) or "routine", released_now=_released_now)
+                routine_domain=getattr(cfg, "check_in_trust_domain", None) or "routine", released_now=_released_now,
+                exemption_open=_exemption_open)
             service.self_reports = offer_self_report
             service.confession_check = confession_check
         self._photo_check_ins(runtime, service, wiring, wearer.id, tokens, connections)

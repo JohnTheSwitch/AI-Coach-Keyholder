@@ -1027,7 +1027,8 @@ def main() -> None:
     context_providers = context_providers + (IronContractContextProvider(is_locked=wiring.iron_contract.locked_for_context),)
     if getattr(wiring, "held_lock", None) is not None:          # bug fix 2026-11-16: "You're not literally locked"
         from conversation_engine.context_providers.held_lock_provider import HeldLockContextProvider
-        context_providers = context_providers + (HeldLockContextProvider(get_latest=wiring.held_lock),)
+        from system.self_report_wiring import opening_reader
+        context_providers = context_providers + (HeldLockContextProvider(get_latest=wiring.held_lock, opening=opening_reader(config, core)),)
     coaching, conditioning, memory_provider, memory_sink = coaching_memory_parts(config, config.db_path, core, coach=config.enable_coach)
     if memory_provider is not None:
         context_providers = context_providers + (memory_provider,)
@@ -1445,13 +1446,19 @@ def main() -> None:
         _exemptions = getattr(bot, "exemptions", None)
         _owner_lock = getattr(wiring, "owner_lock", None)
 
+        from system.self_report_wiring import opening_allows_coming
+
         def _released_now(now, ex=_exemptions, lock=_owner_lock, user=config.owner_user_id):
-            # Owner, 2026-11-29: coming is fine while he is open (an exemption, a hygiene or partner opening) or without a lock (a release).
-            return (ex is not None and ex.in_force(user) is not None) or (lock is not None and lock.known_unlocked(now))
+            # Owner, 2026-11-29: coming is fine while he is open (a hygiene or partner opening) or without a lock (a release). D196 (owner,
+            # 2026-12-13): not while the cage is off for an exemption.
+            return (ex is not None and opening_allows_coming(ex.in_force_kind(user))) or (lock is not None and lock.known_unlocked(now))
+
+        def _exemption_open(now, ex=_exemptions, user=config.owner_user_id):
+            return ex is not None and ex.in_force_kind(user) == "exemption"
 
         _routine = config.check_in_trust_domain or "routine"
         offer_self_report, confession_check = make_self_reports(detectors.signals, hygiene_domain=config.hygiene_trust_domain or "hygiene",
-                                                                routine_domain=_routine, released_now=_released_now)
+                                                                routine_domain=_routine, released_now=_released_now, exemption_open=_exemption_open)
         application_service.self_reports = offer_self_report
         application_service.todays_tasks = _todays_tasks          # live, 2026-11-30: "what is the task today?" from the records
         application_service.confession_check = confession_check
@@ -1976,7 +1983,7 @@ def main() -> None:
             trust_manager=TrustManager(config.db_path, core=core), penalty_engine=_mpe(core),
             honesty_domain=getattr(config, "honesty_trust_domain", None) or "honesty",
             exemptions=getattr(bot, "exemptions", None), lines=getattr(application_service, "lines", None),
-            health=getattr(bot, "health_data", None)).loop(clock)
+            health=getattr(bot, "health_data", None), routine_domain=config.check_in_trust_domain or "routine").loop(clock)
         logger.info("Claude commands are active: `cli claude run` queues them, the bot carries them out every 30 s.")
     except Exception:
         logger.exception("Claude commands could not be set up; NOT active.")

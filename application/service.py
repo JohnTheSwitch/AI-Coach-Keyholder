@@ -152,6 +152,12 @@ CONFESSION_NOTE = (
     "did, that you are not pleased, and that telling you was the right thing. Two or three sentences, no lecture, no new goal. Do not mention any "
     "card, record or consequence."
 )
+# D196 (live, 2026-12-12: a confession of coming got the hygiene note, which says he misused a hygiene opening): coming without permission has its own.
+CAGED_CONFESSION_NOTE = (
+    "THIS MESSAGE: the user is owning up to coming without your permission (while locked, or while the cage was off for an exemption). That broke "
+    "your rule. Never praise it and never treat it as a joke. React as their keyholder: say plainly what they did, that you are not pleased, and "
+    "that telling you was the right thing. Two or three sentences, no lecture, no new goal. Do not mention any card, record or consequence."
+)
 
 
 def _with_line(outgoing: OutgoingMessage, line: OutgoingMessage | None) -> OutgoingMessage:
@@ -247,7 +253,8 @@ class ApplicationService:
         self.custom_tasks_command = None         # custom_tasks.service.CustomTasks.command: `limits ...`, `tasks`, `task approve <n>` (another wearer, 2026-11-17)
         # (user_id, text, now) -> OutgoingMessage | None: the wearer's reason for an exemption, when one was asked for (exemptions/service.py).
         self.exemption_reason = None
-        # (text) -> bool: the same deterministic reading, asked before the model so the reply is a keyholder's reaction (CONFESSION_NOTE).
+        # (text, now) -> 'hygiene' | 'caged' | None: the same deterministic reading, asked before the model so the reply is a keyholder's
+        # reaction (CONFESSION_NOTE, CAGED_CONFESSION_NOTE). D196: 'caged' only when coming counts at that moment.
         self.confession_check = None
         self._clock = clock                                  # only a button press needs it: a message brings its own time
 
@@ -685,21 +692,26 @@ class ApplicationService:
                 self._hold(user.id, incoming.text, chat_context, check_in_reply, incoming.received_at)
                 return OutgoingMessage(text="", held=True)
             earlier = self._take_held(user.id)
+            parts = [e[0] for e in earlier] + [incoming.text]
             if earlier:                                                  # D189: their quick messages get one answer
-                incoming = replace(incoming, text="\n\n".join([e[0] for e in earlier] + [incoming.text]))
+                incoming = replace(incoming, text="\n\n".join(parts))
                 chat_context = _joined([e[1] for e in earlier] + [chat_context])
                 check_in_reply = check_in_reply or any(e[2] for e in earlier)
-            return self._converse(user, preferences, incoming, chat_context, check_in_reply, kept)
+            return self._converse(user, preferences, incoming, chat_context, check_in_reply, kept, parts=parts)
         except Exception:
             logger.exception("ApplicationService.handle_message failed for channel=%r", incoming.channel)
             return OutgoingMessage(text="Something went wrong handling that. It's been logged.")
 
-    def _converse(self, user, preferences, incoming: IncomingMessage, chat_context: str | None, check_in_reply: bool, kept) -> OutgoingMessage:
-        """The model's reply to `incoming` (D189: one or several messages in one text). Never raises."""
+    def _converse(self, user, preferences, incoming: IncomingMessage, chat_context: str | None, check_in_reply: bool, kept,
+                  parts: list[str] | None = None) -> OutgoingMessage:
+        """The model's reply to `incoming` (D189: one or several messages in one text, `parts`). Never raises. D196 (live, 2026-12-12: "I just
+        came" then "I'm sorry" were joined, and the whole-message reading of a confession saw neither): each message is read on its own."""
+        parts = parts or [incoming.text]
         try:
-            confession = self._is_confession(incoming.text)
+            confession = next((kind for kind in (self._is_confession(p, incoming.received_at) for p in parts) if kind), None)
             if confession:
-                chat_context = CONFESSION_NOTE if chat_context is None else f"{chat_context}\n\n{CONFESSION_NOTE}"
+                note = CAGED_CONFESSION_NOTE if confession == "caged" else CONFESSION_NOTE
+                chat_context = note if chat_context is None else f"{chat_context}\n\n{note}"
             context_kwargs: dict = (
                 {"extra_system_context": chat_context, "remember_exchange": True} if chat_context is not None else {}
             )
@@ -725,9 +737,10 @@ class ApplicationService:
             if check_in_reply and response.text == render_fallback(FallbackReason.GENERATION_UNAVAILABLE).text:
                 # Live, 2026-11-12: a check-in answer met a model that was still loading and got only "I can't generate a response". It was
                 # recorded all the same, so the user is told so instead of being left to wonder.
-                return self._with_self_report(_with_line(OutgoingMessage(text=CHECK_IN_RECEIVED_WITHOUT_MODEL), kept), user.id, incoming.text, incoming.received_at)
+                return self._with_self_report(_with_line(OutgoingMessage(text=CHECK_IN_RECEIVED_WITHOUT_MODEL), kept), user.id, incoming.text, incoming.received_at,
+                                              parts=parts)
             reply = self._with_coach_cards(OutgoingMessage(text=finish_reply(response.text, incoming.text), embed=embed), user.id, incoming.text, response, check_in_reply, incoming.received_at)
-            reply = self._with_self_report(_with_line(reply, kept), user.id, incoming.text, incoming.received_at)
+            reply = self._with_self_report(_with_line(reply, kept), user.id, incoming.text, incoming.received_at, parts=parts)
             # Only the model's own words are restored after a restart; a fallback text is not the model speaking.
             return replace(reply, from_model=getattr(response.response_category, "value", None) != "error_fallback")
         except Exception:
@@ -755,7 +768,8 @@ class ApplicationService:
         try:
             preferences, _created = self.onboarding_service.get_or_create_preferences(user.id, now=now)
             incoming = IncomingMessage(channel="held", external_user_id=user.id, text="\n\n".join(e[0] for e in earlier), received_at=earlier[-1][3])
-            answer = self._converse(user, preferences, incoming, _joined([e[1] for e in earlier]), any(e[2] for e in earlier), None)
+            answer = self._converse(user, preferences, incoming, _joined([e[1] for e in earlier]), any(e[2] for e in earlier), None,
+                                    parts=[e[0] for e in earlier])
         except Exception:
             logger.exception("Messages that waited for an answer could not be answered.")
             return reply
@@ -811,24 +825,31 @@ class ApplicationService:
             logger.exception("ApplicationService.handle_conversation_only failed.")
             return None
 
-    def _is_confession(self, text: str) -> bool:
+    def _is_confession(self, text: str, now=None) -> str | None:
+        """'hygiene' or 'caged' when this one message owns up, else None (a check that only says True reads as 'hygiene')."""
         if self.confession_check is None:
-            return False
+            return None
         try:
-            return self.confession_check(text) is True
+            kind = self.confession_check(text, now)
         except Exception:
             logger.exception("The confession check failed; this turn is ordinary conversation.")
-            return False
+            return None
+        return kind if kind in ("hygiene", "caged") else ("hygiene" if kind is True else None)
 
-    def _with_self_report(self, outgoing: OutgoingMessage, user_id: str, text: str, now) -> OutgoingMessage:
-        """The reply stays the model's; a question card is added under it. Never raises: a failure only means no card."""
+    def _with_self_report(self, outgoing: OutgoingMessage, user_id: str, text: str, now, parts: list[str] | None = None) -> OutgoingMessage:
+        """The reply stays the model's; a question card is added under it, for the first of `parts` (D196) that owns up. Never raises: a failure
+        only means no card."""
         if self.self_reports is None:
             return outgoing
-        try:
-            card = self.self_reports(user_id, text, now)
-        except Exception:
-            logger.exception("The self-report card could not be offered.")
-            return outgoing
+        card = None
+        for part in (parts or [text]):
+            try:
+                card = self.self_reports(user_id, part, now)
+            except Exception:
+                logger.exception("The self-report card could not be offered.")
+                return outgoing
+            if card is not None:
+                break
         if card is None:
             return outgoing
         card_text, actions = card

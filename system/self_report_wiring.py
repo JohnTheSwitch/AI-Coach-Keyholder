@@ -18,10 +18,34 @@ logger = logging.getLogger("ai_coach_keyholder.system.self_report_wiring")
 __all__ = ["make_self_reports", "offer_tonight_once"]
 
 
-def make_self_reports(signals, *, hygiene_domain: str, routine_domain: str, released_now: Callable[[datetime], bool]):
-    """(offer(user_id, text, now) -> (card text, buttons) | None, confession_check(text) -> bool)."""
+def opening_reader(cfg, core):
+    """D196: the cage is off for an exemption or a hygiene break (and until when, on their clock), for the model's lock facts."""
+    from exemptions.service import get_opening_for_context
+    from system.composition import window_config_from
+    window = window_config_from(cfg)
+    return lambda user_id, now: get_opening_for_context(core, user_id, now, lambda at: window.local(at).strftime("%H:%M"))
+
+
+def opening_allows_coming(kind: str | None) -> bool:
+    """Owner, 2026-11-29: coming is fine while he is open for a hygiene break (its own misuse rule covers it). D196 (owner, 2026-12-13, yes): not
+    while the cage is off for an exemption, which counts like coming while locked ("An exemption is for wearing")."""
+    return kind is not None and kind != "exemption"
+
+
+def make_self_reports(signals, *, hygiene_domain: str, routine_domain: str, released_now: Callable[[datetime], bool],
+                      exemption_open: Callable[[datetime], bool] | None = None):
+    """(offer(user_id, text, now) -> (card text, buttons) | None, confession_check(text, now) -> 'hygiene' | 'caged' | None). `exemption_open`:
+    the cage is off for an exemption now (D196: the card says so)."""
     from infractions.self_report import is_caged_orgasm_confession, is_hygiene_confession
-    from infractions.signals import CAGED_ORGASM_QUESTION, SELF_REPORT_QUESTION, SignalKind, self_report_buttons
+    from infractions.signals import (CAGED_ORGASM_QUESTION, EXEMPTION_ORGASM_DETAIL, EXEMPTION_ORGASM_QUESTION, SELF_REPORT_QUESTION, SignalKind,
+                                     self_report_buttons)
+
+    def during_exemption(now: datetime) -> bool:
+        try:
+            return exemption_open is not None and bool(exemption_open(now))
+        except Exception:
+            log_fallback(logger, "Whether the cage is off for an exemption could not be read; the card says 'while locked'.")
+            return False
 
     def caged(text: str, now: datetime) -> bool:
         if not is_caged_orgasm_confession(text):
@@ -37,13 +61,20 @@ def make_self_reports(signals, *, hygiene_domain: str, routine_domain: str, rele
             signal_id = signals.offer_self_report(user_id=user_id, statement=text, trust_domain=hygiene_domain, now=now)
             return (SELF_REPORT_QUESTION, self_report_buttons(signal_id)) if signal_id else None
         if caged(text, now):
+            off = during_exemption(now)
             signal_id = signals.offer_self_report(user_id=user_id, statement=text, trust_domain=routine_domain, now=now,
-                                                  kind=SignalKind.CAGED_ORGASM)
-            return (CAGED_ORGASM_QUESTION, self_report_buttons(signal_id)) if signal_id else None
+                                                  kind=SignalKind.CAGED_ORGASM, detail=EXEMPTION_ORGASM_DETAIL if off else None)
+            return ((EXEMPTION_ORGASM_QUESTION if off else CAGED_ORGASM_QUESTION), self_report_buttons(signal_id)) if signal_id else None
         return None
 
-    def confession_check(text: str) -> bool:
-        return is_hygiene_confession(text) or is_caged_orgasm_confession(text)
+    def confession_check(text: str, now: datetime | None = None) -> str | None:
+        """D196: 'caged' only when coming counts at `now` (not during a release, or a hygiene or partner opening): the model was told he broke
+        the rule when he hadn't."""
+        if is_hygiene_confession(text):
+            return "hygiene"
+        if is_caged_orgasm_confession(text) and (now is None or caged(text, now)):
+            return "caged"
+        return None
 
     return offer, confession_check
 

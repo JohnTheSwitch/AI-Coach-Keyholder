@@ -83,6 +83,15 @@ def build_obedience(config, core, *, proof_checks, signals, window_cfg, notes: l
             return None
         return at + (datetime.combine(local.date(), alone.get(local.date())[1]) - local.replace(tzinfo=None))
 
+    def task_needs(task_id: str):
+        """D195: how long a missed task takes (a full workout two hours), for whether an exemption excused it."""
+        from obedience.naming import time_needed
+        with core.transaction() as tx:
+            row = tx.fetch_one("SELECT catalog_key FROM obedience_tasks WHERE id = ?", (task_id,))
+        return time_needed(dict(row) if row is not None else None)
+
+    signals.task_needs = task_needs
+
     def raise_failure(row: dict, reason: str, now: datetime) -> None:
         why = _REASONS.get(reason, reason)
         if reason in _NO_PHOTO and not proof_checks.photos():
