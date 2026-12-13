@@ -139,6 +139,8 @@ relocks) counts the same; the card says so (`EXEMPTION_ORGASM_QUESTION`). A hygi
 (`opening_allows_coming`). The model gets `CAGED_CONFESSION_NOTE` only when coming counts at that moment, and each of several quick messages is
 read on its own. A card may carry a fixed cost (`token_cost`, migration 128): Claude's `caged-offer` offers one for an earlier message, with the
 cost the owner agreed to.
+D197 (owner, 2026-12-13): of a two-token slip (during a Penalty Window) one token comes back after 7 clean, earning days without another
+slip (`release_engine/caged.earn_back_in_transaction`, asked by the daily evaluation).
 
 ## Claude's review (owner, 2026-11-30)
 

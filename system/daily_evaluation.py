@@ -441,6 +441,7 @@ class DailyEvaluationTask:
                 (self._user, day.isoformat(), facts.goals_assigned, facts.goals_met, facts.check_ins_due, facts.check_ins_ok,
                  facts.violations, str(score), str(result.progress), str(result.pool_after), result.tokens_earned,
                  int(clean), step.streak, str(step.delta), _iso(now)))
+            self._earn_back_in_transaction(tx, now)
             if self.release_forecast:
                 from release_engine.ledger import balance
                 from system.release_token_forecast import notify_if_moved_in_transaction
@@ -555,6 +556,19 @@ class DailyEvaluationTask:
             logger.info("Daily evaluations corrected to paused days: %s (%s).", ", ".join(done), reason)
         return list(done)
 
+    def _earn_back_in_transaction(self, tx: Transaction, now: datetime) -> None:
+        """D197 (owner, 2026-12-13): one token of a slip that cost two comes back after seven clean days without another slip, with a notice.
+        Inside the day's own transaction, so it is decided once with the day."""
+        from notifications.queue import enqueue_in_transaction
+        from release_engine.caged import EARN_BACK_DAYS, earn_back_in_transaction
+        for slip in earn_back_in_transaction(tx, user_id=self._user, now=now, local_day=lambda at: self._cfg.local(at).date(),
+                                             day_end=lambda d: self._bounds(d)[1]):
+            decision("daily_evaluation", "One token of a two-token slip came back after clean days without another slip.",
+                     slip_day=slip.isoformat(), days=EARN_BACK_DAYS)
+            enqueue_in_transaction(tx, user_id=self._user, kind="token_earned_back", dedupe_key=f"token_earned_back:{self._user}:{slip.isoformat()}",
+                                   now=now, text=f"{EARN_BACK_DAYS} clean days without another slip since you came on {slip:%A} {slip.day} {slip:%b}: "
+                                                 "one of the two tokens it cost comes back.")
+
     def _record_paused(self, day: date, facts: DayFacts, score: Decimal, now: datetime) -> bool:
         def write(tx: Transaction, _s: object) -> bool:
             if tx.fetch_one("SELECT 1 FROM daily_evaluations WHERE user_id = ? AND local_date = ?", (self._user, day.isoformat())):
@@ -573,6 +587,7 @@ class DailyEvaluationTask:
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, '0', ?, 0, 0, ?, '0', ?, 1)",
                 (self._user, day.isoformat(), facts.goals_assigned, facts.goals_met, facts.check_ins_due, facts.check_ins_ok, facts.violations,
                  str(score), pool_row["pool"] if pool_row else "0", int(streak_row["streak"]) if streak_row else 0, _iso(now)))
+            self._earn_back_in_transaction(tx, now)
             write_event(tx, DomainEvent(
                 event_type="daily_evaluation.completed", source_module="system",
                 payload={"local_date": day.isoformat(), "tokens_earned": 0, "clean": False, "streak": int(streak_row["streak"]) if streak_row else 0,
