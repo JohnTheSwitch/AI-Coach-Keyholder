@@ -68,7 +68,7 @@ from datetime import time as dt_time, timedelta
 from infrastructure.clock import Clock, SystemClock
 
 REPLAY_MAX_AGE = timedelta(days=3)          # older unanswered DMs are history, not something to answer now
-GATHER_STEP, GATHER_QUIET, GATHER_MAX = 0.5, 4.0, 30.0       # D189: seconds; a reply waits until they have stopped writing
+GATHER_STEP, GATHER_QUIET, GATHER_MAX = 0.5, 5.0, 30.0       # D189: seconds; a reply waits until they have stopped writing
 TYPING_LASTS = 10.0                                            # Discord shows "typing" about this long after each signal
 REPLAY_MAX_MESSAGES = 30
 REPLAY_WAIT_SECONDS = 180
@@ -498,6 +498,22 @@ class CoachKeyholderBot(discord.Client):
         if typing is not None and user != self.user and isinstance(channel, discord.DMChannel):
             typing[getattr(user, "id", 0)] = now                            # D189: they are still writing
         if model is None or user == self.user or not isinstance(channel, discord.DMChannel) or now - self._preloaded_at < 60:
+            return
+        self._preloaded_at = now
+        await asyncio.to_thread(model.preload)
+
+    async def on_raw_typing(self, payload) -> None:
+        """D194 (live, 2026-12-12: "Again had to do two messages"): Discord reports typing in a DM whose channel isn't cached only as this raw event, so
+        `on_typing` never ran: the wait for a second message (D189) didn't see him typing it, and the model was never loaded while he typed (D184)."""
+        me = self.user
+        if getattr(payload, "guild_id", None) is not None or me is None or payload.user_id == me.id:
+            return
+        now = time.monotonic()
+        typing = getattr(self, "_typing_at", None)
+        if typing is not None:
+            typing[payload.user_id] = now
+        model = self.chat_model
+        if model is None or now - self._preloaded_at < 60:
             return
         self._preloaded_at = now
         await asyncio.to_thread(model.preload)

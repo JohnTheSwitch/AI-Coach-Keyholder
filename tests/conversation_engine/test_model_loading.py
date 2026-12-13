@@ -89,3 +89,24 @@ def test_typing_in_a_dm_loads_the_model_once_a_minute(monkeypatch) -> None:
     bot.chat_model = None                                                  # a cloud model has nothing to load
     now[0] += 61
     typing(dm)
+
+
+def test_raw_typing_in_a_dm_is_seen_and_loads_the_model(monkeypatch) -> None:
+    """D194 (live, 2026-12-12): Discord sends typing in an uncached DM only as a raw event; on_typing never ran."""
+    from bot import discord_bot
+    from bot.discord_bot import CoachKeyholderBot
+    loaded, now = [], [500.0]
+    monkeypatch.setattr(discord_bot.time, "monotonic", lambda: now[0])
+    bot = SimpleNamespace(chat_model=SimpleNamespace(preload=lambda: loaded.append(now[0])), user=SimpleNamespace(id=1), _preloaded_at=float("-inf"),
+                          _typing_at={})
+
+    def typing(user_id, guild_id=None):
+        asyncio.run(CoachKeyholderBot.on_raw_typing(bot, SimpleNamespace(user_id=user_id, guild_id=guild_id)))
+
+    typing(7), typing(7)
+    assert loaded == [500.0] and bot._typing_at == {7: 500.0}
+    now[0] += 61
+    typing(1), typing(8, guild_id=99)                                     # the bot itself, a server channel
+    assert loaded == [500.0] and set(bot._typing_at) == {7}
+    typing(7)
+    assert loaded == [500.0, 561.0] and bot._typing_at[7] == 561.0
