@@ -89,6 +89,11 @@ NO_PHOTOS_NOW = ("A change to your tasks: no photos any more, and nobody votes o
                  "I take your word for it, so be honest with me.")
 
 
+# D198 (live, 2026-12-13: a workout done the day before was taken for today's, and today's was asked about): a message about another day.
+_ANOTHER_DAY = re.compile(r"\b(?:yesterday|yesterday's|last night|the other day|the day before|(?:mon|tues|wednes|thurs|fri|satur|sun)day(?:'s)?|"
+                          r"last (?:week|weekend))\b")
+
+
 # D164: what the model thinks they meant, put as a question; only a yes does it. (label: (question, the feature command or None))
 MEANT = {
     "TASKS_ON": ("Do you want your erotic tasks to start?", "erotic tasks on"), "TASKS_OFF": ("Do you want your erotic tasks to stop?", "erotic tasks off"),
@@ -126,8 +131,45 @@ class Everyday:
         self.interview = None                    # D170: custom_tasks/training_interview.py TrainingInterview
         self.seal = None                         # D168: system/seal_check.py SealCheck
         self.gear = None                         # D165: system/gear_talk.py GearTalk, asks whether gear they mention goes on their list
-        self._meant: tuple[str, str] | None = None   # (card, label): the question "is that what you mean?" that is open
+        self._open_meant: tuple[str, str] | None = None   # (card, label): the question "is that what you mean?" that is open
+        self._closed: set[str] = set()           # D198: cards closed while this process runs
+        self.forget_options: Callable[[str], object] | None = None          # D198: card -> its typed options (Chaster) are withdrawn
         self._asked_photos = False               # the question about the photos is open; ordinary conversation closes it (the buttons stay)
+
+    # D198 (live, 2026-12-13: a wearer's typed yes to such a question came while the PC was off, and after the restart it got "That question is closed"):
+    # the card names its question, so a yes to it still works after a restart. A card closed unanswered while the process runs stays closed, and its typed
+    # options go with it, so a later "yes" to the conversation is never taken for it.
+    @property
+    def _meant(self) -> tuple[str, str] | None:
+        return self._open_meant
+
+    @_meant.setter
+    def _meant(self, value: tuple[str, str] | None) -> None:
+        old, self._open_meant = self._open_meant, value
+        if old is not None and (value is None or value[0] != old[0]):
+            self._closed.add(old[0])
+            if self.forget_options is not None:
+                try:
+                    self.forget_options(old[0])
+                except Exception:
+                    log_fallback(logger, "The typed options of a closed question could not be withdrawn; a later yes gets 'closed'.")
+
+    def _lost(self, row_id: str, now: datetime) -> tuple[str, str] | None:
+        """A card asked before this process started, when what it asks is still possible (and, for a done task, it is still the same task)."""
+        if row_id in self._closed or len(row_id) <= 37:
+            return None
+        rest = row_id[37:]
+        for label in MEANT:
+            key = label.lower().replace("_", "-")
+            if rest != key and not rest.startswith(key + "-"):
+                continue
+            task = rest[len(key) + 1:]
+            if not self._possible(label, now):
+                return None
+            if task and not str((self.obedience.open_task() or {}).get("id") or "").startswith(task):
+                return None
+            return row_id, label
+        return None
 
     # ------------------------------------------------------------------ a safeword
 
@@ -180,6 +222,10 @@ class Everyday:
             return self._that_is_why(row_id, action, now)
         if user_id == self._user and action in ("meant_yes", "meant_no"):
             meant, self._meant = self._meant, None
+            if meant is None:
+                meant = self._lost(row_id, now)
+                if meant is not None:
+                    decision("settings", "A typed answer to a question asked before the restart was taken.", label=meant[1])
             if meant is None or meant[0] != row_id:
                 return "That question is closed. Just tell me again."
             return self._do(meant[1], now) if action == "meant_yes" else "Then I misread you. Tell me in other words."
@@ -257,7 +303,11 @@ class Everyday:
             return self.let_out(now)                                        # it only shows the ways; their buttons decide
         if label not in MEANT or not self._possible(label, now):
             return None
-        card = str(uuid4())
+        if label == "TASK_DONE" and _ANOTHER_DAY.search(plain_text(text)) is not None:
+            return None                                                     # D198: a workout of another day is not today's task
+        card = f"{uuid4()}-{label.lower().replace('_', '-')}"
+        if label == "TASK_DONE":
+            card += "-" + str((self.obedience.open_task() or {}).get("id") or "")[:8]
         self._meant = (card, label)
         decision("settings", "The wearer is asked whether a message meant a request.", label=label)
         question = MEANT[label][0]

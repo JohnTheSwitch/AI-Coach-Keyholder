@@ -1584,6 +1584,8 @@ def main() -> None:
                                               read=_seal_reader(config.ollama_host, _SEAL_MODEL, prompt=_SEAL_PROMPT, schema=_SEAL_SCHEMA)),
                                meaning=intent_reader(ollama_model), local=window_config_from(config).local)
         bot.dm_actions["wearer"] = ObedienceDm(owner_day, resolve_user=resolve_user, now=clock.now)
+        from messaging.typed_actions import TypedActions as _Typed
+        owner_day.forget_options = lambda card, typed=_Typed(core), u=obedience.user_id: typed.withdraw(u, card)      # D198
         application_service.extra_task_command = obedience.extra_task_command     # `extra task` (owner, 2026-11-16)
         application_service.toy_command = obedience.toy_command                   # `run toy [minutes]` (owner, 2026-11-23)
         from system.obedience_wiring import build_task_board               # P1 (owner, 2026-11-15): the weekly task board

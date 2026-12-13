@@ -66,9 +66,13 @@ _WORKOUT_WORD = (r"(?:(?:my|the|your|today's|this|that) )?(?:(?:lower|upper)[ -]
                  r"(?:workout|work-?out|exercises?|training(?: session)?|session|leg day|lower body \w|upper body)")
 
 
+# D198 (live, 2026-12-12: a wearer named the day after the workout, was asked again whether it was done, and the session was skipped as missed): the day may follow.
+_FOR_THE_DAY = r"(?: for(?: the day| today| tonight| this evening| this morning)?)?"     # "today" alone may already be cut off as a tail
+
+
 def _done_pattern(task: str) -> re.Pattern:
-    return re.compile(rf"(?:all |it's |it is |i'm |i am |that's |that is )?(?:all )?{_DONE_WORD}(?: with (?:it|{task}))?(?: (?:it|{task}))?"
-                      rf"|{task}(?: is|'s| has been| was)? (?:now |all )?{_DONE_WORD}"
+    return re.compile(rf"(?:all |it's |it is |i'm |i am |that's |that is )?(?:all )?{_DONE_WORD}(?: with (?:it|{task}){_FOR_THE_DAY})?(?: (?:it|{task}))?"
+                      rf"|{task}{_FOR_THE_DAY}(?: is|'s| has been| was| are| have been| were)? (?:now |all )?{_DONE_WORD}"
                       rf"|i(?:'ve| have)? (?:just |now |already )*(?:did|done|finished|completed) (?:it|everything|{task}|(?:just |exactly )?(?:what|as) you (?:asked|told me|ordered|said|wanted)(?: me)?(?: to(?: do)?)?)" + _DONE_TAIL)
 
 

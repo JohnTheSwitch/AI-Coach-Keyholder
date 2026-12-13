@@ -12,10 +12,11 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 
 from infrastructure.text import plain_text
 
-__all__ = ["rule_question", "rule_answer", "RuleFacts"]
+__all__ = ["rule_question", "rule_answer", "hygiene_answer", "answers_again", "RuleFacts", "RULES_FIXED_AT", "ANSWER_AGAIN_FOR"]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -25,6 +26,9 @@ class RuleFacts:
     release_hours: int                      # how long an earned release opens the lock
     tasks: str                              # OwnWords.about_tasks()
     photos: bool = True                     # D162: False when their tasks need no photo
+    hygiene: tuple[int, int] | None = None  # D198: (planned hygiene openings a week, minutes each), or None when unknown
+    partner_weekend: bool = False           # D198: the free partner opening on the weekend (D166/D167) is on for them
+    weekend_hours: int = 3
 
 
 _LEAD = r"(?:(?:sir|mistress|miss|ok|okay|and|so|but|also|hi|hello|thank you|thanks|one question|question|one more question|can you tell me|could you tell me|may i ask|if i may ask|"
@@ -36,7 +40,17 @@ _TOPICS = tuple((topic, re.compile(_LEAD + "(?:" + pattern + ")" + _TAIL)) for t
                 rf"|how (?:do|does) (?:{_MY} )?(?:release|releases|token|tokens|release tokens) work|how (?:is|are) (?:{_MY} )?(?:release|releases|tokens) earned"
                 rf"|what (?:is|are|s|'s) (?:{_MY} )?(?:token|tokens|release token|release tokens)(?: for)?|what do i (?:have to|need to|must) do (?:to (?:earn|get) (?:{_MY} )?(?:release|token)|to be released)"
                 r"|when (?:will|do|can|could|may|am) i (?:be |get |going to be |going to get )?(?:released|unlocked|out|let out|free|freed|a release|my release)"
-                rf"|how many tokens (?:do i have|have i got|have i earned|are there|do i need)|do i have (?:a|any) tokens?"),
+                rf"|how many tokens (?:do i have|have i got|have i earned|are there|do i need)|do i have (?:a|any) tokens?"
+                # D198 (live, 2026-12-12: a question about earning tokens, inside a longer message, got "There isn't a token system" from the model)
+                r"|(?:are there|is there|do you have|do you give(?: out)?) (?:any |a )?(?:release )?(?:tokens?|token system)(?: (?:that |which )?i (?:can|could|may) (?:earn|get|win))?(?: .*)?"
+                r"|(?:can|could|may) i (?:earn|get|win) (?:a |any |some |more )?(?:release )?tokens?(?: .*)?"),
+    # D198 (live, 2026-12-13: a question about how the hygiene opening works, and whether to ask first, got an offer to open it instead of an answer)
+    ("hygiene", r"(?:could|can|would|will) you (?:please )?(?:remind me|tell me|explain)(?: again)? how (?:my |the |your |a |our )?(?:hygiene|weekend|partner) (?:opening|break|release|unlock)s? (?:works?|goes)(?: .*)?"
+                r"|(?:remind me |tell me |explain )?how (?:does|do|will|would) (?:my |the |your |a |our )?(?:hygiene|weekend|partner) (?:opening|break|release|unlock)s? work(?: .*)?"
+                r"|do i (?:need|have) to (?:ask|wait)(?: for)?(?: you| your)?(?: for)?(?: your)? (?:permission|approval|ok|okay)? ?(?:to|before|for)? ?.*\b(?:hygiene|weekend|partner) (?:opening|break|release|unlock)\b.*"
+                r"|what (?:do|should|can) i do if (?:it is|it's|you are|you're|i'm|i am) (?:after hours|late|not online|offline|asleep)(?: .*)?"
+                r"|(?:can|may|could) i (?:open|unlock|use) (?:it|the lock|my lock|the hygiene opening|my hygiene opening) (?:myself|by myself|on my own)(?: .*)?"),
+
     ("frozen", r"why (?:is|did you|have you)(?: my| the)? (?:lock|it|cage|timer)?(?: frozen| freeze it| freeze my lock| freeze)|why (?:did|have) you (?:freeze|frozen) (?:my lock|it)"
                r"|why am i frozen|what does (?:it mean that my lock is frozen|frozen mean|a frozen lock mean)|what is a frozen lock"),
     ("skip", r"(?:can|could|may|am) i (?:please |allowed to )?(?:skip|miss|refuse|decline|postpone|say no to) (?:a|the|my|your|this|that|today's|tonight's|one)? ?(?:daily |erotic )*tasks?"
@@ -57,15 +71,55 @@ _TOPICS = tuple((topic, re.compile(_LEAD + "(?:" + pattern + ")" + _TAIL)) for t
 
 
 def rule_question(text: str) -> str | None:
-    """The topic a whole message (or its last sentence) asks about; None for anything else."""
-    if not isinstance(text, str) or len(text) > 300:
+    """The topic a whole message (or its last sentence) asks about; in a longer message, a question in it (D198: "..., and can I earn tokens?").
+    None for anything else."""
+    if not isinstance(text, str) or len(text) > 1000:
         return None
     folded = " ".join(plain_text(text).split())
-    for said in (folded, re.split(r"(?<=[.!])\s+", folded)[-1]):
+    said = [folded, re.split(r"(?<=[.!])\s+", folded)[-1]] if len(text) <= 300 else []
+    for question in re.findall(r"[^.!?]+\?", folded):
+        parts = re.split(r"[,;:]\s*", question.strip())
+        said += [", ".join(parts[i:]) for i in range(len(parts))]                  # the question, and what follows each comma in it
+    for one in said:
         for topic, pattern in _TOPICS:
-            if pattern.fullmatch(said) is not None:
+            if pattern.fullmatch(one) is not None:
                 return topic
     return None
+
+
+# D198, once: questions a version before this one answered wrongly (the model, or an offer to open the lock) get their answer. Only messages before
+# RULES_FIXED_AT, and only while the version is new.
+RULES_FIXED_AT = datetime(2026, 12, 14, 0, 0, tzinfo=timezone.utc)
+ANSWER_AGAIN_FOR = timedelta(days=2)
+_FIRST_WORDS = {"release": "You earn it.", "hygiene": "For a hygiene break"}
+
+
+def answers_again(messages: list[tuple[str, str, str]], facts: RuleFacts) -> str | None:
+    """`messages`: (created_at, role, content) in order. The text that answers each hygiene or release question whose reply did not; None when there is none."""
+    said: list[str] = []
+    for i, (_at, role, text) in enumerate(messages):
+        topic = rule_question(text) if role == "user" else None
+        if topic not in _FIRST_WORDS or any(_FIRST_WORDS[topic] in answer for answer in said):
+            continue
+        reply = next((content for _a, r, content in messages[i + 1:] if r == "assistant"), None)
+        if reply is not None and _FIRST_WORDS[topic] not in (reply or ""):
+            said.append(rule_answer(topic, facts))
+    if not said:
+        return None
+    return ("About your question earlier:" if len(said) == 1 else "About your questions earlier:") + "\n\n" + "\n\n".join(said)
+
+
+def hygiene_answer(facts: RuleFacts) -> str:
+    """D198: how a hygiene opening works, and the free weekend opening when it is on for them (D166, D167: they start it themselves, the bot asks nothing)."""
+    said = "For a hygiene break, tell me here, for example \"I need a hygiene break\"."
+    if facts.hygiene is not None:
+        said += f" I open your lock for {facts.hygiene[1]} minutes; you have {facts.hygiene[0]} a week."
+    said += " If I'm not online, I answer as soon as I'm back."
+    if facts.partner_weekend:
+        said += (f"\nOn Saturday and Sunday, one opening of {facts.weekend_hours} hours for time with your partner is free, also during a Penalty Window. You start it "
+                 "yourself in Chaster with the hygiene opening: you don't ask me and you don't wait for me, also when I'm not online. Lock it again within the "
+                 f"{facts.weekend_hours} hours. A second one that weekend costs a release token, and time out of the cage just for yourself comes only as an earned release.")
+    return said + "\nA health need never waits: Chaster's own emergency unlock is always yours."
 
 
 def rule_answer(topic: str, facts: RuleFacts) -> str:
@@ -73,6 +127,8 @@ def rule_answer(topic: str, facts: RuleFacts) -> str:
         return ("You earn it. Every clean day builds toward a release token: answer your check-ins, do your tasks and keep your word. Verified tasks and workouts "
                 "build it faster; a day with a broken rule adds nothing. Once you have a token, I choose the moment, tell you, and open your lock for "
                 f"{facts.release_hours} hours. I don't say in advance when, or how far along you are.")
+    if topic == "hygiene":
+        return hygiene_answer(facts)
     if topic == "frozen":
         return ("Because I hold it. While your lock is frozen, its timer can't let you out, only I can. Nothing else changes: hygiene openings, exemptions and earned "
                 "releases still open it, and Chaster's own emergency unlock always works.")

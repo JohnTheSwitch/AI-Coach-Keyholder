@@ -79,6 +79,13 @@ class TypedActions:
         apply_transition(self._core, write=write)
         return render_options(text, actions)
 
+    def withdraw(self, user_id: str, ident: str) -> int:
+        """D198: the options whose action id ends with `:ident` are taken back (their question closed unanswered); how many."""
+        def write(tx: Transaction, _s: object) -> int:
+            return tx.execute("DELETE FROM chaster_typed_actions WHERE user_id = ? AND action_id LIKE ?", (user_id, f"%:{ident}")).rowcount
+
+        return int(apply_transition(self._core, write=write) or 0)
+
     def match(self, user_id: str, text: str, now: datetime) -> str | None:
         """The action id his answer picks (the number, or the option's words), or None. A match uses the options up."""
         said = " ".join((text or "").strip().lower().rstrip(".!").split())

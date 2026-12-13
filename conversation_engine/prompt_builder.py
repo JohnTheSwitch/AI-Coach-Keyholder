@@ -232,7 +232,10 @@ _RELEASE_GENERAL_RULE = (" As a general rule you may tell the user that missed c
                          "unlocked (for example: \"Keep missing these check-ins and you're surely not getting unlocked.\"), but never say whether "
                          "anything is holding a release back right now. Never name a specific missed check-in or incident as the "
                          "reason they are locked, never tell them to finish, explain or catch up an old check-in (a missed one is over and cannot be "
-                         "made up), and never invent what they owe. If they are told they are locked, they are locked: never say otherwise.")
+                         "made up), and never invent what they owe. If they are told they are locked, they are locked: never say otherwise."
+                         # D198 (live, 2026-12-12: the model told a wearer who earns tokens that there were none)
+                         " Releases are earned as release tokens: every clean day builds toward one. Never say there are no tokens or no way to "
+                         "earn a release, and never give a number of tokens, days or points.")
 
 
 _QUESTION_STAGES = {

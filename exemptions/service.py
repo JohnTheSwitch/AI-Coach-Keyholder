@@ -177,6 +177,13 @@ _ASKING = re.compile(r"\b(can i|could i|may i|i need|i'd like|i would like|i wan
                      r"chci|potrebuj\w*|muzu|mohl\w* bych|prosim|otevri|dej mi|pust mi)\b")
 
 
+# D198 (live, 2026-12-13: a question about how the hygiene opening works, and whether to ask first, got an offer to open it): a sentence
+# that asks how it works, or whether they must ask, wants an answer (system/wearer_rules.py), not an opening.
+_ABOUT = re.compile(r"(?:(?:sir|thank you|thanks|ok|okay|so|and|but|also|please|one question|quick question)\b\W*)*(?:could|can|would|will) you (?:please )?(?:remind me|explain|tell me how)\b"
+                    r"|(?:(?:sir|thank you|thanks|ok|okay|so|and|but|also|please)\b\W*)*(?:remind me|explain|tell me how|how (?:does|do|will|would|is|are)\b|do i (?:need|have) to (?:ask|wait)\b"
+                    r"|what (?:do|should|can) i do if\b)")
+
+
 def is_hygiene_request(message: str) -> bool:
     """Deterministic, and it only offers buttons."""
     if not isinstance(message, str) or len(message) > 300:
@@ -186,7 +193,10 @@ def is_hygiene_request(message: str) -> bool:
     if found is None:
         return False
     rest = re.sub(r"[^a-z ]+", " ", (text[:found.start()] + " " + text[found.end():])).split()
-    return _ASKING.search(text) is not None or len(rest) <= 2
+    if len(rest) <= 2:
+        return True
+    return any(_HYGIENE.search(said) is not None and _ASKING.search(said) is not None and _ABOUT.match(said.strip(" ,.!?")) is None
+               for said in re.split(r"(?<=[.!?])\s+", text))
 
 
 class _CantPay(Exception):

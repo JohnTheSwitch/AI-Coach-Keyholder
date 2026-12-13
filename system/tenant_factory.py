@@ -504,6 +504,7 @@ class TenantFactory:
         self._tell_seal_check(core, wearer.id, tenant, now)
         self._recover_hours(runtime, core, db, tenant, now)
         self._read_again(runtime, core, db, tenant, now)
+        self._answer_again(runtime, core, now)
         self._gear_again(runtime, core, db, tenant, now)
         self._plan_fits(runtime, db, now)
         self._lock_setup(runtime, core, cfg, source, exemptions, wearer.id)
@@ -617,13 +618,18 @@ class TenantFactory:
         checks, words = getattr(runtime.wiring, "check_ins", None), runtime.own_words
 
         def rules():
+            from exemptions.service import get_partner_weekend
             from system.wearer_rules import RuleFacts
             minutes = int(checks._response_timeout().total_seconds() // 60) if checks is not None else 60
             relock = features.is_on(wearer, "release_relock")
+            weekend = exemptions is not None and exemptions.partner_possible and get_partner_weekend(core, wearer)
             return RuleFacts(quiet=f"{window.quiet_start:%H:%M} and {window.quiet_end:%H:%M}", answer_minutes=minutes, release_hours=2 if relock else 24,
-                             tasks=words.about_tasks() if words is not None else "Tasks come from me.", photos=day.photos())
+                             tasks=words.about_tasks() if words is not None else "Tasks come from me.", photos=day.photos(),
+                             hygiene=exemptions.get_allowance() if exemptions is not None else None, partner_weekend=weekend)
 
         day.rules = rules
+        from messaging.typed_actions import TypedActions
+        day.forget_options = lambda card, typed=TypedActions(core): typed.withdraw(wearer, card)          # D198
         from system.dm_actions import ObedienceDm, discord_user_resolver
         runtime.dm_actions["wearer"] = ObedienceDm(day, resolve_user=discord_user_resolver(core), now=self._shared.clock.now)
         day.obedience, day.exemptions = runtime.obedience, exemptions
@@ -780,6 +786,36 @@ class TenantFactory:
                                                                                   text=text, now=now + timedelta(seconds=2)))
         except Exception:
             logger.exception("What the wearer had written could not be read again; their tasks stay as they were.")
+
+    @staticmethod
+    def _answer_again(runtime, core: CoreDatabase, now) -> None:
+        """D198, once: a question about the hygiene opening or the release that an older version answered wrongly gets its answer. Never raises."""
+        from system.wearer_rules import ANSWER_AGAIN_FOR, RULES_FIXED_AT, answers_again
+        day = getattr(runtime, "everyday", None)
+        if day is None or day.rules is None or now >= RULES_FIXED_AT + ANSWER_AGAIN_FOR:
+            return
+        try:
+            from datetime import timedelta
+            from infrastructure.database import apply_transition
+            from infrastructure.decision_log import decision
+            from infrastructure.time_format import iso as _iso_utc
+            from notifications.queue import enqueue_in_transaction
+            key = "settings:rules_again"
+            with core.transaction() as tx:
+                if tx.fetch_one("SELECT 1 FROM notifications WHERE dedupe_key = ?", (key,)) is not None:
+                    return
+                rows = [(r["created_at"], r["role"], r["content"] or "") for r in tx.fetch_all(
+                    "SELECT created_at, role, content FROM conversation_messages WHERE created_at >= ? ORDER BY created_at, role DESC",
+                    (_iso_utc(RULES_FIXED_AT - ANSWER_AGAIN_FOR),))]
+            cut = _iso_utc(RULES_FIXED_AT)
+            first = next((i for i, row in enumerate(rows) if row[1] == "user" and row[0] >= cut), len(rows))
+            text = answers_again(rows[:first] + [row for row in rows[first:] if row[1] == "assistant"][:1], day.rules())
+            if text is not None:
+                apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=runtime.wearer_user_id, kind="settings", dedupe_key=key,
+                                                                                  text=text, now=now + timedelta(seconds=3)))
+                decision("settings", "A question an older version answered wrongly was answered again (D198).")
+        except Exception:
+            logger.exception("Earlier questions could not be answered again; they stay as they were.")
 
     @staticmethod
     def _tell_partner_weekend(core: CoreDatabase, wearer: str, now, *, alone: bool) -> None:
