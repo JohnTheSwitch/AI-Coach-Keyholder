@@ -675,6 +675,8 @@ def get_training_verified_since(core: CoreDatabase, user_id: str, since: str) ->
 
 
 HIS_WORD = "his_word"                  # D162: review_status of a task he marked as done himself, with no photo and no vote
+SCREENSHOT = "app_screenshot"          # D199: review_status of a training session shown done by a screenshot of his workout app
+SCREENSHOT_LINE = "No photo? A screenshot of the finished workout in your app, sent here before the deadline, counts too."
 IN_CHASTER = "in Chaster, "            # how the state of a task that is out begins, with or without a photo
 
 
@@ -913,6 +915,7 @@ class ObedienceTasks:
         self.task_free_weekdays: frozenset = frozenset()
         self.photos: Callable[[], bool] = lambda: True    # D162: False for a wearer whose tasks need no photo (task_photos_on)
         self.optional_weekdays: frozenset = frozenset()   # D137: weekdays with an optional erotic task (owner: Monday, Thursday)
+        self.screenshots = False          # D199: a screenshot of his workout app counts for a training session (set by the wiring for the owner)
 
     # ------------------------------------------------------------------ plan and start
 
@@ -1528,6 +1531,8 @@ class ObedienceTasks:
         full = False
         if row.get("details"):
             how = f"When you're done, in Chaster: {text}" if photos else "When you're done, say so here or mark it as done in Chaster."
+            if photos and self.screenshots and key.startswith("training:"):
+                how = f"{how}\n{SCREENSHOT_LINE}"
             message = (f"Today's training:\n{row['details']}\n{how}\nDue by {self._ports.local_clock(deadline)}. "
                        f"{STOP_LINE}")
             actions = ()        # owner, 2026-11-29: no health button on the card ("I just don't need to be tempted"); see HEALTH_AFTERWARDS
@@ -2012,6 +2017,45 @@ class ObedienceTasks:
             return 0, "That task is already decided."
         decision("obedience", "A task counts as done on the wearer's word; no photo is asked of them.", task=row["catalog_key"], surprise=surprise)
         return 1, text
+
+    # ------------------------------------------------------------------ a screenshot of his workout app (D199)
+
+    def training_dates(self, dates: list[str]) -> list[str]:
+        """Read-only: which of these local dates have a training session."""
+        with self._core.transaction() as tx:
+            return [d for d in dates if tx.fetch_one("SELECT 1 FROM obedience_tasks WHERE user_id = ? AND local_date = ? AND catalog_key LIKE 'training:%'",
+                                                     (self.user_id, d)) is not None]
+
+    def screenshot_proof(self, local_date: str, now: datetime) -> tuple[str, str]:
+        """D199 (owner, 2026-12-13: he asked to "send a screenshot of the workout in the app I use"): that day's training session, shown done in his
+        workout app. Not decided yet (out in Chaster before its deadline,
+        or not given yet): it passes like a verified photo. Taken off that day by an exemption, plans or no free time: credited (CLAUDE_CREDITABLE).
+        Anything already decided stays as it is, as a photo after the deadline would. Returns (state, what he is told); state: passed | credited | already |
+        decided | none."""
+        with self._core.transaction() as tx:
+            found = tx.fetch_one("SELECT * FROM obedience_tasks WHERE user_id = ? AND local_date = ? AND catalog_key LIKE 'training:%' "
+                                 "ORDER BY created_at DESC LIMIT 1", (self.user_id, local_date))
+        if found is None:
+            return "none", "There's no training session of mine on that day, so it doesn't count toward anything. Well done all the same."
+        row = dict(found)
+        named = task_name(row) or "your workout"
+        named = named[0].upper() + named[1:]
+        if row["status"] == "passed":
+            return "already", f"{named} already counts."
+        late = row["status"] == "assigned" and row["deadline"] and now > _parse_iso(row["deadline"]) + CLOCK_SKEW
+        if row["status"] in ("planned", "asking", "assigned", "submitted") and not late:
+            self._update(row["id"], submitted_at=_iso(now), review_status=SCREENSHOT)
+            if not self._close(row, "passed", "verified", now):
+                return "already", "That session is already decided."
+            self._take_back(row)
+            decision("obedience", "A training session counts as verified by a screenshot of his workout app.", task=row["catalog_key"], day=local_date)
+            return "passed", f"{named} counts as verified."
+        if (row["status"], row["outcome"]) in CLAUDE_CREDITABLE and credit_training(
+                self._core, self.user_id, local_date, now, creditable=CLAUDE_CREDITABLE, by=SCREENSHOT, reason="a screenshot of his workout app"):
+            return "credited", f"{named} counts as verified after all."
+        if late:
+            return "decided", f"{named} is past its deadline, so the screenshot comes too late for it, as a photo would."
+        return "decided", f"{named} was already decided ({row['outcome'] or row['status']}), so a screenshot doesn't change it."
 
     def open_task(self) -> dict | None:
         """The task that is out in Chaster now (D162: "done" in the chat means this one), or None."""

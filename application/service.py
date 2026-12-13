@@ -228,6 +228,7 @@ class ApplicationService:
         self.respect = None             # D186: protocol.respect.RespectRule.before_model, right before the conversation (owner only)
         self.sleep_photo = None         # health_data.sleep_photo.SleepPhoto (owner, 2026-12-03): a Sleep Score screenshot in a DM
         self.duolingo = None            # learning.duolingo.DuolingoStreak (D148, owner 2026-12-08): a Duolingo streak screenshot
+        self.workout_photo = None       # training.screenshot.WorkoutScreenshot (D199, owner 2026-12-13): a screenshot of a finished workout
         # Work queue Q4c (owner, 2026-11-15): training.service.TrainingPlan; `log squat 105 4x9` is recorded before any model.
         self.training_log = None
         self.training_extra = None      # `extra training` (owner, 2026-11-16)
@@ -463,8 +464,12 @@ class ApplicationService:
                 read = self.duolingo.handle(user.id, tuple(incoming.images), incoming.received_at)
                 if read is not None:
                     return OutgoingMessage(text=read)
+            if incoming.images and self.workout_photo is not None:
+                read = self.workout_photo.handle(user.id, tuple(incoming.images), incoming.received_at)
+                if read is not None:
+                    return read if isinstance(read, OutgoingMessage) else OutgoingMessage(text=read)
             if incoming.images:
-                logger.info("A DM with %d picture(s) was neither a Sleep Score nor a Duolingo streak; only its text is handled.", len(incoming.images))
+                logger.info("A DM with %d picture(s) was not a Sleep Score, a Duolingo streak or a workout; only its text is handled.", len(incoming.images))
                 if not (incoming.text or "").strip():                     # D168: a picture alone gets an answer, never a guess about what it shows
                     return OutgoingMessage(text=self.unread_picture)
             confirmed = self._confirm_pending_forget(incoming.text, context)

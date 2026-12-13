@@ -1953,6 +1953,22 @@ def main() -> None:
             logger.info("Duolingo streak screenshots count (+0.05 a day); a reminder at 20:00 when none came.")
         except Exception:
             logger.exception("Duolingo could not be set up; NOT active.")
+        # D199 (owner, 2026-12-13): a screenshot of a finished workout in his app counts like the Chaster photo of the gym.
+        try:
+            from system.sleep_photo_wiring import SLEEP_PHOTO_MODEL as _VM3, ollama_reader as _reader3
+            from system.dm_actions import ObedienceDm
+            from training.screenshot import READ_PROMPT as _WP, READ_SCHEMA as _WS, WorkoutScreenshot
+            _plan3 = getattr(obedience, "training", None)
+            workout_photo = WorkoutScreenshot(core, user_id=obedience.user_id, read=_reader3(config.ollama_host, _VM3, prompt=_WP, schema=_WS),
+                                              today=obedience._ports.today, settle=obedience.screenshot_proof, sessions=obedience.training_dates,
+                                              plan=(lambda t=_plan3: t.plan) if _plan3 is not None else None,
+                                              log=(lambda text, at, t=_plan3, u=obedience.user_id: getattr(t.log(u, text, at), "text", None)) if _plan3 is not None else None)
+            application_service.workout_photo = workout_photo
+            bot.dm_actions["workout"] = ObedienceDm(workout_photo, resolve_user=resolve_user, now=clock.now)        # D200: "Yes, log them"
+            obedience.screenshots = True
+            logger.info("Screenshots of a finished workout count for a training session.")
+        except Exception:
+            logger.exception("Workout screenshots could not be set up; NOT active.")
     # D116 (owner, 2026-12-05, "On for me too"): milestone cards (days in the lock, tasks done); `milestones off` stops them.
     if config.owner_user_id:
         try:
