@@ -70,6 +70,8 @@ from chaster.token_manager import (
 )
 from goal_management.repository import GoalManager
 from infrastructure.database import Database as CoreDatabase
+from infrastructure.database import apply_transition as _apply_transition
+from notifications.queue import enqueue_in_transaction as _enqueue
 from infrastructure.decision_log import decision
 from infrastructure.pass_errors import log_fallback
 from iron_contract.vacation import MAX_LEAD_DAYS as VACATION_MAX_LEAD_DAYS
@@ -132,6 +134,10 @@ OPENER_NOTE = ("You are writing to the user first, unprompted, because you like 
                "the way a friend would; a workout or a task only if they told you nothing else. No task, "
                "no deadline, no photo, nothing about the release or the timer, no reminder of a duty, and no stock greeting like \"Hey there\".")
 _HELD_LOCK = threading.Lock()
+# D205 (live, 2026-12-14: a wearer's question met a model that was still loading and got "I can't generate a response right now"). For another
+# wearer (`answer_later` on), the model is asked once more; if it still can't, nothing is sent and `answer_later_now` answers on a later tick.
+LATER_EVERY = timedelta(minutes=2)
+LATER_FOR = timedelta(hours=12)
 HELD_FOR = timedelta(minutes=10)                # D189: a message held longer than this (a transport failed half-way) is not answered
 OPENED_FOR = timedelta(hours=12)                # D188: how long the keyholder's first message is still what their next one may answer
 CODE_SAID_FOR = timedelta(minutes=10)          # D179: how long a fixed reply is still what the next message reacts to
@@ -710,7 +716,7 @@ class ApplicationService:
             return OutgoingMessage(text="Something went wrong handling that. It's been logged.")
 
     def _converse(self, user, preferences, incoming: IncomingMessage, chat_context: str | None, check_in_reply: bool, kept,
-                  parts: list[str] | None = None) -> OutgoingMessage:
+                  parts: list[str] | None = None, later: bool = False) -> OutgoingMessage:
         """The model's reply to `incoming` (D189: one or several messages in one text, `parts`). Never raises. D196 (live, 2026-12-12: "I just
         came" then "I'm sorry" were joined, and the whole-message reading of a confession saw neither): each message is read on its own."""
         parts = parts or [incoming.text]
@@ -740,8 +746,23 @@ class ApplicationService:
                 # None, not the generic top-level error path; this is a
                 # "missing required context" situation, not a bug crash.
                 return OutgoingMessage(text=render_fallback(FallbackReason.MISSING_REQUIRED_CONTEXT).text)
+            unavailable = render_fallback(FallbackReason.GENERATION_UNAVAILABLE).text
+            if getattr(self, "answer_later", False) and response.text == unavailable:
+                response = self._conversation_engine.generate_response(                 # D205: once more; a model that was loading may be there now
+                    subject_key=user.id, current_user_message=incoming.text, language="en", identity_id=preferences.identity_id,
+                    now=incoming.received_at, **context_kwargs)
+                if response.text == unavailable:
+                    if not later:
+                        with _HELD_LOCK:
+                            self.__dict__.setdefault("_later", {}).setdefault(user.id, []).append((incoming.text, chat_context, incoming.received_at))
+                        decision("conversation", "The model could not answer; the message is answered later.")
+                    if later:
+                        return OutgoingMessage(text="", held=True)
+                    if check_in_reply:
+                        return _with_line(OutgoingMessage(text=CHECK_IN_RECEIVED), kept)
+                    return kept if kept is not None and kept.text else OutgoingMessage(text="", held=True)
             embed = self._embed_from_tool_outputs(response.tool_outputs, now=incoming.received_at)
-            if check_in_reply and response.text == render_fallback(FallbackReason.GENERATION_UNAVAILABLE).text:
+            if check_in_reply and response.text == unavailable:
                 # Live, 2026-11-12: a check-in answer met a model that was still loading and got only "I can't generate a response". It was
                 # recorded all the same, so the user is told so instead of being left to wonder.
                 return self._with_self_report(_with_line(OutgoingMessage(text=CHECK_IN_RECEIVED_WITHOUT_MODEL), kept), user.id, incoming.text, incoming.received_at,
@@ -769,6 +790,39 @@ class ApplicationService:
             return []
         newest = held[-1][3]
         return [h for h in held if newest - h[3] <= HELD_FOR]
+
+    def answer_later_now(self, now: datetime) -> int:
+        """D205: messages the model could not answer get their answer now, as a message of its own; the ones it still can't answer wait for the
+        next try (at most every LATER_EVERY, for LATER_FOR). Returns how many were answered. Never raises."""
+        if now - self.__dict__.get("_later_tried", datetime.min.replace(tzinfo=now.tzinfo)) < LATER_EVERY:
+            return 0
+        self._later_tried = now
+        with _HELD_LOCK:
+            waiting = self.__dict__.setdefault("_later", {})
+            batches = {user_id: [e for e in items if now - e[2] <= LATER_FOR] for user_id, items in waiting.items()}
+            waiting.clear()
+        answered = 0
+        for user_id, items in batches.items():
+            if not items:
+                continue
+            try:
+                user = self.user_service.get_user(user_id)
+                preferences, _created = self.onboarding_service.get_or_create_preferences(user_id, now=now)
+                incoming = IncomingMessage(channel="later", external_user_id=user_id, text="\n\n".join(e[0] for e in items), received_at=items[-1][2])
+                answer = self._converse(user, preferences, incoming, _joined([e[1] for e in items]), False, None, parts=[e[0] for e in items], later=True)
+            except Exception:
+                logger.exception("A message that waited for the model could not be answered; it waits for the next try.")
+                answer = OutgoingMessage(text="", held=True)
+            if answer.held or not (answer.text or "").strip():
+                with _HELD_LOCK:
+                    self.__dict__.setdefault("_later", {}).setdefault(user_id, [])[:0] = items
+                continue
+            key = f"conversation:later:{user_id}:{items[-1][2].isoformat()}"
+            _apply_transition(self._core, write=lambda tx, _s, a=answer, k=key, u=user_id: _enqueue(
+                tx, user_id=u, kind="settings", dedupe_key=k, text=a.text, actions=a.actions, now=now))
+            decision("conversation", "A message the model could not answer earlier was answered.")
+            answered += 1
+        return answered
 
     def _answer_held(self, user, reply: OutgoingMessage, now: datetime) -> OutgoingMessage:
         """D189: their last message of a batch was answered by code, so the ones before it get the model's answer now, as one more message."""

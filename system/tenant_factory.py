@@ -505,6 +505,8 @@ class TenantFactory:
         self._recover_hours(runtime, core, db, tenant, now)
         self._read_again(runtime, core, db, tenant, now)
         self._answer_again(runtime, core, now)
+        runtime.application_service.answer_later = True                 # D205: a message the model can't answer now is answered later, never "I can't"
+        runtime.extra_ticks.append(("answer later", runtime.application_service.answer_later_now))
         self._gear_again(runtime, core, db, tenant, now)
         self._plan_fits(runtime, db, now)
         self._lock_setup(runtime, core, cfg, source, exemptions, wearer.id)
