@@ -789,8 +789,17 @@ class TenantFactory:
 
     @staticmethod
     def _answer_again(runtime, core: CoreDatabase, now) -> None:
-        """D198, once: a question about the hygiene opening or the release that an older version answered wrongly gets its answer. Never raises."""
-        from system.wearer_rules import ANSWER_AGAIN_FOR, RULES_FIXED_AT, answers_again
+        """D198, once: a question about the hygiene opening or the release that an older version answered wrongly gets its answer. D204: a second
+        round, for "are my tasks in Chaster?". Never raises."""
+        from system.wearer_rules import ANSWER_AGAIN_FOR, CHASTER_TASKS_FIXED_AT, RULES_FIXED_AT
+        for fixed_at, key, topics in ((RULES_FIXED_AT, "settings:rules_again", ("release", "hygiene")),
+                                      (CHASTER_TASKS_FIXED_AT, "settings:rules_again:d204", ("chaster_tasks",))):
+            TenantFactory._answer_round(runtime, core, now, fixed_at, key, topics)
+
+    @staticmethod
+    def _answer_round(runtime, core: CoreDatabase, now, fixed_at, key: str, topics: tuple[str, ...]) -> None:
+        from system.wearer_rules import ANSWER_AGAIN_FOR, answers_again
+        RULES_FIXED_AT = fixed_at
         day = getattr(runtime, "everyday", None)
         if day is None or day.rules is None or now >= RULES_FIXED_AT + ANSWER_AGAIN_FOR:
             return
@@ -800,7 +809,6 @@ class TenantFactory:
             from infrastructure.decision_log import decision
             from infrastructure.time_format import iso as _iso_utc
             from notifications.queue import enqueue_in_transaction
-            key = "settings:rules_again"
             with core.transaction() as tx:
                 if tx.fetch_one("SELECT 1 FROM notifications WHERE dedupe_key = ?", (key,)) is not None:
                     return
@@ -809,7 +817,7 @@ class TenantFactory:
                     (_iso_utc(RULES_FIXED_AT - ANSWER_AGAIN_FOR),))]
             cut = _iso_utc(RULES_FIXED_AT)
             first = next((i for i, row in enumerate(rows) if row[1] == "user" and row[0] >= cut), len(rows))
-            text = answers_again(rows[:first] + [row for row in rows[first:] if row[1] == "assistant"][:1], day.rules())
+            text = answers_again(rows[:first] + [row for row in rows[first:] if row[1] == "assistant"][:1], day.rules(), topics)
             if text is not None:
                 apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=runtime.wearer_user_id, kind="settings", dedupe_key=key,
                                                                                   text=text, now=now + timedelta(seconds=3)))

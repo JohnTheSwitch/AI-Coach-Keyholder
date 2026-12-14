@@ -180,7 +180,7 @@ class TestASession:
         servers, told, done = [], [], []
         s = _sessions([], servers)
         s.start(1, "alone", on_problem=told.append, on_done=lambda: done.append(1))
-        _wait(s, 45)                                                    # the scan waits 30 s (live, 2026-11-25)
+        _wait(s, 75)                                                    # two scans of 30 s (live, 2026-11-25; D204)
         assert told and not done and "ScalarCmd" not in [k for k, _ in servers[0].sent]
 
     def test_no_intiface_tells_him(self) -> None:

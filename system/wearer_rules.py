@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 from infrastructure.text import plain_text
 
-__all__ = ["rule_question", "rule_answer", "hygiene_answer", "answers_again", "RuleFacts", "RULES_FIXED_AT", "ANSWER_AGAIN_FOR"]
+__all__ = ["rule_question", "rule_answer", "hygiene_answer", "answers_again", "RuleFacts", "RULES_FIXED_AT", "ANSWER_AGAIN_FOR", "CHASTER_TASKS_FIXED_AT"]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -35,6 +35,7 @@ _LEAD = r"(?:(?:sir|mistress|miss|ok|okay|and|so|but|also|hi|hello|thank you|tha
 _LEAD += r"i was wondering|i wonder|please|tell me|explain)\b[\s,.:!]*)*"
 _TAIL = r"(?:[\s,.!?]*(?:sir|mistress|miss|please|then|exactly|again|right now|now|today|here|for me|with you|in this|thank you|thanks))*[\s,.!?]*"
 _MY = r"(?:a|an|my|the|your|these|any|some|more|another)"
+_SECTION = r"(?:'?tasks?'?|workouts?|training) (?:section|tab|list|page|part)"      # D204
 _TOPICS = tuple((topic, re.compile(_LEAD + "(?:" + pattern + ")" + _TAIL)) for topic, pattern in (
     ("release", rf"how (?:do|can|could|would) i (?:earn|get|win|deserve) (?:{_MY} )?(?:release|releases|token|tokens|release token)"
                 rf"|how (?:do|does) (?:{_MY} )?(?:release|releases|token|tokens|release tokens) work|how (?:is|are) (?:{_MY} )?(?:release|releases|tokens) earned"
@@ -66,6 +67,10 @@ _TOPICS = tuple((topic, re.compile(_LEAD + "(?:" + pattern + ")" + _TAIL)) for t
     ("check_ins", r"how (?:do|does) (?:the |my |your )?(?:check-?ins?|checkins?|check ins?) work|how often (?:do|should|must|will) (?:i|you) check in(?: with me)?|when (?:do|should|must) i check in"
                   r"|when (?:is|are) (?:my |the )?(?:next )?(?:check-?ins?|check ins?)|what (?:is|are) (?:a |the )?(?:check-?ins?|check ins?)|should i check in"),
     ("safeword", r"(?:do|can) i (?:have|get|use) a safe ?word|what (?:is|s|'s) (?:my |the |our )?safe ?word|is there a safe ?word|how do i (?:use a )?safe ?word"),
+    # D204 (live, 2026-12-14: "are you also placing it in the 'tasks' section of Chaster?" met a model that was not loaded)
+    ("chaster_tasks", rf"(?:are|do|will|did) you (?:also )?(?:put|putting|place|placing|add|adding|send|sending|assign|assigning) (?:it|them|the tasks?|my tasks?|tasks|the workouts?|my workouts?|workouts?) (?:also )?(?:in|into|on|to) (?:the )?(?:{_SECTION} (?:of|in|on) chaster|chaster(?:'s)?(?: {_SECTION})?)(?: .*)?"
+                      rf"|(?:do|should|must) i (?:need to |have to )?(?:also )?(?:mark|check|tick) (?:them|it|my tasks?|tasks|the tasks?|my workouts?|workouts?) (?:off |as done |as complete |complete |done )?(?:in|on) (?:the )?(?:{_SECTION} (?:of|in|on) chaster|chaster(?:'s)?(?: {_SECTION})?)(?: .*)?"
+                      r"|(?:are|is) (?:my |the )?(?:tasks?|workouts?) (?:also )?in chaster(?: .*)?"),
     ("trust", r"what (?:is|s|'s) (?:my )?trust(?: score| level)?|how (?:much|high) (?:do you trust me|is my trust(?: score)?)|how does trust work|do you trust me"),
 ))
 
@@ -91,15 +96,17 @@ def rule_question(text: str) -> str | None:
 # RULES_FIXED_AT, and only while the version is new.
 RULES_FIXED_AT = datetime(2026, 12, 14, 0, 0, tzinfo=timezone.utc)
 ANSWER_AGAIN_FOR = timedelta(days=2)
-_FIRST_WORDS = {"release": "You earn it.", "hygiene": "For a hygiene break"}
+_FIRST_WORDS = {"release": "You earn it.", "hygiene": "For a hygiene break", "chaster_tasks": "every task I give you"}
+# D204: a second round, for a question met by a model that was not loaded (its own notice key, so it is sent even after the first round's)
+CHASTER_TASKS_FIXED_AT = datetime(2026, 12, 14, 18, 30, tzinfo=timezone.utc)
 
 
-def answers_again(messages: list[tuple[str, str, str]], facts: RuleFacts) -> str | None:
-    """`messages`: (created_at, role, content) in order. The text that answers each hygiene or release question whose reply did not; None when there is none."""
+def answers_again(messages: list[tuple[str, str, str]], facts: RuleFacts, topics: tuple[str, ...] = ("release", "hygiene")) -> str | None:
+    """`messages`: (created_at, role, content) in order. The text that answers each question of `topics` whose reply did not; None when there is none."""
     said: list[str] = []
     for i, (_at, role, text) in enumerate(messages):
         topic = rule_question(text) if role == "user" else None
-        if topic not in _FIRST_WORDS or any(_FIRST_WORDS[topic] in answer for answer in said):
+        if topic not in _FIRST_WORDS or topic not in topics or any(_FIRST_WORDS[topic] in answer for answer in said):
             continue
         reply = next((content for _a, r, content in messages[i + 1:] if r == "assistant"), None)
         if reply is not None and _FIRST_WORDS[topic] not in (reply or ""):
@@ -129,6 +136,10 @@ def rule_answer(topic: str, facts: RuleFacts) -> str:
                 f"{facts.release_hours} hours. I don't say in advance when, or how far along you are.")
     if topic == "hygiene":
         return hygiene_answer(facts)
+    if topic == "chaster_tasks":
+        how = ("Telling me here that it's done counts, and so does marking it done there; one of them is enough." if not facts.photos else
+               "Send its photo there, with Chaster's code; that's how it counts.")
+        return f"Yes: every task I give you, workouts too, is also in Chaster's Tasks section. {how}"
     if topic == "frozen":
         return ("Because I hold it. While your lock is frozen, its timer can't let you out, only I can. Nothing else changes: hygiene openings, exemptions and earned "
                 "releases still open it, and Chaster's own emergency unlock always works.")

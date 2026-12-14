@@ -160,3 +160,24 @@ class TestAYesAfterTheDeadline:
         everyday._open_meant = None
         everyday.obedience.open_task = lambda: {"id": "ccccdddd-0000-4000-8000-000000000002", "catalog_key": "training:legs_a"}
         assert everyday.press(user_id=day.user, row_id=card, action="meant_yes", now=NOW).startswith("That question is closed")
+
+
+class TestTasksInChaster:
+    """D204 (live, 2026-12-14): "are my tasks in Chaster's tasks section too?" met a model that was not loaded. Invented wording."""
+
+    @pytest.mark.parametrize("text", ["Sir, for a workout of the day, are you also placing it in the 'tasks' section of Chaster? I only said here it was done.",
+                                      "Do I have to mark my workouts as done in Chaster?", "Are my tasks also in Chaster?"])
+    def test_it_is_a_rule_question(self, text) -> None:
+        assert rule_question(text) == "chaster_tasks"
+
+    def test_not_other_chaster_talk(self) -> None:
+        assert rule_question("Is Chaster down?") is None and rule_question("I like the Chaster app") is None
+
+    def test_the_answer_fits_their_photos(self) -> None:
+        assert "one of them is enough" in rule_answer("chaster_tasks", FACTS.__class__(**{**FACTS.__dict__, "photos": False}))
+        assert "Send its photo there" in rule_answer("chaster_tasks", FACTS)
+
+    def test_a_reply_that_failed_is_answered_once(self) -> None:
+        said = answers_again([("a", "user", "Are my tasks also in Chaster?"), ("b", "assistant", "I can't generate a response right now.")], FACTS, ("chaster_tasks",))
+        assert said.startswith("About your question earlier:") and "every task I give you" in said
+        assert answers_again([("a", "user", "Are my tasks also in Chaster?"), ("b", "assistant", "I can't generate a response right now.")], FACTS) is None

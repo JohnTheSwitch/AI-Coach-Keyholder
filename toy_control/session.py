@@ -320,6 +320,8 @@ class ToySessions:
             ping_every = float(info.get("MaxPingTime") or 0) / 1000 / 2 if isinstance(info, dict) else 0.0
             devices = await client.device_list() or await client.scan(SCAN_SECONDS)
             device = pick_device(devices)
+            if device is None and not stop.is_set():                  # D204 (live, 2026-12-14): a toy slow to wake was found by a second search
+                device = pick_device(await client.scan(SCAN_SECONDS))
             if device is None:
                 raise LookupError("the toy was not found")
             logger.info("Toy session started: %d steps.", len(pattern))

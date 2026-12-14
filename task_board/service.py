@@ -287,7 +287,7 @@ class TaskBoard:
                        (ident, _iso(now), row["id"]))
 
         apply_transition(self._core, write=write)
-        return "Go. It will be in Chaster in a moment: photo with Chaster's code within the hour."
+        return "Go. It will be in Chaster in a moment; that message says by when."       # D204: its deadline is the task's own, not "within the hour"
 
     # ------------------------------------------------------------------ outcomes
 
