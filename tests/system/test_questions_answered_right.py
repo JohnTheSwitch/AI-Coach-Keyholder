@@ -181,3 +181,11 @@ class TestTasksInChaster:
         said = answers_again([("a", "user", "Are my tasks also in Chaster?"), ("b", "assistant", "I can't generate a response right now.")], FACTS, ("chaster_tasks",))
         assert said.startswith("About your question earlier:") and "every task I give you" in said
         assert answers_again([("a", "user", "Are my tasks also in Chaster?"), ("b", "assistant", "I can't generate a response right now.")], FACTS) is None
+
+
+@pytest.mark.parametrize("text, wanted", [("Thank you Sir. Are you able to give a task now?", True), ("Would you be willing to give me a task?", True),
+                                          ("Can you give a task to my friend?", False), ("I gave a task to him", False)])
+def test_asking_whether_a_task_can_come(text, wanted) -> None:
+    """D206 (live, 2026-12-14): "are you able to give a task now?" went to the model, which was not there."""
+    from system.wearer_requests import wants_a_task
+    assert wants_a_task(text) is wanted

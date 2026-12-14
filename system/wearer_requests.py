@@ -240,7 +240,7 @@ def switch_request(text: str) -> tuple[str, str] | None:
 _A_TASK = r"(?:a|an|another|one|my|the|some|today's|my next|the next|an extra|a new)(?: more)?(?: (?:new|erotic|daily|extra|other|kinky|fun|small|first|next))* tasks?"
 _WHEN = r"(?: (?:now|today|tonight|right now|at once|this morning|this evening))?"
 _WANTS_TASK = re.compile(
-    rf"(?:(?:can|could|may|might) i (?:please )?(?:have|get|do|receive) {_A_TASK}|(?:(?:can|could|will|would) you )?(?:please )?(?:give|send|assign|set) me {_A_TASK}|"
+    rf"(?:(?:can|could|may|might) i (?:please )?(?:have|get|do|receive) {_A_TASK}|(?:(?:can|could|will|would) you |(?:are|would|will) you (?:be )?(?:able|willing|ready) to )?(?:please )?(?:give|send|assign|set) (?:me )?{_A_TASK}|"
     rf"i(?:'d| would) (?:like|love) {_A_TASK}|i (?:want|need) {_A_TASK}|(?:do you have|have you got|is there|any) (?:a |any )?tasks?(?: for me)?|"
     rf"(?:i'm |i am )?ready for {_A_TASK}|got a task for me|"
     rf"(?:do you have|have you got|is there|got) (?:something|anything)(?: else| more| new)? (?:for me(?: to do)?|to do(?: for me)?)){_WHEN}")
