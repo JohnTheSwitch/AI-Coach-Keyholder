@@ -663,9 +663,12 @@ def _cli_review(config, core, *, command: str, detail: str, now) -> None:
         logging.getLogger("ai_coach_keyholder.cli").exception("The finding for Claude's review could not be raised for `%s` (%s).", command, detail)
 
 
-def run_claude_note(args, *, out, now) -> int:
+def run_claude_note(args, *, out, now, sources=None) -> int:
     """Owner, 2026-12-01 ("I want you to do those things (planning, judging, pattern analysis) ... I want you to do this on your own whenever
-    you can"): Claude's evening review speaks to him through the bot. A message only: it changes no state and decides nothing. Owner id, --yes."""
+    you can"): Claude's evening review speaks to him through the bot. A message only: it changes no state and decides nothing. Owner id, --yes.
+    D207 (owner, 2026-12-14: "yes, send it"): with `--tenant` it goes to that wearer in the keyholder's voice, not as "From Claude"."""
+    if getattr(args, "tenant", None) and args.tenant != "tenant_0":
+        return _note_to_wearer(args, out=out, now=now, sources=sources)
     config, core = _owner_core(args, out)
     if core is None:
         return 3
@@ -688,6 +691,28 @@ def run_claude_note(args, *, out, now) -> int:
 
 
 CLAUDE_NOTE_KIND = "claude_coach"
+WEARER_NOTE_KIND = "settings"
+
+
+def _note_to_wearer(args, *, out, now, sources=None) -> int:
+    """D207: one message to another wearer, written as the keyholder; the owner must have approved its wording."""
+    text = (args.text or "").strip()
+    if not text or not args.yes:
+        print("Refused: give a --text and --yes.", file=out)
+        return 3
+    found = _wearer_db(args, out, sources)
+    if found is None:
+        return 3
+    db, user, label = found
+    import uuid as _uuid
+
+    from infrastructure.database import apply_transition
+    from notifications.queue import enqueue_in_transaction
+    at = now()
+    apply_transition(db, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=user, kind=WEARER_NOTE_KIND,
+                                                                     dedupe_key=f"owner:note:{_uuid.uuid4()}", text=text, now=at))
+    print(f"{label}: queued; the bot sends it on its next pass.", file=out)
+    return 0
 
 
 def run_claude(args, *, out, now) -> int:
@@ -1650,6 +1675,7 @@ def main(argv: list[str], *, out: TextIO | None = None,
     cn.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
     cn.add_argument("--text", required=True)
     cn.add_argument("--yes", action="store_true", help="confirm")
+    cn.add_argument("--tenant", help="D207: another wearer's tenant id; the message goes to them in the keyholder's voice")
     pe = sub.add_parser("penalty-window-end", help="LIVE, owner only (2026-11-29): end the running Penalty Window now (manual termination).")
     pe.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
     pe.add_argument("--reason", required=True, help="why it ends early (stored with the event)")
