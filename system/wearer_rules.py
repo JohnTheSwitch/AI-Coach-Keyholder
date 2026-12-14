@@ -71,7 +71,10 @@ _TOPICS = tuple((topic, re.compile(_LEAD + "(?:" + pattern + ")" + _TAIL)) for t
     ("chaster_tasks", rf"(?:are|do|will|did) you (?:also )?(?:put|putting|place|placing|add|adding|send|sending|assign|assigning) (?:it|them|the tasks?|my tasks?|tasks|the workouts?|my workouts?|workouts?) (?:also )?(?:in|into|on|to) (?:the )?(?:{_SECTION} (?:of|in|on) chaster|chaster(?:'s)?(?: {_SECTION})?)(?: .*)?"
                       rf"|(?:do|should|must) i (?:need to |have to )?(?:also )?(?:mark|check|tick) (?:them|it|my tasks?|tasks|the tasks?|my workouts?|workouts?) (?:off |as done |as complete |complete |done )?(?:in|on) (?:the )?(?:{_SECTION} (?:of|in|on) chaster|chaster(?:'s)?(?: {_SECTION})?)(?: .*)?"
                       r"|(?:are|is) (?:my |the )?(?:tasks?|workouts?) (?:also )?in chaster(?: .*)?"),
-    ("trust", r"what (?:is|s|'s) (?:my )?trust(?: score| level)?|how (?:much|high) (?:do you trust me|is my trust(?: score)?)|how does trust work|do you trust me"),
+    ("trust", r"what (?:is|s|'s) (?:my )?(?:trust|honesty)(?: score| level)?|how (?:much|high) (?:do you trust me|is my (?:trust|honesty)(?: score| level)?)|how does (?:trust|honesty)(?: score)? work|do you trust me"
+              # D208 (owner, 2026-12-14: "How can I bring up my honesty score?" was told it "isn't one of your rules here")
+              r"|how (?:can|do|could|should) i (?:bring up|raise|increase|improve|build(?: up)?|earn|get(?: back)?|boost|grow) (?:my |your )?(?:trust|honesty)(?: score| level)?(?: .*)?"
+              r"|(?:do|did) you (?:have|keep|track|give me) (?:a |an )?(?:trust|honesty)(?: score| level)?(?: (?:for|on|of) me)?|(?:is there|do i have) (?:a |an )?(?:trust|honesty) (?:score|level)"),
 ))
 
 
@@ -170,5 +173,8 @@ def rule_answer(topic: str, facts: RuleFacts) -> str:
     if topic == "safeword":
         return ("Yes: `red`. It ends your open task at once, with no consequence and no questions. If you need to get out of the device, Chaster's own emergency unlock is always "
                 "yours, and `halt` stops every lock action.")
-    return ("Trust is how far I can rely on your word. Answered check-ins, finished tasks and honesty build it; misses and excuses cost it. More Trust means fewer check-ins and "
-            "more freedom. I don't tell you the number.")
+    return (f"{TRUST_WORDS} Answered check-ins and finished tasks build it too; misses and excuses cost it. More Trust means fewer check-ins and more freedom.")
+
+
+# D208 (owner, 2026-12-14: "yes, use that wording"): the score exists and is kept hidden; never deny it
+TRUST_WORDS = "I keep a score of how much I can trust you, but I don't show it. Telling the truth and owning up raise it."

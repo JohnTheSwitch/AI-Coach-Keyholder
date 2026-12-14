@@ -228,7 +228,8 @@ class TestTheRules:
     @pytest.mark.parametrize("text, topic", [
         ("How do I earn a release?", "release"), ("Sir, how many tokens do I have?", "release"), ("Why is my lock frozen?", "frozen"), ("Who sees my photos?", "tasks"),
         ("What kind of tasks will I get?", "tasks"), ("What happens if I miss a check-in?", "missed"), ("How often should I check in, Sir?", "check_ins"),
-        ("Do I have a safeword?", "safeword"), ("What is my trust score?", "trust"), ("Thank you Sir. How do releases work?", "release")])
+        ("Do I have a safeword?", "safeword"), ("What is my trust score?", "trust"), ("Thank you Sir. How do releases work?", "release"),
+        ("How can I bring up my honesty score?", "trust"), ("Do you keep a trust score?", "trust"), ("How do I raise my trust?", "trust")])
     def test_the_question_is_recognised(self, text, topic) -> None:
         assert rule_question(text) == topic
 
@@ -239,9 +240,11 @@ class TestTheRules:
     def test_the_answers_name_nothing_hidden(self, day) -> None:
         for topic in ("release", "frozen", "tasks", "missed", "check_ins", "safeword", "trust"):
             text = rule_answer(topic, day.rt.everyday.rules())
-            assert len(text) < 1200 and not any(w in text.lower() for w in ("token pool", "threshold", "conditioning", "%", "score"))
+            hidden = ("token pool", "threshold", "conditioning", "%") + (() if topic == "trust" else ("score",))   # D208: the Trust score is named, never shown
+            assert len(text) < 1200 and not any(w in text.lower() for w in hidden)
             assert re.search(r"\d\.\d", text) is None
         assert "Chaster's community votes" in rule_answer("tasks", day.rt.everyday.rules())
+        assert rule_answer("trust", day.rt.everyday.rules()).startswith("I keep a score of how much I can trust you, but I don't show it.")
         assert "You earn it." in day.ask("How do I earn a release?")
 
 
