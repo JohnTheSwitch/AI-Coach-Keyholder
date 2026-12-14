@@ -80,3 +80,9 @@ def test_the_workout_task_in_their_words(text) -> None:
 
 def test_the_chat_never_mocks_an_explanation() -> None:
     assert "never mock or dismiss it" in ENGLISH_BEHAVIOR_RULES and "Never decide yourself whether they broke a rule" in ENGLISH_BEHAVIOR_RULES
+
+
+def test_a_report_about_the_chaster_app_is_no_status_question() -> None:
+    from chaster.llm_tools import is_chaster_status_query
+    assert not is_chaster_status_query("Your earlier message only reached me now, not at the same time as the others. Maybe the Chaster app was slow.")
+    assert is_chaster_status_query("chaster status") and is_chaster_status_query("How much time is left on Chaster?")

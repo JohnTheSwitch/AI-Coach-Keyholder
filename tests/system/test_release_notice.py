@@ -128,7 +128,7 @@ class TestStep3:
         w = Harness(tmp_path)
         target, _ = w.go_to_due()
         at = target + timedelta(minutes=2)
-        assert w.check_ins.on_user_message(U, "good day, all done", at) is True
+        assert w.check_ins.on_user_message(U, "good day, all done", at) == "answered"
         report = w.tick(at + timedelta(seconds=30))
         assert "commit:authorized" in report.notes and w.transport.calls == [("unfreeze", "lock-1")]
         assert [k for k, _ in w.timeline] == ["message", "message", "unfreeze"]

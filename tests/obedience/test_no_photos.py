@@ -126,3 +126,34 @@ def test_the_owners_command(tmp_path, monkeypatch) -> None:
         args = SimpleNamespace(**({"tenant_id": "tenant_fox", "tenant_command": "task-photos", "on": False, "off": False, "status": False} | flags))
         assert _tenant_custom_tasks(args, services, out := io.StringIO(), lambda: MORNING) == 0
         assert task_photos_on(w.core, "fox") is state and f"tenant_fox: {'on' if state else 'off'}." in out.getvalue()
+
+
+class TestDoneInTime:
+    """D203 (live, 2026-12-14): "done" said before the deadline, read late (the bot was off), and the yes to "is it done?" came after it failed."""
+
+    def _missed(self, tmp_path):
+        w = NoPhotos(tmp_path)
+        deadline = datetime.fromisoformat(w.row()["deadline"].replace("Z", "+00:00"))
+        w.tasks.tick(deadline + timedelta(minutes=5))
+        assert w.row()["status"] == "failed" and w.row()["outcome"] == "missed"
+        ident = w.row()["id"]
+        with w.core.transaction() as tx:
+            tx.execute("INSERT INTO infraction_signals (id, user_id, kind, subject_id, trust_domain, detail, status, review_after, incident_id, created_at) "
+                       "VALUES ('sig', ?, 'obedience_missed', ?, 'tasks', 'Missed.', 'waiting', ?, 'inc', ?)",
+                       (U, ident, deadline.isoformat(), deadline.isoformat()))
+        return w, deadline
+
+    def test_said_before_the_deadline_it_counts(self, tmp_path) -> None:
+        w, deadline = self._missed(tmp_path)
+        said = w.tasks.done_in_time(w.row()["id"][:8], deadline - timedelta(minutes=30), deadline + timedelta(hours=8))
+        assert said.startswith("Counted:") and (w.row()["status"], w.row()["outcome"], w.row()["review_status"]) == ("passed", "verified", HIS_WORD)
+        with w.core.transaction() as tx:
+            row = tx.fetch_one("SELECT status, cleared_reason FROM infraction_signals WHERE id = 'sig'")
+            assert (row["status"], row["cleared_reason"]) == ("cleared", "done_in_time")
+            assert tx.fetch_one("SELECT 1 FROM notifications WHERE dedupe_key = 'infraction:claude:sig'") is None
+        assert w.tasks.done_in_time(w.row()["id"][:8], deadline - timedelta(minutes=30), deadline + timedelta(hours=9)) is None
+
+    def test_said_after_the_deadline_it_stays_missed(self, tmp_path) -> None:
+        w, deadline = self._missed(tmp_path)
+        assert w.tasks.done_in_time(w.row()["id"][:8], deadline + timedelta(minutes=30), deadline + timedelta(hours=8)) is None
+        assert w.row()["status"] == "failed"

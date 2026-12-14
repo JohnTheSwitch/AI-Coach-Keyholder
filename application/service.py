@@ -136,6 +136,8 @@ HELD_FOR = timedelta(minutes=10)                # D189: a message held longer th
 OPENED_FOR = timedelta(hours=12)                # D188: how long the keyholder's first message is still what their next one may answer
 CODE_SAID_FOR = timedelta(minutes=10)          # D179: how long a fixed reply is still what the next message reacts to
 CHECK_IN_RECEIVED_WITHOUT_MODEL = "Got your check-in answer, it's recorded. I can't say more right now; give me a minute and talk to me again."
+# D203 (live, 2026-12-14: a wearer said the bot never acknowledges a check-in; the model chatted about the content of each answer instead)
+CHECK_IN_RECEIVED = "Check-in received."
 
 # Live, 2026-11-12: a confession of edging during a hygiene opening got "Good for you, taking care of your hygiene needs", and an earlier one was
 # saved to memory the wrong way round ("without edging"). On a turn that reads as owning up, the model gets this note as the last thing before the
@@ -701,7 +703,7 @@ class ApplicationService:
             if earlier:                                                  # D189: their quick messages get one answer
                 incoming = replace(incoming, text="\n\n".join(parts))
                 chat_context = _joined([e[1] for e in earlier] + [chat_context])
-                check_in_reply = check_in_reply or any(e[2] for e in earlier)
+                check_in_reply = check_in_reply or next((e[2] for e in earlier if e[2]), False)
             return self._converse(user, preferences, incoming, chat_context, check_in_reply, kept, parts=parts)
         except Exception:
             logger.exception("ApplicationService.handle_message failed for channel=%r", incoming.channel)
@@ -744,7 +746,10 @@ class ApplicationService:
                 # recorded all the same, so the user is told so instead of being left to wonder.
                 return self._with_self_report(_with_line(OutgoingMessage(text=CHECK_IN_RECEIVED_WITHOUT_MODEL), kept), user.id, incoming.text, incoming.received_at,
                                               parts=parts)
-            reply = self._with_coach_cards(OutgoingMessage(text=finish_reply(response.text, incoming.text), embed=embed), user.id, incoming.text, response, check_in_reply, incoming.received_at)
+            said = finish_reply(response.text, incoming.text)
+            if check_in_reply == "answered" and said:
+                said = f"{CHECK_IN_RECEIVED} {said}"
+            reply = self._with_coach_cards(OutgoingMessage(text=said, embed=embed), user.id, incoming.text, response, bool(check_in_reply), incoming.received_at)
             reply = self._with_self_report(_with_line(reply, kept), user.id, incoming.text, incoming.received_at, parts=parts)
             # Only the model's own words are restored after a restart; a fallback text is not the model speaking.
             return replace(reply, from_model=getattr(response.response_category, "value", None) != "error_fallback")
@@ -754,7 +759,7 @@ class ApplicationService:
 
     def _hold(self, user_id: str, text: str, chat_context: str | None, check_in_reply: bool, at: datetime) -> None:
         with _HELD_LOCK:
-            self.__dict__.setdefault("_held", {}).setdefault(user_id, []).append((text, chat_context, bool(check_in_reply), at))
+            self.__dict__.setdefault("_held", {}).setdefault(user_id, []).append((text, chat_context, check_in_reply or False, at))
 
     def _take_held(self, user_id: str) -> list[tuple[str, str | None, bool, datetime]]:
         """D189: what this user wrote that waits for an answer, oldest first; anything older than HELD_FOR is dropped (a transport that failed half-way)."""
@@ -865,7 +870,8 @@ class ApplicationService:
         if self._check_in_listener is None:
             return False
         try:
-            return self._check_in_listener(user_id, text, now) is True
+            got = self._check_in_listener(user_id, text, now)
+            return got if got is True or got == "answered" else False
         except Exception:
             logger.exception("Check-in listener failed; the message is handled normally.")
             return False

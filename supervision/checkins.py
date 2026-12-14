@@ -93,6 +93,8 @@ MORNING_ASK_SPAN_MINUTES = 120
 MORNING_ASK = ("Good morning. Your morning report: tell me your plan for today, in your own words. Any answer counts. "
                "Due by {due}; none by then counts as a missed check-in.")
 DUTY_SLOTS = (91, 92, 93, 94, 95)                # protocol duties (owner, 2026-11-16; protocol/): thank-yous and the weekly reflection
+ANSWERED = "answered"        # D203: on_user_message's value for the first answer to a check-in, so the reply can say it was received
+
 # Owner, 2026-12-02 ("Check-in rescue"; 12 of 27 missed in November): one reminder for an unanswered check-in, at the later of 20 minutes after
 # it was sent and 30 minutes before its deadline. Answered in time, it counts fully. Never for the release check-in (it costs nothing).
 REMIND_AFTER = timedelta(minutes=20)
@@ -305,10 +307,10 @@ class CheckInService:
 
     # ------------------------------------------------------------------ user replies
 
-    def on_user_message(self, user_id: str, text: str, now: datetime) -> bool:
+    def on_user_message(self, user_id: str, text: str, now: datetime) -> bool | str:
         """Called for a free-text message (never a command) from the user. If a check-in is waiting
         for an answer, records the reply for evaluation. Returns True if it was consumed as a reply
-        (the normal conversation still proceeds)."""
+        (the normal conversation still proceeds); D203: ANSWERED (truthy) when it was the first answer to it."""
         if user_id != self._user or not isinstance(text, str) or not text.strip():
             return False
         text = text.strip()[:_MAX_RESPONSE_CHARS]
@@ -328,10 +330,10 @@ class CheckInService:
                 merged = (row["response_text"] or "") + "\n" + text
                 tx.execute("UPDATE check_ins SET response_text = ?, updated_at = ? WHERE id = ?",
                            (merged[:_MAX_RESPONSE_CHARS], _iso(now), row["id"]))
-            else:
-                tx.execute("UPDATE check_ins SET status = 'responded', response_text = ?, responded_at = ?, "
-                           "updated_at = ? WHERE id = ? AND status = ?", (text, _iso(now), _iso(now), row["id"], row["status"]))
-            return True
+                return True
+            tx.execute("UPDATE check_ins SET status = 'responded', response_text = ?, responded_at = ?, "
+                       "updated_at = ? WHERE id = ? AND status = ?", (text, _iso(now), _iso(now), row["id"], row["status"]))
+            return ANSWERED if row["status"] == "sent" else True
 
         return apply_transition(self._core, write=write)
 

@@ -179,7 +179,8 @@ def is_chaster_status_query(message: str) -> bool:
     token_set = set(tokens)
     if token_set & _PHYSICAL_LOCK_WORDS:
         return False
-    if any(t.startswith("chaster") for t in tokens) and token_set & _STATUS_CUES:
+    if (any(t.startswith("chaster") for t in tokens) and token_set & _STATUS_CUES
+            and ("?" in message or len(message) <= MAX_PLAIN_STATUS_CHARACTERS)):     # D202 (live, 2026-12-14): a long report naming "the Chaster app" and "time" got the status
         return True
     if (
         "?" in message

@@ -481,7 +481,7 @@ class TestMorningReport:
         with e.core.transaction() as tx:
             note = tx.fetch_one("SELECT text FROM notifications WHERE dedupe_key LIKE 'check_in:morning:%'")["text"]
         assert "plan for today" in note and "12:00" in note and self._morning(e)[0]["status"] == "sent"
-        assert e.svc.on_user_message(U, "Gym after work, then laundry.", local(MON, 8, 5)) is True
+        assert e.svc.on_user_message(U, "Gym after work, then laundry.", local(MON, 8, 5)) == "answered"                 # D203: the first answer
         e.svc.tick(local(MON, 8, 6))
         assert self._morning(e)[0]["status"] == "answered" and e.evaluated == [] and e.events("check_in.answered")
 

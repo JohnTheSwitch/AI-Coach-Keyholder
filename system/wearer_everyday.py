@@ -163,7 +163,9 @@ class Everyday:
             key = label.lower().replace("_", "-")
             if rest != key and not rest.startswith(key + "-"):
                 continue
-            task = rest[len(key) + 1:]
+            task = rest[len(key) + 1:].split("-")[0]
+            if label == "TASK_DONE" and self._said_in_time(row_id) is not None:
+                return row_id, label                                        # D203: its task may be decided since; the yes still counts from then
             if not self._possible(label, now):
                 return None
             if task and not str((self.obedience.open_task() or {}).get("id") or "").startswith(task):
@@ -228,6 +230,8 @@ class Everyday:
                     decision("settings", "A typed answer to a question asked before the restart was taken.", label=meant[1])
             if meant is None or meant[0] != row_id:
                 return "That question is closed. Just tell me again."
+            if action == "meant_yes" and meant[1] == "TASK_DONE" and (said := self._said_in_time(row_id)) is not None:
+                return self.obedience.done_in_time(said[0], said[1], now) or "That question is closed. Just tell me again."
             return self._do(meant[1], now) if action == "meant_yes" else "Then I misread you. Tell me in other words."
         if user_id != self._user or action not in ("votes_yes", "votes_no") or self.set_tasks is None:
             return "That isn't one of the options."
@@ -273,6 +277,8 @@ class Everyday:
         if self._meant is not None and len(text) <= 80:
             folded = " ".join(plain_text(text).split())
             said = "meant_no" if _NO.fullmatch(folded) is not None else "meant_yes" if _YES.fullmatch(folded) is not None else None
+            if said is None and self._meant[1] == "TASK_DONE" and says_done(text, workout=True):
+                said = "meant_yes"                                          # D203: "Yes Sir, my upper body workout is done" answers "is it done?"
             if said is not None:
                 return self.press(user_id=user_id, row_id=self._meant[0], action=said, now=now)
         if self._why is not None and len(text) <= 80:                        # D178: a typed yes or no, where the buttons aren't numbers
@@ -306,8 +312,8 @@ class Everyday:
         if label == "TASK_DONE" and _ANOTHER_DAY.search(plain_text(text)) is not None:
             return None                                                     # D198: a workout of another day is not today's task
         card = f"{uuid4()}-{label.lower().replace('_', '-')}"
-        if label == "TASK_DONE":
-            card += "-" + str((self.obedience.open_task() or {}).get("id") or "")[:8]
+        if label == "TASK_DONE":                                            # D203: and when it was said, so a late yes still counts from then
+            card += "-" + str((self.obedience.open_task() or {}).get("id") or "")[:8] + f"-{int(now.timestamp())}"
         self._meant = (card, label)
         decision("settings", "The wearer is asked whether a message meant a request.", label=label)
         question = MEANT[label][0]
@@ -315,6 +321,16 @@ class Everyday:
             question = f"{named[0].upper()}{named[1:]}: is it done?"          # D191: which task, in plain words
         return OutgoingMessage(text=question, actions=(ActionSpec(action_id=f"wearer:meant_yes:{card}", label="Yes", style="primary"),
                                                              ActionSpec(action_id=f"wearer:meant_no:{card}", label="No")))
+
+    def _said_in_time(self, card: str) -> tuple[str, datetime] | None:
+        """D203: (task id prefix, when the wearer said it was done) from a done card, when its task has been decided as missed since; else None."""
+        tail = card[37:].split("-")
+        if self.obedience is None or not hasattr(self.obedience, "done_in_time") or len(tail) != 4 or tail[:2] != ["task", "done"] or not tail[3].isdigit():
+            return None
+        open_task = self.obedience.open_task()
+        if open_task is not None and str(open_task.get("id") or "").startswith(tail[2]):
+            return None                                                     # still open: the usual "done" path
+        return tail[2], datetime.fromtimestamp(int(tail[3]), tz=timezone.utc)
 
     def _possible(self, label: str, now: datetime) -> bool:
         if label in ("TASKS_ON", "TASKS_OFF"):

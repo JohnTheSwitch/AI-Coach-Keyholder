@@ -136,3 +136,27 @@ class TestTheQuestionAfterARestart:
         everyday = self._asking(day, "TASK_DONE")
         everyday.obedience = SimpleNamespace(open_task=lambda: {"id": "aaaabbbb-0000-4000-8000-000000000001", "catalog_key": "training:upper"}, has_task_now=lambda: True)
         assert day.ask("Got yesterday's leg session finished, Sir") is None
+
+
+class TestAYesAfterTheDeadline:
+    """D203: "is it done?" asked from a message sent before the deadline; the yes came after the task failed."""
+
+    def test_the_yes_counts_from_when_it_was_said(self, day) -> None:
+        everyday = TestTheQuestionAfterARestart()._asking(day, "TASK_DONE")
+        task, late = {"id": "aaaabbbb-0000-4000-8000-000000000001", "catalog_key": "training:upper"}, []
+        everyday.obedience = SimpleNamespace(open_task=lambda: task, has_task_now=lambda: True,
+                                             done_in_time=lambda prefix, said, now: late.append((prefix, said)) or "Counted: your workout is done.")
+        assert "is it done?" in day.ask("Workout's in the bag")
+        task = None                                                     # it failed as missed meanwhile
+        assert day.ask("Yes Sir, my upper body workout is done") == "Counted: your workout is done."
+        assert late and late[0][0] == "aaaabbbb" and abs((late[0][1] - NOW).total_seconds()) < 2
+
+    def test_not_for_another_task(self, day) -> None:
+        everyday = TestTheQuestionAfterARestart()._asking(day, "TASK_DONE")
+        everyday.obedience = SimpleNamespace(open_task=lambda: {"id": "aaaabbbb-0000-4000-8000-000000000001", "catalog_key": "training:upper"},
+                                             has_task_now=lambda: True, done_in_time=lambda *a: None, press=lambda **kw: "pressed")
+        assert "is it done?" in day.ask("Workout's in the bag")
+        card = everyday._meant[0]
+        everyday._open_meant = None
+        everyday.obedience.open_task = lambda: {"id": "ccccdddd-0000-4000-8000-000000000002", "catalog_key": "training:legs_a"}
+        assert everyday.press(user_id=day.user, row_id=card, action="meant_yes", now=NOW).startswith("That question is closed")

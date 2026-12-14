@@ -2220,6 +2220,37 @@ class ObedienceTasks:
             apply_transition(self._core, write=lambda tx, _s, r=row, t=text: enqueue_in_transaction(
                 tx, user_id=self.user_id, kind="obedience_task", dedupe_key=f"obedience:moved_remind:{r['id']}", text=t, now=now, immediate=True))
 
+    def done_in_time(self, task_prefix: str, said_at: datetime, now: datetime) -> str | None:
+        """D203 (live, 2026-12-14): the wearer said a task was done in a message sent before its deadline (read late, the bot was off), was asked
+        "is it done?", and the task failed as missed before they answered yes. Their yes counts as of when they said it: the task passes on their
+        word and its open finding closes. None when there is no such task (another one, or one they told about after its deadline)."""
+        if not task_prefix or self.photos():
+            return None
+
+        def write(tx: Transaction, _s: object) -> dict | None:
+            row = tx.fetch_one("SELECT * FROM obedience_tasks WHERE user_id = ? AND id LIKE ? AND status = 'failed' AND outcome = 'missed'",
+                               (self.user_id, task_prefix + "%"))
+            if row is None or not row["deadline"] or said_at > _parse_iso(row["deadline"]) + CLOCK_SKEW:
+                return None
+            tx.execute("UPDATE obedience_tasks SET status = 'passed', outcome = 'verified', review_status = 'his_word', submitted_at = ?, decided_at = ? "
+                       "WHERE id = ? AND status = 'failed'", (_iso(said_at), _iso(now), row["id"]))
+            write_event(tx, DomainEvent(event_type="obedience.done_in_time", source_module="obedience", occurred_at=now,
+                                        payload={"obedience_task_id": row["id"], "said_at": _iso(said_at)}))
+            return dict(row)
+
+        row = apply_transition(self._core, write=write)
+        if not row:
+            return None
+        from infractions.signals import withdraw_finding
+        with self._core.transaction() as tx:
+            open_ones = tx.fetch_all("SELECT id FROM infraction_signals WHERE subject_id = ? AND kind = 'obedience_missed' "
+                                     "AND status IN ('waiting', 'judging', 'decided', 'open', 'offered')", (row["id"],))
+        for signal in open_ones:
+            withdraw_finding(self._core, signal["id"], reason="The wearer said it was done before the deadline.", now=now, cleared_reason="done_in_time", tell=False)
+        decision("obedience", "A task said to be done before its deadline (read late) counts as done on the wearer's yes.", task=row["catalog_key"])
+        named = task_name(row) or "your task"
+        return f"Counted: {named} is done. You told me before the deadline, so it isn't missed."
+
     def _take_back(self, row: dict) -> None:
         try:
             if row["task_id"] and not self._ports.halted():
