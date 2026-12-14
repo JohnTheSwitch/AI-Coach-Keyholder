@@ -784,8 +784,23 @@ def run_penalty_window_end(args, *, out, now) -> int:
     return 0
 
 
-def run_incident_withdraw(args, *, out, now) -> int:
-    """Owner, 2026-11-29: withdraws a confirmed incident (its Trust weight back, its warning and lines dropped). Owner only, --yes."""
+def run_incident_withdraw(args, *, out, now, sources=None) -> int:
+    """Owner, 2026-11-29: withdraws a confirmed incident (its Trust weight back, its warning and lines dropped). Owner only, --yes. D201: `--tenant`
+    for another wearer's."""
+    if getattr(args, "tenant", None) and args.tenant != "tenant_0":
+        if not args.yes:
+            print("Refused: add --yes to withdraw the incident.", file=out)
+            return 3
+        found = _wearer_db(args, out, sources)
+        if found is None:
+            return 3
+        db, _user, label = found
+        from trust_manager.repository import TrustManager
+        if not TrustManager(db.db_path, core=db).withdraw_incident(args.incident_id, reason=args.reason, now=now()):
+            print("Nothing withdrawn: no confirmed incident with that id, or it was already withdrawn.", file=out)
+            return 3
+        print(f"{label}: withdrawn: incident {args.incident_id} ({args.reason}).", file=out)
+        return 0
     config, core = _owner_core(args, out)
     if core is None:
         return 3
@@ -910,6 +925,42 @@ def run_check_in_excuse(args, *, out, now, sources=None) -> int:
         print("Nothing changed: no missed check-in with that id.", file=out)
         return 3
     print(f"{label}: the missed check-in of {day} is excused ({args.reason}). Its Trust comes back and the day is evaluated again in the next cycle.", file=out)
+    return 0
+
+
+def run_finding_withdraw(args, *, out, now, sources=None) -> int:
+    """D201 (owner, 2026-12-14: "Yes, do all of suggested"): an open finding of a wearer that should not count closes without consequence; they are
+    told why (`--reason`, whole sentences, written to them)."""
+    if not args.reason or not args.yes:
+        print("Refused: give a --reason and --yes.", file=out)
+        return 3
+    found = _wearer_db(args, out, sources)
+    if found is None:
+        return 3
+    db, _user, label = found
+    from infractions.signals import withdraw_finding
+    if not withdraw_finding(db, args.signal_id, reason=args.reason, now=now()):
+        print("Nothing changed: no open finding with that id.", file=out)
+        return 3
+    print(f"{label}: finding {args.signal_id} withdrawn; they are told: {args.reason}", file=out)
+    return 0
+
+
+def run_release_to_partner(args, *, out, now, sources=None) -> int:
+    """D201: an opened release becomes that weekend's free partner opening (3 hours from its opening) and its token comes back."""
+    if not args.reason or not args.yes:
+        print("Refused: give a --reason and --yes.", file=out)
+        return 3
+    found = _wearer_db(args, out, sources)
+    if found is None:
+        return 3
+    db, _user, label = found
+    from exemptions.service import release_to_partner
+    ends = release_to_partner(db, args.exemption_id, now=now())
+    if ends is None:
+        print("Nothing changed: no opened release with that id, or it is already a partner opening.", file=out)
+        return 3
+    print(f"{label}: release {args.exemption_id} is now the free weekend opening, ending {ends.isoformat()}; its token is back ({args.reason}).", file=out)
     return 0
 
 
@@ -1608,6 +1659,19 @@ def main(argv: list[str], *, out: TextIO | None = None,
     iw.add_argument("--incident-id", required=True)
     iw.add_argument("--reason", required=True)
     iw.add_argument("--yes", action="store_true", help="confirm")
+    iw.add_argument("--tenant", help="D201: another wearer's tenant id (default: your own, tenant_0)")
+    fw = sub.add_parser("finding-withdraw", help="LIVE, owner only (D201): an open finding of a wearer closes without consequence; they are told the reason.")
+    fw.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
+    fw.add_argument("--signal-id", required=True)
+    fw.add_argument("--reason", help="written to the wearer, in whole sentences")
+    fw.add_argument("--yes", action="store_true", help="confirm")
+    fw.add_argument("--tenant", help="another wearer's tenant id (default: your own, tenant_0)")
+    rp = sub.add_parser("release-to-partner", help="LIVE, owner only (D201): an opened release becomes the weekend's free partner opening; its token comes back.")
+    rp.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
+    rp.add_argument("--exemption-id", required=True)
+    rp.add_argument("--reason")
+    rp.add_argument("--yes", action="store_true", help="confirm")
+    rp.add_argument("--tenant", help="another wearer's tenant id (default: your own, tenant_0)")
     tr = sub.add_parser("tamper-review", help="LIVE, owner only (2026-11-30): Claude's review of tamper findings; without --signal-id it only lists them.")
     tr.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
     tr.add_argument("--signal-id")
@@ -1899,6 +1963,10 @@ def main(argv: list[str], *, out: TextIO | None = None,
         return run_claude(args, out=out, now=now)
     if args.command == "incident-withdraw":
         return run_incident_withdraw(args, out=out, now=now)
+    if args.command == "finding-withdraw":
+        return run_finding_withdraw(args, out=out, now=now)
+    if args.command == "release-to-partner":
+        return run_release_to_partner(args, out=out, now=now)
     if args.command == "tamper-review":
         return run_tamper_review(args, out=out, now=now)
     if args.command == "check-in-excuse":

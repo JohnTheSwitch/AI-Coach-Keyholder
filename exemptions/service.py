@@ -199,6 +199,37 @@ def is_hygiene_request(message: str) -> bool:
                for said in re.split(r"(?<=[.!?])\s+", text))
 
 
+def release_to_partner(core: CoreDatabase, exemption_id: str, *, now: datetime, penalty_window: bool = False) -> datetime | None:
+    """D201 (live, 2026-12-13: a wearer's surprise release opened while they were out; asked for their free weekend opening during it, they were told
+    "You're out on your release right now", relocked within the 3 hours and got a late-relock finding): an opened release (`decided_by` RELEASE) becomes
+    this weekend's free partner opening. It ends WEEKEND_HOURS after it opened (never earlier than before), and the release token it spent is given
+    back. Also for one already over (Claude's `release-to-partner`). Returns its new end, or None when it is no such release or was converted already."""
+    from release_engine.ledger import reverse_entry
+
+    def write(tx: Transaction, _s: object) -> datetime | None:
+        row = tx.fetch_one("SELECT user_id, opened_at, expires_at, decided_by FROM wear_exemptions WHERE id = ?", (exemption_id,))
+        if row is None or row["decided_by"] != RELEASE or not row["opened_at"] or tx.fetch_one(
+                "SELECT 1 FROM partner_free_releases WHERE exemption_id = ?", (exemption_id,)) is not None:
+            return None
+        ends = max(parse_iso(row["expires_at"]), parse_iso(row["opened_at"]) + timedelta(hours=WEEKEND_HOURS))
+        tx.execute("UPDATE wear_exemptions SET expires_at = ?, hours = ? WHERE id = ?", (_iso(ends), WEEKEND_HOURS, exemption_id))
+        if tx.fetch_one("SELECT 1 FROM wear_exemptions WHERE id = ? AND end_reason = 'relocked_late' AND relocked_at <= ?", (exemption_id, _iso(ends))):
+            tx.execute("UPDATE wear_exemptions SET end_reason = 'relocked_on_time' WHERE id = ?", (exemption_id,))
+        tx.execute("INSERT INTO partner_free_releases (exemption_id, user_id, hours, in_penalty_window, created_at) VALUES (?, ?, ?, ?, ?)",
+                   (exemption_id, row["user_id"], WEEKEND_HOURS, int(penalty_window), row["opened_at"]))
+        spend = tx.fetch_one("SELECT id FROM token_ledger WHERE authorization_decision_id = ? AND entry_type = 'spend'", (exemption_id,))
+        if spend is not None:
+            reverse_entry(tx, original_entry_id=spend["id"], reason_code="release_became_free_partner_opening", now=now)
+        write_event(tx, DomainEvent(event_type="exemptions.release_became_partner_opening", source_module="exemptions", occurred_at=now,
+                                    payload={"exemption_id": exemption_id, "ends": _iso(ends), "token_back": spend is not None}))
+        return ends
+
+    ends = apply_transition(core, write=write)
+    if ends is not None:
+        decision("exemptions", "A release became the free weekend opening for time with a partner; its token is back.", exemption_id=exemption_id)
+    return ends
+
+
 class _CantPay(Exception):
     """A partner release that can't be paid: the transaction rolls back, nothing is opened."""
 
@@ -495,6 +526,13 @@ class ExemptionService:
         if self.partner_spend is None:
             return OutgoingMessage(text="Releases with a partner aren't set up here.")
         running = self.in_force(user_id)
+        if running is not None and self._weekend(user_id, now) == "free":
+            ends = release_to_partner(self._core, running, now=now, penalty_window=self._penalties.get_active_or_frozen_penalty_window() is not None)
+            if ends is not None:                    # D201: their release is open and this weekend's free opening isn't used: it becomes that one
+                clock = ends.astimezone(self.local_zone).strftime("%H:%M") if self.local_zone is not None else _iso(ends)
+                return OutgoingMessage(text=(f"This opening is now your free weekend opening for time with your partner: {_hours(WEEKEND_HOURS)} from when it opened, "
+                                             f"so relock in Chaster by {clock}. Your release token is back. If Chaster's own timer shows less, my time counts."),
+                                       actions=self._back_button(running))
         if running is not None:
             return self._running_card(running)
         weekend = self._weekend(user_id, now)

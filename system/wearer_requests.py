@@ -63,20 +63,21 @@ _DONE_TAIL = (r"(?: (?:you (?:gave|set|sent|ordered) me|you asked (?:me )?for|fo
               r"like you (?:said|asked|told me(?: to)?)))*")
 # D191 (live, 2026-12-11: a plain "done with my workout" on a training day got a numbered "Have you done your task?"): a workout's own words, when the task out is one.
 _WORKOUT_WORD = (r"(?:(?:my|the|your|today's|this|that) )?(?:(?:lower|upper)[ -]body (?:\w+ )?|leg |legs |full |short )?"
-                 r"(?:workout|work-?out|exercises?|training(?: session)?|session|leg day|lower body \w|upper body)")
+                 r"(?:workout|work-?out|exercises?|training(?: session)?|session|leg day|lower body \w|upper body)(?: task)?")      # D201: "my exercise task"
 
 
 # D198 (live, 2026-12-12: a wearer named the day after the workout, was asked again whether it was done, and the session was skipped as missed): the day may follow.
 _FOR_THE_DAY = r"(?: for(?: the day| today| tonight| this evening| this morning)?)?"     # "today" alone may already be cut off as a tail
+_DONE_TAIL_DAY = r"(?: for (?:the day|tonight|this evening|this morning))?"                 # D201: "I have finished my exercise task for the day"
 
 
 def _done_pattern(task: str) -> re.Pattern:
     return re.compile(rf"(?:all |it's |it is |i'm |i am |that's |that is )?(?:all )?{_DONE_WORD}(?: with (?:it|{task}){_FOR_THE_DAY})?(?: (?:it|{task}))?"
                       rf"|{task}{_FOR_THE_DAY}(?: is|'s| has been| was| are| have been| were)? (?:now |all )?{_DONE_WORD}"
-                      rf"|i(?:'ve| have)? (?:just |now |already )*(?:did|done|finished|completed) (?:it|everything|{task}|(?:just |exactly )?(?:what|as) you (?:asked|told me|ordered|said|wanted)(?: me)?(?: to(?: do)?)?)" + _DONE_TAIL)
+                      rf"|i(?:'ve| have)? (?:just |now |already )*(?:did|done|finished|completed) (?:it|everything|{task}|(?:just |exactly )?(?:what|as) you (?:asked|told me|ordered|said|wanted)(?: me)?(?: to(?: do)?)?)" + _DONE_TAIL + _DONE_TAIL_DAY)
 
 
-_DONE = _done_pattern(_TASK_WORD)
+_DONE = _done_pattern(_TASK_WORD)          # (D201: the day may close it too, see _done_pattern)
 _DONE_WORKOUT = _done_pattern(rf"(?:{_TASK_WORD}|{_WORKOUT_WORD})")
 _DONE_IN_PASSING = re.compile(rf"(?:all )?{_DONE_WORD}|.*\btask\b.*|.*\byou (?:asked|told me|ordered|said|wanted)\b.*")
 _DONE_IN_PASSING_WORKOUT = re.compile(rf"(?:all )?{_DONE_WORD}|.*\b(?:task|workout|work-?out|exercises?|training|session|leg day)\b.*|.*\byou (?:asked|told me|ordered|said|wanted)\b.*")

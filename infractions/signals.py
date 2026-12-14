@@ -307,6 +307,28 @@ def _appeal_buttons(signal_id: str) -> tuple[ActionSpec, ...]:
             ActionSpec(action_id=f"infraction:health:{signal_id}", label="It was a health or safety need", style="success"))
 
 
+def withdraw_finding(core: CoreDatabase, signal_id: str, *, reason: str, now: datetime) -> bool:
+    """D201: Claude's `finding-withdraw` for any wearer's database: an open finding closes without consequence, and the wearer is told why, in whole
+    sentences, as `clear_by_claude` does. False when there is no open finding with that id."""
+    reason = _whole_sentences(reason)
+
+    def write(tx: Transaction, _s: object) -> bool:
+        row = tx.fetch_one("SELECT user_id, kind FROM infraction_signals WHERE id = ?", (signal_id,))
+        if row is None or tx.execute("UPDATE infraction_signals SET status = 'cleared', cleared_reason = 'claude_cleared', decided_at = ?, verdict_reason = ?, "
+                                     "judge_pending_since = NULL, awaiting = NULL, awaiting_since = NULL WHERE id = ? AND status IN ('waiting', 'judging', 'decided', 'open', 'offered')",
+                                     (_iso(now), f"Claude: {reason}", signal_id)).rowcount != 1:
+            return False
+        if row["kind"] != SignalKind.TAMPERING.value:
+            enqueue_in_transaction(tx, user_id=row["user_id"], kind="infraction_wearer", dedupe_key=f"infraction:claude:{signal_id}", now=now,
+                                   text=f"Claude reviewed it: {reason} It doesn't count.")
+        return True
+
+    done = bool(apply_transition(core, write=write))
+    if done:
+        decision("infractions", "Detector question closed without consequence: claude_cleared.", signal_id=signal_id, note=reason)
+    return done
+
+
 class InfractionSignals:
     def __init__(self, db_path: str | Path | None = None, *, core: CoreDatabase | None = None, excuses: Excuses, judge: ExplanationJudge,
                  register_incident: Callable[[Signal, datetime], None], confirm_incident: Callable[[str, str, datetime], None], owner_user_id: str | None = None,
