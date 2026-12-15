@@ -7,6 +7,9 @@ ActiveSupervisionState (v0.39), derived from SHORT-TERM Trust (owner, 2026-11-13
   (it gets evidence several times a day), 14 days for any other (hygiene gets a few pieces a week). The long-term score no longer starts or
   ends supervision; it still sets privileges and the check-in level.
 - Enter: short-term < 0.40 with at least MIN_PIECES_TO_ENTER (5) pieces in the window, so one bad piece of thin evidence never starts it.
+- D209 (owner, 2026-12-15: "yes, build it"): only a new bad piece starts it. It enters only if the record was already that weak at the moment
+  the newest bad piece arrived, and that piece came after the last supervision ended. Good evidence ageing out of the window, or a good piece
+  making up the fifth, never starts it.
 - Exit: short-term >= 0.60 (any number of pieces). With nothing bad left in the window and one good piece, that is 1.0: the run of bad
   evidence has aged out and something good came after it. No evidence at all: it stays (nothing shows it is better).
 - The band 0.40 - 0.60 neither enters nor exits (hysteresis), so the state does not flip back and forth.
@@ -33,7 +36,7 @@ from infrastructure.decision_log import decision
 from infrastructure.outbox import ClaimedDomainEvent, DomainEvent, write_event
 from infrastructure.time_format import iso as _iso
 from supervision.models import ENTER_BELOW, EXIT_AT_OR_ABOVE, MIN_PIECES_TO_ENTER, OTHER_DOMAIN_WINDOW, decide
-from trust_manager.short_term import ShortTermTrust, determine_short_term_trust_in_transaction
+from trust_manager.short_term import ShortTermTrust, determine_last_bad_piece_at_in_transaction, determine_short_term_trust_in_transaction
 
 __all__ = ["SupervisionService", "TRIGGER_EVENT_TYPE", "DAILY_EVENT_TYPE"]
 
@@ -89,6 +92,8 @@ class SupervisionService:
         entered_at = row["entered_at"] if row else None
         entry_score = row["entry_score"] if row else None
         exited_at = row["exited_at"] if row else None
+        if change == "entered" and not self._a_bad_piece_started_it(tx, domain_id, now, exited_at):
+            change = None
         if change == "entered":
             active, entered_at, entry_score = True, _iso(now), short.score
         elif change == "exited":
@@ -99,6 +104,33 @@ class SupervisionService:
                                         payload={"domain_id": domain_id}, occurred_at=now))
             decision("supervision", _explain(change, short), domain_id=domain_id)
         return change
+
+    def _a_bad_piece_started_it(self, tx: Transaction, domain_id: str, now: datetime, exited_at: str | None) -> bool:
+        """D209: the newest bad piece came after the last supervision ended, and the record was already weak enough when it arrived."""
+        window = self.window_for(domain_id)
+        bad_at = determine_last_bad_piece_at_in_transaction(tx, domain_id, now=now, window=window, misses_from=self._misses_from)
+        if bad_at is None:
+            return False
+        if exited_at is not None and bad_at <= datetime.fromisoformat(str(exited_at).replace("Z", "+00:00")):
+            return False
+        then = determine_short_term_trust_in_transaction(tx, domain_id, now=bad_at, window=window, misses_from=self._misses_from)
+        return decide(False, then.score, then.pieces) == "entered"
+
+    def end_now(self, domain_id: str, *, now: datetime, reason: str) -> bool:
+        """D209: the owner ends a running supervision (one a bad piece did not start). False when it is not running."""
+        def write(tx: Transaction) -> bool:
+            row = tx.fetch_one("SELECT * FROM supervision_states WHERE domain_id = ? AND active = 1", (domain_id,))
+            if row is None:
+                return False
+            self._upsert(tx, domain_id, active=0, entered_at=row["entered_at"], entry_score=row["entry_score"], streak=0, exited_at=_iso(now), now=now)
+            write_event(tx, DomainEvent(event_type="supervision.exited", source_module="supervision", payload={"domain_id": domain_id}, occurred_at=now))
+            return True
+
+        with self._core.transaction() as tx:
+            ended = write(tx)
+        if ended:
+            decision("supervision", "Supervision ended by the owner.", domain_id=domain_id, reason=reason)
+        return ended
 
     # Reads ---------------------------------------------------------------
 

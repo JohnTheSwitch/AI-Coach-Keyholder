@@ -118,6 +118,9 @@ one number, a bad week took weeks to climb out of. Now:
   **0.60** or above (any number of pieces), and the band between changes nothing. Unknown changes nothing, so a domain with no evidence at all
   stays as it is. Evaluated on each `trust_domain.recalculated` and on each `daily_evaluation.completed` (all domains), so evidence ageing out
   of the window ends it without a new event. A domain no longer tracked (deactivated) ends it, or it would hold every release for good.
+- **Only a new bad piece starts it** (D209, owner 2026-12-15): it enters only if the record was already below 0.40 (5+ pieces) when the newest bad
+  piece arrived, and that piece came after the last supervision ended. Good evidence ageing out of the window, or a good piece making up the
+  fifth, never starts it (live: hygiene started on 15 Dec and honesty on 13 Dec that way). `cli supervision-end` ends a running one.
 - In practice: every check-in answered for about six days ends routine supervision after a bad week (`TestTheLiveHistory` replays the owner's
   November record), answering two of three keeps it off, one of three starts it. Two on-time hygiene openings outweigh a minor hygiene incident.
 - What supervision does is unchanged: it holds releases and shortens the follow-up window after an insufficient check-in answer.

@@ -34,7 +34,7 @@ from infrastructure.time_format import iso as _iso
 from trust_manager.models import EvidenceType
 from trust_manager.recalculation import MAX_ABS_EFFECTIVE_WEIGHT
 
-__all__ = ["DEFAULT_WINDOW", "EXCLUDED_TYPES", "SELF_REPORTED_TYPES", "ShortTermTrust", "short_term_from", "determine_short_term_trust_in_transaction"]
+__all__ = ["DEFAULT_WINDOW", "EXCLUDED_TYPES", "determine_last_bad_piece_at_in_transaction", "SELF_REPORTED_TYPES", "ShortTermTrust", "short_term_from", "determine_short_term_trust_in_transaction"]
 
 DEFAULT_WINDOW = timedelta(days=14)
 SELF_REPORTED_TYPES = frozenset({EvidenceType.COMMITMENT_KEPT.value, EvidenceType.COMMITMENT_NOT_KEPT.value})
@@ -91,6 +91,19 @@ def determine_short_term_trust_in_transaction(tx: Transaction, domain_id: str, *
         "WHERE domain_id = ? AND created_at > ? AND created_at <= ?" + _misses_clause(misses_from)[0],
         (domain_id, _iso(now - window), _iso(now), *_misses_clause(misses_from)[1]))
     return short_term_from(_net_corrections(rows), window)
+
+
+def determine_last_bad_piece_at_in_transaction(tx: Transaction, domain_id: str, *, now: datetime, window: timedelta = DEFAULT_WINDOW,
+                                               misses_from: datetime | None = None) -> datetime | None:
+    """D209: when the newest bad piece of the window arrived (None: no bad piece). Read-only. A correction is no piece of its own."""
+    excluded = tuple(sorted(EXCLUDED_TYPES))
+    row = tx.fetch_one(
+        "SELECT MAX(created_at) AS at FROM trust_evidence WHERE domain_id = ? AND created_at > ? AND created_at <= ? AND raw_weight * evidence_confidence < 0 "
+        "AND source_entity_type IS NOT 'manual_review' AND evidence_type NOT IN (" + ", ".join("?" for _ in excluded) + ")" + _misses_clause(misses_from)[0],
+        (domain_id, _iso(now - window), _iso(now), *excluded, *_misses_clause(misses_from)[1]))
+    if row is None or row["at"] is None:
+        return None
+    return datetime.fromisoformat(str(row["at"]).replace("Z", "+00:00"))
 
 
 def _net_corrections(rows) -> list[tuple[str, float, float]]:

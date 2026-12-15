@@ -257,3 +257,48 @@ def test_an_owner_correction_cancels_the_piece_it_corrects(core) -> None:  # noq
                        "evidence_confidence, explanation) VALUES (?, 'd', ?, ?, ?, ?, ?, 1.0, 'e')", (f"c{i}", iso(NOW - timedelta(hours=1)), etype, stype, sid, w))
         st = determine_short_term_trust_in_transaction(tx, "d", now=NOW, window=timedelta(days=7))
     assert st.pieces == 1 and st.score == 1.0 and st.bad == 0
+
+
+class TestOnlyABadPieceStartsIt:
+    """D209 (owner, 2026-12-15): good evidence ageing out, or a good piece making up the fifth, never starts supervision."""
+
+    def test_good_evidence_ageing_out_does_not_start_it(self, core) -> None:  # noqa: F811
+        svc = service(core, check_in_domain="other")
+        put(core, 0.10, NOW - timedelta(days=13, hours=23), "hygiene_on_time")
+        bad(core, NOW - timedelta(days=10), weight=-0.10)
+        good(core, NOW - timedelta(days=8))
+        good(core, NOW - timedelta(days=6))
+        good(core, NOW - timedelta(days=4))
+        bad(core, NOW - timedelta(days=2), weight=-0.04)
+        good(core, NOW - timedelta(days=1))
+        assert evaluate(core, svc, NOW - timedelta(days=1)) is None
+        with core.transaction() as tx:
+            later = determine_short_term_trust_in_transaction(tx, "d", now=NOW + timedelta(hours=2), window=OTHER_DOMAIN_WINDOW)
+        assert decide(False, later.score, later.pieces) == "entered"           # weak enough by the numbers alone
+        assert evaluate(core, svc, NOW + timedelta(hours=2)) is None       # the oldest good piece aged out: weak, but no new bad piece
+        assert not svc.is_active("d")
+
+    def test_a_good_fifth_piece_does_not_start_it(self, core) -> None:  # noqa: F811
+        svc = service(core)
+        for i in range(4):
+            bad(core, NOW - timedelta(hours=i + 2))
+        good(core, NOW - timedelta(hours=1))
+        assert evaluate(core, svc, NOW) is None and not svc.is_active("d")
+
+    def test_a_new_bad_piece_does(self, core) -> None:  # noqa: F811
+        svc = service(core)
+        for i in range(4):
+            bad(core, NOW - timedelta(hours=i + 2))
+        good(core, NOW - timedelta(hours=1))
+        evaluate(core, svc, NOW)
+        bad(core, NOW + timedelta(minutes=5))
+        assert evaluate(core, svc, NOW + timedelta(minutes=5)) == "entered"
+
+    def test_an_old_bad_piece_does_not_start_it_again(self, core) -> None:  # noqa: F811
+        svc = service(core)
+        for i in range(5):
+            bad(core, NOW - timedelta(hours=i + 1))
+        assert evaluate(core, svc, NOW) == "entered"
+        assert svc.end_now("d", now=NOW + timedelta(minutes=1), reason="test") and not svc.is_active("d")
+        assert evaluate(core, svc, NOW + timedelta(minutes=2)) is None and not svc.is_active("d")
+        assert not svc.end_now("d", now=NOW + timedelta(minutes=3), reason="test")

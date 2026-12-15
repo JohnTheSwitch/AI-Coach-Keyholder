@@ -809,6 +809,24 @@ def run_penalty_window_end(args, *, out, now) -> int:
     return 0
 
 
+def run_supervision_end(args, *, out, now) -> int:
+    """D209 (owner, 2026-12-15: "yes, build it"): ends a running supervision that no new bad piece started. Owner only, a reason, --yes;
+    raises a Claude review like every command that clears a consequence."""
+    config, core = _owner_core(args, out)
+    if core is None:
+        return 3
+    if not args.reason or not args.yes:
+        print("Refused: give a --reason and --yes.", file=out)
+        return 3
+    from supervision.repository import SupervisionService
+    if not SupervisionService(config.db_path, core=core).end_now(args.domain, now=now(), reason=args.reason):
+        print(f"Nothing changed: {args.domain} is not under supervision.", file=out)
+        return 3
+    print(f"Ended: supervision of {args.domain} ({args.reason}).", file=out)
+    _cli_review(config, core, command="supervision-end", detail=f"supervision of {args.domain} ended ({args.reason}).", now=now())
+    return 0
+
+
 def run_incident_withdraw(args, *, out, now, sources=None) -> int:
     """Owner, 2026-11-29: withdraws a confirmed incident (its Trust weight back, its warning and lines dropped). Owner only, --yes. D201: `--tenant`
     for another wearer's."""
@@ -1680,6 +1698,11 @@ def main(argv: list[str], *, out: TextIO | None = None,
     pe.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
     pe.add_argument("--reason", required=True, help="why it ends early (stored with the event)")
     pe.add_argument("--yes", action="store_true", help="confirm")
+    se = sub.add_parser("supervision-end", help="LIVE, owner only (D209): end a running supervision that no new bad piece started.")
+    se.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
+    se.add_argument("--domain", required=True, help="the Trust domain, e.g. hygiene")
+    se.add_argument("--reason", required=True)
+    se.add_argument("--yes", action="store_true", help="confirm")
     iw = sub.add_parser("incident-withdraw", help="LIVE, owner only (2026-11-29): withdraw a confirmed incident (Trust back, warning and lines dropped).")
     iw.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
     iw.add_argument("--incident-id", required=True)
@@ -1987,6 +2010,8 @@ def main(argv: list[str], *, out: TextIO | None = None,
         return run_claude_note(args, out=out, now=now)
     if args.command == "claude":
         return run_claude(args, out=out, now=now)
+    if args.command == "supervision-end":
+        return run_supervision_end(args, out=out, now=now)
     if args.command == "incident-withdraw":
         return run_incident_withdraw(args, out=out, now=now)
     if args.command == "finding-withdraw":
