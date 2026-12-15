@@ -138,6 +138,10 @@ _HELD_LOCK = threading.Lock()
 # wearer (`answer_later` on), the model is asked once more; if it still can't, nothing is sent and `answer_later_now` answers on a later tick.
 LATER_EVERY = timedelta(minutes=2)
 LATER_FOR = timedelta(hours=12)
+# D211 (owner, 2026-12-15: "build the quiet-hours hold for caught-up replies"): a wearer's evening message, caught up only when the bot came back
+# in their night, was answered at 23:30 their time and woke them. A reply to a message this much older than the moment it is answered waits, in the
+# notification queue, for the end of their quiet hours when it is quiet for them now. Wired for other wearers only (`late_in_quiet`).
+LATE_AFTER = timedelta(minutes=10)
 HELD_FOR = timedelta(minutes=10)                # D189: a message held longer than this (a transport failed half-way) is not answered
 OPENED_FOR = timedelta(hours=12)                # D188: how long the keyholder's first message is still what their next one may answer
 CODE_SAID_FOR = timedelta(minutes=10)          # D179: how long a fixed reply is still what the next message reacts to
@@ -365,7 +369,25 @@ class ApplicationService:
             reply = self._answer_held(user, reply, incoming.received_at)       # D189: the messages before this one, answered by the model
         plain = not reply.from_model and reply.embed is None and not reply.actions and 0 < len(reply.text) <= 300
         self._code_said[user.id] = (reply.text, incoming.received_at) if plain else None
-        return reply
+        return self._wait_for_morning(user, incoming, reply)
+
+    def _wait_for_morning(self, user, incoming: IncomingMessage, reply: OutgoingMessage) -> OutgoingMessage:
+        """D211: a late reply in the wearer's quiet hours goes to the notification queue (it waits for their morning); nothing is sent now."""
+        late_in_quiet, clock = self.__dict__.get("late_in_quiet"), self.__dict__.get("late_clock")
+        if late_in_quiet is None or clock is None or reply.held or not (reply.text or "").strip():
+            return reply
+        try:
+            now = clock()
+            if now - incoming.received_at < LATE_AFTER or not late_in_quiet(now):
+                return reply
+            key = f"conversation:morning:{user.id}:{incoming.external_message_id or incoming.received_at.isoformat()}"
+            _apply_transition(self._core, write=lambda tx, _s: _enqueue(tx, user_id=user.id, kind="settings", dedupe_key=key, text=reply.text,
+                                                                         embed=reply.embed, actions=reply.actions, now=now))
+        except Exception:
+            logger.exception("A late reply could not wait for the morning; it is sent now.")
+            return reply
+        decision("conversation", "A reply to a message caught up in the wearer's quiet hours waits for their morning.")
+        return OutgoingMessage(text="", held=True)
 
     def in_her_words(self, user_id: str, text: str, now: datetime, *, question: bool = False) -> str | None:
         """D190 (owner, 2026-12-12: automated messages "should have a touch from the bot"): `text`, which code wrote, in the keyholder's own words, or None

@@ -507,6 +507,9 @@ class TenantFactory:
         self._answer_again(runtime, core, now)
         runtime.application_service.answer_later = True                 # D205: a message the model can't answer now is answered later, never "I can't"
         runtime.extra_ticks.append(("answer later", runtime.application_service.answer_later_now))
+        from schedule_windows.windows import WindowKind, classify
+        runtime.application_service.late_in_quiet = lambda at, w=window: classify(w, at) is WindowKind.QUIET     # D211
+        runtime.application_service.late_clock = self._shared.clock.now
         self._gear_again(runtime, core, db, tenant, now)
         self._plan_fits(runtime, db, now)
         self._lock_setup(runtime, core, cfg, source, exemptions, wearer.id)
