@@ -1359,3 +1359,21 @@ def test_another_wearers_session_comes_in_the_morning_of_a_work_day(tmp_path) ->
     w.tasks._start_due(morning + timedelta(minutes=20))
     row = w.tasks._row_for(morning.date())
     assert row["status"] == "assigned" and row["deadline"][11:13] == "21"
+
+
+def test_an_unanswered_alone_question_is_still_todays_task(tmp_path) -> None:
+    """D210 (live, 2026-12-15): with "Are you alone right now?" open, the model said there was no task today."""
+    from obedience.service import get_obedience_today
+    w = World(tmp_path)
+    w.tasks.tick(MORNING)
+    with w.core.transaction() as tx:
+        tx.execute("UPDATE obedience_tasks SET status = 'asking', text = '' WHERE user_id = ?", (U,))
+    [task] = get_obedience_today(w.core, U, "2026-11-15")
+    assert task["task"] == "chosen when he says he is alone" and task["state"].startswith("still open today")
+
+
+def test_a_task_without_a_name_is_not_quoted_empty() -> None:
+    """D210 (live, 2026-12-15): 'Yesterday's task ("") failed'."""
+    from system.obedience_wiring import _named
+    assert _named({"text": ""}) == "" and _named({"text": None}) == ""
+    assert _named({"text": "Kneel"}) == ' ("Kneel")'

@@ -705,7 +705,9 @@ def without_photo(text: str) -> str:
     return " ".join(kept.split()) or text
 
 
-_STATE_WORDS = {"planned": "planned for later today", "asking": "asked whether he is alone", "assigned": "in Chaster, photo not sent yet",
+_STATE_WORDS = {"planned": "planned for later today",
+                # D210 (live, 2026-12-15: with the question open, "anything else you expect of me today?" got "You don't have a task for today")
+                "asking": "still open today: \"Are you alone right now?\" is not answered yet; the task is chosen and starts when he says he is alone", "assigned": "in Chaster, photo not sent yet",
                 "submitted": "photo sent, the community vote is running", "passed": "verified", "failed": "failed (the deadline passed or the photo was rejected): decided, nothing can be sent for it any more",
                 "cancelled": "cancelled, no consequence", "skipped": "skipped, no consequence"}
 
@@ -736,7 +738,8 @@ def get_obedience_today(core: CoreDatabase, user_id: str, local_date: str, clock
         elif not photos and r["status"] == "failed":
             state = "failed (not done by the deadline): decided"
         due = {"due": clock(_parse_iso(r["deadline"]))} if clock is not None and r["status"] == "assigned" and r["deadline"] else {}
-        out.append({"kind": kind, "task": chaster_brief(r["text"] or "") or "not chosen yet", "state": state, **due})
+        unnamed = "chosen when he says he is alone" if r["status"] == "asking" else "not chosen yet"
+        out.append({"kind": kind, "task": chaster_brief(r["text"] or "") or unnamed, "state": state, **due})
     return out
 
 

@@ -24,6 +24,12 @@ _REASONS = {"missed": "no photo arrived by the deadline", "late": "the photo cam
 _NO_PHOTO = {"missed": "it wasn't marked as done by the deadline", "late": "it was marked as done after the deadline"}      # D162: no photo was asked
 
 
+def _named(row) -> str:
+    """D210 (live, 2026-12-15: 'Yesterday's task ("") failed'): a task never chosen (its alone question unanswered) has no name to quote."""
+    name = str(row.get("text") or "").strip()[:100]
+    return f" (\"{name}\")" if name else ""
+
+
 def build_task_board(core, obedience: ObedienceTasks, window_cfg, *, generic: bool = False, enabled=lambda: True):
     """P1, the task board (owner, 2026-11-15), on top of the obedience tasks: the same wearer, free time, gear, Chaster path and miss path."""
     from datetime import time, timedelta
@@ -98,7 +104,7 @@ def build_obedience(config, core, *, proof_checks, signals, window_cfg, notes: l
             why = _NO_PHOTO[reason]
         what = _whose_day(row, window_cfg.local(now).date()) + (" workout" if str(row.get("catalog_key") or "").startswith("training:") else " task")
         signals.raise_signal(user_id=user_id, kind=SignalKind.OBEDIENCE_MISSED, subject_id=row["id"], trust_domain=domain, now=now,
-                             detail=f"{what} (\"{str(row.get('text') or '')[:100]}\") failed: {why}. It is decided: nothing can be sent for it now.",
+                             detail=f"{what}{_named(row)} failed: {why}. It is decided: nothing can be sent for it now.",
                              wearer_text=f"{what} failed: {why}. What happened?",
                              facts=f"Task: {row['text']} Assigned; {reason}.",
                              window=_span(row, reason, now))
