@@ -60,6 +60,8 @@ CATEGORIES = {"family": "Family event", "social": "Social occasion", "work_schoo
 # Hours; a longer absence is what a vacation is for. 3 and 12: live, 2026-11-13, "till evening" had to be 24. 8, 10, 48 and 120: owner,
 # 2026-12-06 (D134, "more options for time between 6 and 12 hours", "Add 2 and 5 days"): two rows of five buttons, hours and days.
 DURATIONS = (3, 6, 8, 10, 12, 24, 48, 72, 120, 168)
+EXTEND_REPLY_WINDOW = timedelta(minutes=30)  # D212: his reason for more time is his next message within this
+EXTEND_MAX_HOURS = 168
 UNJUDGED_LIMIT = timedelta(hours=1)          # a request the judge could not decide this long is closed, never as a decline: "ask again"
 APPEAL_WINDOW = timedelta(hours=24)          # a new request this soon after a declined one is judged as an appeal
 MAX_APPEALS = 1                              # owner, 2026-11-13: one appeal, and it must bring something new; after it, "Take it anyway"
@@ -164,6 +166,41 @@ def gives_own_reason(message: str) -> bool:
         return False
     sentences = [s for s in re.split(r"(?<=[.!?])\s+|\n+", message.strip()) if s.strip()]
     return any(len(s.split()) >= 3 and _REQUEST.search(s) is None for s in sentences)
+
+
+# D212: asking for more time on a running exemption, in plain words ("Can I extend my exemption?", "I need another day", "12 more hours please")
+_LONGER = re.compile(r"\b(?:extend\w*|extension|longer|more time|another (?:day|night|\d+ hours?|few hours|couple of (?:hours|days))"
+                     r"|(?:\d+|a few|few|a couple of|couple of|one|two|three) more (?:hours?|days?|nights?)|more (?:hours|days)"
+                     r"|(?:a|an|another|half a|\d+) (?:day|night|hours?|days) more)\b", re.IGNORECASE)
+_NUMBERS = {"one": 1, "a": 1, "an": 1, "another": 1, "two": 2, "three": 3, "a couple of": 2, "couple of": 2, "a few": 3, "few": 3}
+
+
+def is_extension_request(message: str) -> bool:
+    """D212: deterministic; it only matters while an exemption of theirs is running. A request, not a remark ("I slept longer"): it extends,
+    or it asks."""
+    if not isinstance(message, str) or len(message) > 300 or _LONGER.search(message) is None:
+        return False
+    return re.search(r"\bextend", message, re.IGNORECASE) is not None or _ASKING.search(plain_text(message)) is not None
+
+
+def _reason_besides(message: str) -> bool:
+    """D212: a sentence of at least 3 words that is not the request for more time itself ("12 more hours please" is no reason)."""
+    sentences = [x for x in re.split(r"(?<=[.!?])\s+|\n+", message.strip()) if x.strip()]
+    return any(len(x.split()) >= 3 and not is_extension_request(x) and _REQUEST.search(x) is None for x in sentences)
+
+
+def extra_hours(message: str | None) -> int | None:
+    """D212: the extra time named in plain words, in hours (at most EXTEND_MAX_HOURS), or None when none is named."""
+    if not isinstance(message, str):
+        return None
+    text = message.lower()
+    if re.search(r"\bhalf a day\b", text):
+        return 12
+    found = re.search(r"\b(\d+|one|two|three|an|a|another|a couple of|couple of|a few|few)\s+(?:more\s+)?(hours?|days?|nights?)\b", text)
+    if found is not None:
+        count = int(found.group(1)) if found.group(1).isdigit() else _NUMBERS[found.group(1)]
+        return max(1, min(EXTEND_MAX_HOURS, count * (1 if found.group(2).startswith("hour") else 24)))
+    return None
 
 
 def is_exemption_request(message: str) -> bool:
@@ -777,8 +814,9 @@ class ExemptionService:
         if self._judge is None:
             return False
         with self._core.transaction() as tx:
-            return tx.fetch_one("SELECT 1 FROM wear_exemptions WHERE user_id = ? AND status = 'draft' AND reason_asked_at IS NOT NULL",
-                                (user_id,)) is not None          # an expired appeal draft is dropped by give_reason, which knows the time
+            return tx.fetch_one("SELECT 1 FROM wear_exemptions WHERE user_id = ? AND ((status = 'draft' AND reason_asked_at IS NOT NULL) "
+                                "OR (status = 'approved' AND extend_asked_at IS NOT NULL))",
+                                (user_id,)) is not None          # an expired appeal draft or extension is dropped by give_reason, which knows the time
 
     @staticmethod
     def _appeal_expired(row, now: datetime) -> bool:
@@ -811,7 +849,13 @@ class ExemptionService:
 
         step = apply_transition(self._core, write=write)
         if step is None:
-            return None
+            with self._core.transaction() as tx:                 # D212: the reason for more time on a running exemption
+                extension = self._extension_waiting(tx, user_id, now)
+            if extension is None:
+                apply_transition(self._core, write=lambda tx, _s: tx.execute(
+                    "UPDATE wear_exemptions SET extend_hours = NULL, extend_asked_at = NULL WHERE user_id = ? AND extend_asked_at IS NOT NULL", (user_id,)))
+                return None
+            return self._rule_extension(extension, words, now)
         what, ident, category, reason = step
         if what == "length":
             pick = self._pick(ident, category, reason, now)
@@ -1574,5 +1618,86 @@ class ExemptionService:
         if row is not None and row["decided_by"] == RELEASE:
             return OutgoingMessage(text="You're out on your release right now. Relock in Chaster and press the button when you're back.",
                                    actions=self._back_button(exemption_id))
-        return OutgoingMessage(text="You already have an exemption running. Tell me when you're back, or it simply ends on time.",
+        return OutgoingMessage(text="You already have an exemption running. Tell me when you're back, or it simply ends on time. If you need longer, "
+                                    "just tell me how much and why.",
                                actions=(ActionSpec(action_id=f"exemption:end:{exemption_id}", label="I'm back", style="primary"),))
+
+    # ------------------------------------------------------------------ D212: more time on a running exemption, asked for in plain words
+
+    def ask_longer(self, user_id: str, text: str, now: datetime) -> OutgoingMessage | None:
+        """D212 (owner, 2026-12-15: "Don't do a button, just when I ask, it understands"): asking for more time while an exemption runs. With a
+        reason in the same message the judge rules at once; otherwise the next message is the reason. None when no exemption of theirs runs."""
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT * FROM wear_exemptions WHERE user_id = ? AND status = 'approved' AND kind = 'exemption' AND decided_by != ? "
+                               "ORDER BY decided_at DESC LIMIT 1", (user_id, RELEASE))
+        if row is None or parse_iso(row["expires_at"]) <= now:
+            return None
+        extra = extra_hours(text)
+        apply_transition(self._core, write=lambda tx, _s: tx.execute(
+            "UPDATE wear_exemptions SET extend_hours = ?, extend_asked_at = ? WHERE id = ? AND status = 'approved'", (extra, _iso(now), row["id"])))
+        decision("exemptions", "More time asked for on a running exemption.", exemption_id=row["id"], hours=extra)
+        if _reason_besides(text) and self._judge is not None:
+            with self._core.transaction() as tx:
+                row = tx.fetch_one("SELECT * FROM wear_exemptions WHERE id = ?", (row["id"],))
+            return self._rule_extension(row, text, now)
+        if self._judge is None:
+            return OutgoingMessage(text=f"More time isn't something I can decide on my own here: ask your keyholder. {SAFETY_LINE}")
+        ask = f"{_hours(extra)} more: what's still going on?" if extra else "How much longer do you need, and what's still going on?"
+        return OutgoingMessage(text=f"{ask} A sentence or two; I decide on that.")
+
+    def _extension_waiting(self, tx: Transaction, user_id: str, now: datetime):
+        row = tx.fetch_one("SELECT * FROM wear_exemptions WHERE user_id = ? AND status = 'approved' AND extend_asked_at IS NOT NULL "
+                           "ORDER BY extend_asked_at DESC LIMIT 1", (user_id,))
+        if row is None or now - parse_iso(row["extend_asked_at"]) > EXTEND_REPLY_WINDOW or parse_iso(row["expires_at"]) <= now:
+            return None
+        return row
+
+    def _rule_extension(self, row, reason: str, now: datetime) -> OutgoingMessage:
+        from exemptions.judge import Ruling
+        from infractions.judge import is_health_or_safety
+        extra = int(row["extend_hours"] or extra_hours(reason) or HEALTH_AUTO_HOURS)
+        health = row["category"] == "health" or is_health_or_safety(reason) or is_health_or_safety(row["reason"])
+        what = f"more time on a running exemption ({CATEGORIES.get(row['category'], 'something else')}, first asked because: {(row['reason'] or '')[:300]})"
+        ruling = None
+        if self._judge is not None:
+            try:
+                ruling = self._judge.judge(what=what, length=f"{_hours(extra)} more", reason=reason, health=health, long_health=health)
+            except Exception:
+                logger.exception("The judge failed on more time for an exemption.")
+        granted, said = 0, None
+        if ruling is not None and ruling.ruling is Ruling.APPROVE:
+            granted, said = extra, ruling.reason or "Approved."
+        elif health and ruling is None:
+            granted = min(extra, HEALTH_AUTO_HOURS)
+            said = f"A health need comes first: {_hours(granted)} more approved while I can't decide the rest."
+        elif ruling is not None:
+            said = ruling.reason if ruling.ruling is Ruling.DECLINE and ruling.reason else "That isn't specific enough to give you more time."
+        old_end = parse_iso(row["expires_at"])
+        new_end = old_end + timedelta(hours=granted)
+
+        def write(tx: Transaction, _s: object) -> bool:
+            done = tx.execute("UPDATE wear_exemptions SET extend_hours = NULL, extend_asked_at = NULL, expires_at = ?, hours = COALESCE(hours, 0) + ? "
+                              "WHERE id = ? AND status = 'approved' AND extend_asked_at IS NOT NULL", (_iso(new_end), granted, row["id"])).rowcount == 1
+            if done and granted:
+                write_event(tx, DomainEvent(event_type="exemptions.exemption_extended", source_module="exemptions", occurred_at=now,
+                                            payload={"exemption_id": row["id"], "user_id": row["user_id"], "hours": granted, "expires_at": _iso(new_end)}))
+            if done and self._owner and self._owner != row["user_id"]:
+                enqueue_in_transaction(tx, user_id=self._owner, kind="exemption_request", dedupe_key=f"exemption:extended:{row['id']}:{_iso(now)}", now=now,
+                                       immediate=True, text=f"{'More time approved' if granted else 'More time declined'}: {_hours(extra)} on a running exemption. {said or ''}")
+            return done
+
+        if ruling is None and not health:
+            decision("exemptions", "More time on an exemption could not be judged now.", exemption_id=row["id"])
+            return OutgoingMessage(text=f"I can't decide that right now. Your exemption still ends at {self._clock(old_end, now)}; ask again in a little while. {SAFETY_LINE}")
+        if not apply_transition(self._core, write=write):
+            return OutgoingMessage(text="That was already decided.")
+        decision("exemptions", f"More time on an exemption {'approved' if granted else 'declined'}.", exemption_id=row["id"], hours=granted, reason=said)
+        if granted:
+            return OutgoingMessage(text=f"{said} Your exemption now ends at {self._clock(new_end, now)}.", actions=self._back_button(row["id"]))
+        return OutgoingMessage(text=f"No more time. {said} Your exemption still ends at {self._clock(old_end, now)}. {SAFETY_LINE}")
+
+    def _clock(self, at: datetime, now: datetime) -> str:
+        if self.local_zone is None:
+            return at.strftime("%H:%M UTC")
+        local = at.astimezone(self.local_zone)
+        return local.strftime("%H:%M") if local.date() == now.astimezone(self.local_zone).date() else local.strftime("%a %H:%M")

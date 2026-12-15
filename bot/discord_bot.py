@@ -1149,9 +1149,13 @@ def main() -> None:
                 return exemption_dm.service.start_hygiene(user_id, now)
             if is_partner_request(text):                # owner, 2026-11-29: a release with a partner
                 return exemption_dm.service.start_partner(user_id, now)
+            from exemptions.service import gives_own_reason, is_extension_request
+            if is_extension_request(text) or is_exemption_request(text):     # D212: more time while one runs, in plain words
+                longer = exemption_dm.service.ask_longer(user_id, text, now)
+                if longer is not None:
+                    return longer
             if not is_exemption_request(text):
                 return None
-            from exemptions.service import gives_own_reason
             try:                                        # owner, 2026-11-15: the reason he already gave counts (this message and the last 15 minutes)
                 # Live, 2026-12-01: only when this message has no reason of its own (a confession 8 minutes earlier became the "reason").
                 earlier = [] if gives_own_reason(text) else [t for t in db.get_user_texts_since(now - timedelta(minutes=15)) if t != text][-3:]

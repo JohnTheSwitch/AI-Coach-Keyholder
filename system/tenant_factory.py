@@ -1598,6 +1598,11 @@ class TenantFactory:
             if asked == WAYS and service.opens_locks:
                 from application.models import OutgoingMessage
                 return OutgoingMessage(text=self._ways_out(core, user_id, service))
+            from exemptions.service import is_extension_request
+            if asked == EXEMPTION or (asked is None and is_extension_request(text)):     # D212: more time while one runs, in plain words
+                longer = service.ask_longer(user_id, text, now)
+                if longer is not None:
+                    return longer
             if asked != EXEMPTION:
                 return None
             try:                                # D159: the owner's fix of 2026-12-01: a reason in this message is the reason, not what came before it

@@ -170,3 +170,13 @@ list of ways (`system/wearer_ways_out.py`) when they ask without a reason. A pla
 **Found without the hygiene watch (D174).** The hygiene watch reads openings with the wearer's own Chaster connection, and a wearer who joined in the Chaster chat has none. So the
 extension guard's pass reads their own weekend opening from the lock itself (`self_opening.own_opening`: open now, or the waiting time began after Saturday 00:00) and gives it to
 `adopt_self_opening`, also when they opened and relocked while the PC was off.
+
+## More time on a running exemption (D212, owner 2026-12-15)
+
+"Don't do a button, just when I ask, it understands." While an exemption of theirs runs, a request for more time in plain words ("Can I extend
+my exemption?", "I need another day", "12 more hours please"; `is_extension_request`, a request cue or "extend" is needed, so "I slept longer"
+is not one) goes to `ExemptionService.ask_longer`. The time named (`extra_hours`) is kept; with no reason in the same message their next one
+within 30 minutes is the reason (migration 130: `extend_hours`, `extend_asked_at`). The judge rules on it as on a renewal; a health need gets at
+most 24 more hours from code when the judge can't decide; no time named means a day. Approved: `expires_at` moves and
+`exemptions.exemption_extended` is written. Declined: it ends on time. Chaster is not touched: the lock is already open.
+
