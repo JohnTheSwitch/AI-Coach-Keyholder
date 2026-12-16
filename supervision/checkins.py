@@ -458,13 +458,19 @@ class CheckInService:
                                        (self._user, today, _iso(now))) is not None
         quiet = SUPERVISION_QUIET_AFTER_ANSWER if self._strict() else QUIET_AFTER_ANSWER
         recently_answered = answered is not None and now - _parse_iso(answered) < quiet
+        # D215 (live, 2026-12-10..15: a wearer with their own hours in work time had every check-in scheduled there and skipped at its due
+        # moment): their own hours are a time to send, like free time, never quiet hours.
+        kind_now, own = classify(self._cfg, now), self._own_hours()
+        local_now = self._cfg.local(now)
+        sendable = kind_now is WindowKind.DISCRETIONARY or (own is not None and kind_now is not WindowKind.QUIET
+                                                           and self._inside(own, local_now.date(), now))
         # Owner, 2026-11-10: a check-in that fell into a time the PC was off is not simply lost. The latest overdue one of today is sent late, once,
         # when nothing else is planned for the rest of the day; older ones are skipped as before.
         late_ok = None if later_today else next((r["id"] for r in reversed(due) if r["local_date"] == today), None)
         for row in due:
             too_late = now - _parse_iso(row["due_at"]) > MAX_LATE and row["id"] != late_ok
             photo = row["kind"] == "photo"
-            if too_late or classify(self._cfg, now) is not WindowKind.DISCRETIONARY or (recently_answered and not photo) \
+            if too_late or not sendable or (recently_answered and not photo) \
                     or (photo and (not self._photos_on() or self._photo_held(now))):
                 self._cas(row["id"], ("scheduled",), "skipped", now)
                 continue

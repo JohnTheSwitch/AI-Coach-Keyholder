@@ -60,3 +60,18 @@ def test_excusing_a_missed_check_in(tmp_path) -> None:
         event = tx.fetch_one("SELECT event_type, payload_json FROM domain_events ORDER BY rowid DESC LIMIT 1")
     assert event["event_type"] == "check_in.voided" and '"m"' in event["payload_json"]
     assert excuse_missed_check_in(db, user_id=U, check_in_id="m", reason="again", now=NOW) is None
+
+
+def test_a_check_in_in_their_own_hours_goes_out_also_in_work_time(tmp_path) -> None:
+    """D215 (live, 2026-12-10..15): their own hours lay in work time; each check-in was scheduled there and skipped at its due moment."""
+    from datetime import timedelta as _td
+    from tests.supervision.test_checkins import MON, Env, local as at
+    e = Env(tmp_path)
+    e.svc.own_hours = lambda: (time(13, 0), time(15, 0))
+    t = at(MON, 9)
+    while t < at(MON, 21):
+        e.svc.tick(t)
+        t += _td(minutes=5)
+    inside = [r for r in e.rows() if r["slot_index"] < 90 and at(MON, 13) <= datetime.fromisoformat(r["due_at"].replace("Z", "+00:00")) < at(MON, 15)]
+    assert inside and all(r["status"] != "skipped" for r in inside), [(r["due_at"], r["status"]) for r in e.rows()]
+    assert e.sender.sent
