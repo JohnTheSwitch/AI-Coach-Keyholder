@@ -19,6 +19,7 @@ from system.daily_evaluation import MAX_CATCH_UP_DAYS, DailyEvaluationTask
 from trust_manager.models import EvidenceType
 from tests.chaster_execution.test_wiring import core as wiring_core  # noqa: F401
 from trust_manager.repository import TrustManager
+from tests.migrated import apply_all_migrations
 
 ROOT = Path(__file__).parent.parent.parent
 PRAGUE = ZoneInfo("Europe/Prague")
@@ -35,9 +36,7 @@ def local(d: date, hh: int = 0, mm: int = 0) -> datetime:
 class World:
     def __init__(self, tmp_path: Path, domain: str | None = "routine") -> None:
         self.core = CoreDatabase(tmp_path / "t.db")
-        with self.core.raw_connection() as conn:
-            for path in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-                conn.executescript(path.read_text(encoding="utf-8"))
+        apply_all_migrations(self.core)
         self.tm = TrustManager(self.core.db_path, core=self.core)
         if domain:
             self.tm.create_domain(domain_id=domain, display_name="R", description="d", created_via_consent_id="c",

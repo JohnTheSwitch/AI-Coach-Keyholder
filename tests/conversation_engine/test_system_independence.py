@@ -24,6 +24,7 @@ import pytest
 from application.models import IncomingMessage
 from application.service import ApplicationService
 from infrastructure.database import Database as CoreDatabase
+from tests.migrated import apply_all_migrations
 
 FIXED_TIME = datetime(2026, 1, 1, tzinfo=timezone.utc)
 PROJECT_ROOT = Path(__file__).parent.parent.parent
@@ -120,9 +121,7 @@ class TestExistingCommandBehaviorUnaffected:
     def service(self, tmp_path: Path) -> ApplicationService:
         core = CoreDatabase(tmp_path / "test.db")
         migrations_dir = PROJECT_ROOT / "database" / "migrations"
-        with core.raw_connection() as conn:
-            for path in sorted(migrations_dir.glob("*.sql")):
-                conn.executescript(path.read_text(encoding="utf-8"))
+        apply_all_migrations(core)
         return ApplicationService(core.db_path, core=core)
 
     def _onboard(self, service: ApplicationService, external_user_id: str = "1") -> None:

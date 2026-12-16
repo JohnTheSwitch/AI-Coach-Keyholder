@@ -13,6 +13,7 @@ from infrastructure.database import Database as CoreDatabase
 from trust_manager.domain_admin import DomainAdminOutcome as O
 from trust_manager.domain_admin import TrustDomainAdmin, domain_explanation
 from trust_manager.repository import TrustManager
+from tests.migrated import apply_all_migrations
 
 ROOT = Path(__file__).parent.parent.parent
 NOW = datetime(2026, 11, 4, 12, 0, tzinfo=timezone.utc)
@@ -22,9 +23,7 @@ OWNER = "owner-1"
 @pytest.fixture
 def admin(tmp_path):
     core = CoreDatabase(tmp_path / "d.db")
-    with core.raw_connection() as conn:
-        for path in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-            conn.executescript(path.read_text(encoding="utf-8"))
+    apply_all_migrations(core)
     return TrustDomainAdmin(core.db_path, core=core, owner_user_id=OWNER)
 
 
@@ -99,9 +98,7 @@ def test_a_tenant_domain_gets_its_consent_first(tmp_path) -> None:
     from trust_manager.domain_admin import ensure_domains_with_consent
     from trust_manager.repository import TrustManager
     core = CoreDatabase(tmp_path / "t.db")
-    with core.raw_connection() as conn:
-        for path in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-            conn.executescript(path.read_text(encoding="utf-8"))
+    apply_all_migrations(core)
     now = datetime(2026, 11, 13, 20, 0, tzinfo=timezone.utc)
     assert ensure_domains_with_consent(core, ["hygiene", "routine"], explanation="INVITATION", comment="tenant: accepted invitation", now=now) == ["hygiene", "routine"]
     assert ensure_domains_with_consent(core, ["hygiene", "routine"], explanation="INVITATION", comment="x", now=now) == []

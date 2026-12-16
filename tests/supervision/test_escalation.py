@@ -17,6 +17,7 @@ from tests.supervision.test_checkins import CFG, MON, Env, Sender, local
 from tests.system.test_phase2_composition import config
 from tests.chaster_execution.test_wiring import core as wiring_core  # noqa: F401
 from trust_manager.models import ConfirmationSource, IncidentConfirmation, SeverityTier
+from tests.migrated import apply_all_migrations
 
 U = "wearer"
 ROOT = Path(__file__).parent.parent.parent
@@ -41,9 +42,7 @@ class Incidents:
 @pytest.fixture
 def world(tmp_path):
     core = CoreDatabase(tmp_path / "t.db")
-    with core.raw_connection() as conn:
-        for path in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-            conn.executescript(path.read_text(encoding="utf-8"))
+    apply_all_migrations(core)
     inc = Incidents()
     esc = CheckInEscalation(core.db_path, core=core, user_id=U, register_incident=inc.register)
     return core, inc, esc
@@ -140,9 +139,7 @@ class TestRule:
 
     def test_an_undelivered_warning_is_retried_and_sent_once(self, tmp_path) -> None:
         core = CoreDatabase(tmp_path / "t.db")
-        with core.raw_connection() as conn:
-            for path in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-                conn.executescript(path.read_text(encoding="utf-8"))
+        apply_all_migrations(core)
         inc, sent, deliver = Incidents(), [], [False]
 
         def notify(text):

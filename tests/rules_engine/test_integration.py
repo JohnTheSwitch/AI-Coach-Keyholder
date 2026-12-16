@@ -21,6 +21,7 @@ from rules_engine.models import DecisionStatus, LockSnapshot
 from rules_engine.repository import RulesEngineService
 from system.startup import on_system_startup
 from trust_manager.repository import TrustManager
+from tests.migrated import apply_all_migrations
 
 NOW = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
 ROOT = Path(__file__).parent.parent.parent
@@ -29,9 +30,7 @@ ROOT = Path(__file__).parent.parent.parent
 @pytest.fixture
 def core(tmp_path: Path) -> CoreDatabase:
     c = CoreDatabase(tmp_path / "test.db")
-    with c.raw_connection() as conn:
-        for path in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-            conn.executescript(path.read_text(encoding="utf-8"))
+    apply_all_migrations(c)
     return c
 
 

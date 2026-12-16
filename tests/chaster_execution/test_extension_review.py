@@ -25,6 +25,7 @@ from chaster_execution.transport import ChasterHttpTransport
 from cli.main import main, render_review
 from infrastructure.clock import FrozenClock
 from infrastructure.database import Database as CoreDatabase
+from tests.migrated import apply_all_migrations
 
 ROOT = Path(__file__).parent.parent.parent
 NOW = datetime(2026, 11, 3, 15, 0, tzinfo=timezone.utc)
@@ -232,9 +233,7 @@ class FakeTransport:
 class World:
     def __init__(self, tmp_path: Path, *, reader=None, transport=None, owner=OWNER, account="acct", halted=False, consent=True) -> None:
         self.core = CoreDatabase(tmp_path / "t.db")
-        with self.core.raw_connection() as conn:
-            for path in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-                conn.executescript(path.read_text(encoding="utf-8"))
+        apply_all_migrations(self.core)
         self.control = ExecutionControl(self.core.db_path, core=self.core)
         self.control.set_halted(halted, reason="test", now=NOW)
         self.reader = reader or FakeReader(raw_lock(), on_target(raw_lock()))

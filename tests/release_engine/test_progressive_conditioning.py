@@ -26,6 +26,7 @@ from release_engine.token_pool import apply_day
 from schedule_windows.windows import WindowConfig
 from system.startup import build_consumer_registry
 from trust_manager.repository import TrustManager
+from tests.migrated import apply_all_migrations
 
 ROOT = Path(__file__).parent.parent.parent
 PRAGUE = ZoneInfo("Europe/Prague")
@@ -44,9 +45,7 @@ def local(d: date, hh: int, mm: int = 0) -> datetime:
 class W:
     def __init__(self, tmp_path: Path) -> None:
         self.core = CoreDatabase(tmp_path / "t.db")
-        with self.core.raw_connection() as conn:
-            for p in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-                conn.executescript(p.read_text(encoding="utf-8"))
+        apply_all_migrations(self.core)
         self.engine = ReleaseEngine(self.core.db_path, core=self.core, window_config=CFG, min_offset_minutes=30, max_offset_minutes=210,
                                     max_hold_hours=72, seed_factory=lambda: bytes(range(32)))
         self.cond = ProgressiveConditioning(self.core.db_path, core=self.core)

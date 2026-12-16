@@ -176,11 +176,12 @@ class TestASession:
         s.pause()
         assert s.stop() is True and not s.running()
 
-    def test_no_toy_tells_him_and_runs_nothing(self) -> None:
+    def test_no_toy_tells_him_and_runs_nothing(self, monkeypatch) -> None:
+        monkeypatch.setattr("toy_control.session.SCAN_SECONDS", 0.2)  # live it is two scans of 30 s (2026-11-25; D204)
         servers, told, done = [], [], []
         s = _sessions([], servers)
         s.start(1, "alone", on_problem=told.append, on_done=lambda: done.append(1))
-        _wait(s, 75)                                                    # two scans of 30 s (live, 2026-11-25; D204)
+        _wait(s, 15)
         assert told and not done and "ScalarCmd" not in [k for k, _ in servers[0].sent]
 
     def test_no_intiface_tells_him(self) -> None:

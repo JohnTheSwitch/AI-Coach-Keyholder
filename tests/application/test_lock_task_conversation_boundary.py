@@ -24,6 +24,7 @@ from infrastructure.database import Database as CoreDatabase
 from memory_system.working_memory import InMemoryWorkingMemory
 from task_catalog.models import LockRequirement, TaskInstanceRole
 from task_catalog.repository import TaskCatalogAdministration
+from tests.migrated import apply_all_migrations
 
 FIXED_TIME = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -43,9 +44,7 @@ class _RecordingModel:
 
 def _apply_migrations(core: CoreDatabase) -> None:
     migrations_dir = Path(__file__).parent.parent.parent / "database" / "migrations"
-    with core.raw_connection() as conn:
-        for path in sorted(migrations_dir.glob("*.sql")):
-            conn.executescript(path.read_text(encoding="utf-8"))
+    apply_all_migrations(core)
 
 
 def _incoming(text: str, *, external_user_id: str = "42", external_message_id: str | None = None) -> IncomingMessage:

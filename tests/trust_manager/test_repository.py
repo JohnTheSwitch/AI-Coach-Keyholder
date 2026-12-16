@@ -33,15 +33,14 @@ from trust_manager.repository import (
     TrustManager,
 )
 from trust_manager.severity import assess_severity, cooperation_trust_offset, raw_weight_for_incident
+from tests.migrated import apply_all_migrations
 
 FIXED_TIME = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
 
 
 def _apply_migrations(core: CoreDatabase) -> None:
     migrations_dir = Path(__file__).parent.parent.parent / "database" / "migrations"
-    with core.raw_connection() as conn:
-        for path in sorted(migrations_dir.glob("*.sql")):
-            conn.executescript(path.read_text(encoding="utf-8"))
+    apply_all_migrations(core)
 
 
 @pytest.fixture

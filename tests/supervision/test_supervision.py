@@ -21,6 +21,7 @@ from supervision.repository import SupervisionService
 from system.composition import build_rules_and_execution
 from system.startup import on_system_startup
 from trust_manager.repository import TrustManager
+from tests.migrated import apply_all_migrations
 
 NOW = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
 ROOT = Path(__file__).parent.parent.parent
@@ -29,9 +30,7 @@ ROOT = Path(__file__).parent.parent.parent
 @pytest.fixture
 def core(tmp_path: Path) -> CoreDatabase:
     c = CoreDatabase(tmp_path / "test.db")
-    with c.raw_connection() as conn:
-        for path in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-            conn.executescript(path.read_text(encoding="utf-8"))
+    apply_all_migrations(c)
     TrustManager(c.db_path, core=c).create_domain(
         domain_id="d", display_name="D", description="d", created_via_consent_id="c1", now=NOW)
     return c

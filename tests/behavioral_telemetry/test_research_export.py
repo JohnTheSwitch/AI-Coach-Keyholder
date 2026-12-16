@@ -25,6 +25,7 @@ from behavioral_telemetry.research import (
 from behavioral_telemetry.store import TelemetryStore, record_in
 from infrastructure.clock import FrozenClock
 from infrastructure.database import Database as CoreDatabase
+from tests.migrated import apply_all_migrations
 
 ROOT = Path(__file__).parent.parent.parent
 NOW = datetime(2026, 11, 2, 12, 34, 56, tzinfo=timezone.utc)
@@ -37,9 +38,7 @@ URL = "https://hive.example.org"
 @pytest.fixture
 def core(tmp_path) -> CoreDatabase:
     c = CoreDatabase(tmp_path / "t.db")
-    with c.raw_connection() as conn:
-        for path in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-            conn.executescript(path.read_text(encoding="utf-8"))
+    apply_all_migrations(c)
     return c
 
 

@@ -13,13 +13,12 @@ from chaster.emergency_unlock_listener import EmergencyUnlockListener
 from chaster.emergency_unlock_server import EmergencyServerConfigurationError, build_listener
 from core.config import Config
 from infrastructure.database import Database as CoreDatabase
+from tests.migrated import apply_all_migrations
 
 
 def _apply_migrations(core: CoreDatabase) -> None:
     migrations_dir = Path(__file__).parent.parent.parent / "database" / "migrations"
-    with core.raw_connection() as conn:
-        for path in sorted(migrations_dir.glob("*.sql")):
-            conn.executescript(path.read_text(encoding="utf-8"))
+    apply_all_migrations(core)
 
 
 class TestFailFastConfiguration:

@@ -28,6 +28,7 @@ from iron_contract.guard import IRON_CONTRACT_DISCLOSURE, LOCKED_REFUSAL, UNKNOW
 from iron_contract.vacation import MAX_LEAD_DAYS, MAX_VACATION_DAYS, ScheduleOutcome, VacationService
 from memory_system.working_memory import InMemoryWorkingMemory
 from system.tenant_gateway import CONSENT_TARGET, invitation_text
+from tests.migrated import apply_all_migrations
 
 ROOT = Path(__file__).parent.parent.parent
 NOW = datetime(2026, 11, 3, 10, 0, tzinfo=timezone.utc)        # 11:00 in Prague
@@ -37,9 +38,7 @@ TZ = "Europe/Prague"
 @pytest.fixture
 def core(tmp_path) -> CoreDatabase:
     c = CoreDatabase(tmp_path / "t.db")
-    with c.raw_connection() as conn:
-        for path in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-            conn.executescript(path.read_text(encoding="utf-8"))
+    apply_all_migrations(c)
     return c
 
 

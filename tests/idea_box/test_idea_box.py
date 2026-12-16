@@ -19,6 +19,7 @@ from cli.main import main
 from conversation_engine.structured_output import Suggestion
 from idea_box.service import MAX_PER_DAY, IdeaBox, SubmitOutcome
 from infrastructure.database import Database as CoreDatabase
+from tests.migrated import apply_all_migrations
 
 ROOT = Path(__file__).parent.parent.parent
 NOW = datetime(2026, 11, 2, 12, 0, tzinfo=timezone.utc)
@@ -27,9 +28,7 @@ OWNER = "owner-1"
 
 def migrated(path: Path) -> CoreDatabase:
     core = CoreDatabase(path)
-    with core.raw_connection() as conn:
-        for p in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-            conn.executescript(p.read_text(encoding="utf-8"))
+    apply_all_migrations(core)
     return core
 
 

@@ -25,6 +25,7 @@ from coaching_memory.service import (
 from memory_system.working_memory import InMemoryWorkingMemory
 from release_engine.conditioning import ConditioningPreferences
 from system.tenant_gateway import invitation_text
+from tests.migrated import apply_all_migrations
 
 ROOT = Path(__file__).parent.parent.parent
 NOW = datetime(2026, 11, 2, 12, 0, tzinfo=timezone.utc)
@@ -33,9 +34,7 @@ NOW = datetime(2026, 11, 2, 12, 0, tzinfo=timezone.utc)
 @pytest.fixture
 def core(tmp_path) -> CoreDatabase:
     c = CoreDatabase(tmp_path / "t.db")
-    with c.raw_connection() as conn:
-        for path in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-            conn.executescript(path.read_text(encoding="utf-8"))
+    apply_all_migrations(c)
     return c
 
 

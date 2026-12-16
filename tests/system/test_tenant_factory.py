@@ -26,6 +26,7 @@ from tenancy.halt import PlatformHalt
 from tenancy.registry import TenantError, resolve_db_path
 from tenancy.services import open_platform_services
 from tests.chaster_execution.test_wiring import _chaster_parts, core as wiring_core  # noqa: F401
+from tests.migrated import apply_all_migrations
 
 ROOT = Path(__file__).parent.parent.parent
 NOW = datetime(2026, 10, 12, 12, 0, tzinfo=timezone.utc)
@@ -244,9 +245,7 @@ class TestPlatformHaltInComposition:
 
     def test_halted_when_either_switch_is_set(self, tmp_path) -> None:
         core = CoreDatabase(tmp_path / "t.db")
-        with core.raw_connection() as conn:
-            for path in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-                conn.executescript(path.read_text(encoding="utf-8"))
+        apply_all_migrations(core)
         control = ExecutionControl(core.db_path, core=core)
         control.set_halted(False, reason="open", now=NOW)
         assert _WithGlobalHalt(control, None).is_halted() is False

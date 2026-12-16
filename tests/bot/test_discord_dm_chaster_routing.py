@@ -41,6 +41,7 @@ from database.database import Database
 from infrastructure.clock import FrozenClock
 from infrastructure.database import Database as CoreDatabase
 from memory_system.working_memory import InMemoryWorkingMemory
+from tests.migrated import apply_all_migrations
 
 NOW = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
 PHRASE = "Jak to vypadá s mým zámkem?"
@@ -81,9 +82,7 @@ def _dm(content: str, message_id: int) -> Mock:
 def core(tmp_path: Path) -> CoreDatabase:
     c = CoreDatabase(tmp_path / "test.db")
     migrations_dir = Path(__file__).parent.parent.parent / "database" / "migrations"
-    with c.raw_connection() as conn:
-        for path in sorted(migrations_dir.glob("*.sql")):
-            conn.executescript(path.read_text(encoding="utf-8"))
+    apply_all_migrations(c)
     return c
 
 

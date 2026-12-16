@@ -25,6 +25,7 @@ ROOT = Path(__file__).parent.parent.parent
 
 
 from infrastructure.time_format import iso
+from tests.migrated import apply_all_migrations
 
 
 class FakeTransport:
@@ -52,9 +53,7 @@ class FakeTransport:
 @pytest.fixture
 def core(tmp_path: Path) -> CoreDatabase:
     c = CoreDatabase(tmp_path / "test.db")
-    with c.raw_connection() as conn:
-        for path in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-            conn.executescript(path.read_text(encoding="utf-8"))
+    apply_all_migrations(c)
     return c
 
 

@@ -12,6 +12,7 @@ from release_engine.service import ReleaseGates
 from tests.exemptions.test_exemptions import WEARER
 from tests.exemptions.test_hygiene_requests import World as HygieneWorld
 from tests.system.test_tenant_factory import ROOT
+from tests.migrated import apply_all_migrations
 
 NOW = datetime(2026, 11, 14, 20, 0, tzinfo=timezone.utc)
 U = "wearer"
@@ -19,9 +20,7 @@ U = "wearer"
 
 def core(tmp_path) -> CoreDatabase:
     db = CoreDatabase(tmp_path / "l.db")
-    with db.raw_connection() as conn:
-        for path in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-            conn.executescript(path.read_text(encoding="utf-8"))
+    apply_all_migrations(db)
     return db
 
 

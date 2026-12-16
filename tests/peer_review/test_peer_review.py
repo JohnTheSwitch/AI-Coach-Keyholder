@@ -25,6 +25,7 @@ from peer_review.watch import RULE_GROUP, DecisionOutcome, PeerReviewWatch
 from peer_review.wiring import PEER_REVIEW_EVIDENCE, build_peer_review_decisions, build_peer_review_watch, peer_review_loop
 from trust_manager.models import ConfirmationSource, IncidentConfirmation
 from trust_manager.repository import TrustManager
+from tests.migrated import apply_all_migrations
 
 ROOT = Path(__file__).parent.parent.parent
 NOW = datetime(2026, 11, 4, 10, 0, tzinfo=timezone.utc)
@@ -164,9 +165,7 @@ class TestReader:
 class World:
     def __init__(self, tmp_path: Path, *, client=None, locks=(LOCK,), register=None) -> None:
         self.core = CoreDatabase(tmp_path / "w.db")
-        with self.core.raw_connection() as conn:
-            for path in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-                conn.executescript(path.read_text(encoding="utf-8"))
+        apply_all_migrations(self.core)
         self.trust = TrustManager(self.core.db_path, core=self.core)
         self.trust.create_domain(domain_id=DOMAIN, display_name="Routine", description="d", created_via_consent_id="c",
                                  now=NOW - timedelta(days=30))

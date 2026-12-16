@@ -21,6 +21,7 @@ from infractions.self_unfreeze import MATCH, SelfUnfreezeWatch, self_unfreezes
 from system.keyholder_lock_source import KeyholderLockObservationSource, check_own_lock
 from system.owner_lock import OwnerLockResolver
 from system.single_account import apply
+from tests.migrated import apply_all_migrations
 
 ROOT = Path(__file__).parent.parent.parent
 NOW = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
@@ -44,9 +45,7 @@ def self_lock(**kw):
 @pytest.fixture
 def core(tmp_path):
     c = CoreDatabase(tmp_path / "t.db")
-    with c.raw_connection() as conn:
-        for path in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-            conn.executescript(path.read_text(encoding="utf-8"))
+    apply_all_migrations(c)
     return c
 
 

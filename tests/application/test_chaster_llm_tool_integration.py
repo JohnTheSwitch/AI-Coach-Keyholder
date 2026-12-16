@@ -31,6 +31,7 @@ from conversation_engine.models import ToolCallRequest
 from conversation_engine.subject_queue import SubjectConversationQueue
 from infrastructure.database import Database as CoreDatabase
 from memory_system.working_memory import InMemoryWorkingMemory
+from tests.migrated import apply_all_migrations
 
 NOW = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
 CALL = ToolCallRequest(tool_name=CHASTER_STATUS_TOOL_NAME, parameters={})
@@ -54,9 +55,7 @@ class ToolModel:
 
 def _apply_migrations(core: CoreDatabase) -> None:
     migrations_dir = Path(__file__).parent.parent.parent / "database" / "migrations"
-    with core.raw_connection() as conn:
-        for path in sorted(migrations_dir.glob("*.sql")):
-            conn.executescript(path.read_text(encoding="utf-8"))
+    apply_all_migrations(core)
 
 
 @pytest.fixture

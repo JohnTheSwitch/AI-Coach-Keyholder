@@ -10,6 +10,7 @@ import pytest
 
 from infrastructure.database import Database as CoreDatabase
 from messaging.keyholder_inbox import EXCERPT, KeyholderInboxWatch
+from tests.migrated import apply_all_migrations
 
 ROOT = Path(__file__).parent.parent.parent
 NOW = datetime(2026, 11, 13, 20, 0, tzinfo=timezone.utc)
@@ -44,9 +45,7 @@ class Client:
 @pytest.fixture
 def world(tmp_path):
     core = CoreDatabase(tmp_path / "t.db")
-    with core.raw_connection() as conn:
-        for path in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-            conn.executescript(path.read_text(encoding="utf-8"))
+    apply_all_migrations(core)
     client, told = Client(), []
     watch = KeyholderInboxWatch(core, tokens=Tokens(), client=client, keyholder_user_id="kh-user", own_account_id=lambda: OWN, owner_account_id=OWNER,
                                 notify=lambda key, text: told.append((key, text)))

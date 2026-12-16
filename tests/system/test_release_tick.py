@@ -25,6 +25,7 @@ from rules_engine.models import ActionType as A
 from rules_engine.repository import RulesEngineService
 from schedule_windows.windows import WindowConfig, WindowKind, classify
 from system.release_tick import ReleaseEnginePeriodicTask, TickReport
+from tests.migrated import apply_all_migrations
 
 ROOT = Path(__file__).parent.parent.parent
 PRAGUE = ZoneInfo("Europe/Prague")
@@ -62,9 +63,7 @@ class World:
                  frozen_since: timedelta = timedelta(hours=1), penalty=False, supervised=False,
                  window_ok=True, status=ChasterProviderStatus.LOCKED) -> None:
         self.core = CoreDatabase(tmp_path / "test.db")
-        with self.core.raw_connection() as conn:
-            for path in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-                conn.executescript(path.read_text(encoding="utf-8"))
+        apply_all_migrations(self.core)
         self.now = local(MON, 10, 0)
         self.frozen, self.frozen_since, self.status = frozen, frozen_since, status
         self.lock_id = "lock-1"

@@ -15,6 +15,7 @@ from chaster.managed_locks import LockRole
 from chaster_execution.extension_guard import ACTOR, ExtensionGuard
 from chaster_execution.models import TransportOutcome, TransportResult
 from infrastructure.database import Database as CoreDatabase
+from tests.migrated import apply_all_migrations
 
 ROOT = Path(__file__).parent.parent.parent
 NOW = datetime(2026, 11, 4, 12, 0, tzinfo=timezone.utc)
@@ -67,9 +68,7 @@ class Control:
 class World:
     def __init__(self, tmp_path, reader, *, transport=None, halted=False, lock_ids=(LOCK,)) -> None:
         self.core = CoreDatabase(tmp_path / "g.db")
-        with self.core.raw_connection() as conn:
-            for path in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-                conn.executescript(path.read_text(encoding="utf-8"))
+        apply_all_migrations(self.core)
         self.reader, self.transport, self.control, self.notices = reader, transport or Transport(), Control(halted), {}
         self.guard = ExtensionGuard(core=self.core, control=self.control, reader=reader, transport=self.transport, account_user_id="owner",
                                     list_lock_ids=lambda _n: (list(lock_ids), []), notify=lambda key, text, _now: self.notices.setdefault(key, text))

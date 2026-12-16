@@ -27,6 +27,7 @@ from system.penalty_policy import make_penalty_engine
 from system.periodic import run_periodic_cycle
 from trust_manager.models import ConfirmationSource, IncidentConfirmation
 from trust_manager.repository import TrustManager
+from tests.migrated import apply_all_migrations
 
 ROOT = Path(__file__).parent.parent.parent
 NOW = datetime(2026, 11, 4, 10, 0, tzinfo=timezone.utc)
@@ -51,9 +52,7 @@ class Transport:
 class World:
     def __init__(self, tmp_path, *, halted=False, enabled=True, role="keyholder", frozen=False, transport=None, read=None, lock_id=LOCK, single=False) -> None:
         self.core = CoreDatabase(tmp_path / "p.db")
-        with self.core.raw_connection() as conn:
-            for path in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-                conn.executescript(path.read_text(encoding="utf-8"))
+        apply_all_migrations(self.core)
         self.trust = TrustManager(self.core.db_path, core=self.core)
         self.trust.create_domain(domain_id=DOMAIN, display_name="R", description="d", created_via_consent_id="c", now=NOW - timedelta(days=30))
         self.control = ExecutionControl(self.core.db_path, core=self.core)

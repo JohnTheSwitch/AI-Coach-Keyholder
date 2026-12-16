@@ -18,6 +18,7 @@ from release_engine.service import CommitStatus as C
 from release_engine.service import ProviderState as P
 from release_engine.service import ReleaseEngine, ReleaseGates
 from schedule_windows.windows import WindowConfig, WindowKind, classify
+from tests.migrated import apply_all_migrations
 
 ROOT = Path(__file__).parent.parent.parent
 PRAGUE = ZoneInfo("Europe/Prague")
@@ -38,9 +39,7 @@ OK = ReleaseGates(lock_barrier_confirmed=True)
 @pytest.fixture
 def core(tmp_path: Path) -> CoreDatabase:
     c = CoreDatabase(tmp_path / "test.db")
-    with c.raw_connection() as conn:
-        for path in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-            conn.executescript(path.read_text(encoding="utf-8"))
+    apply_all_migrations(c)
     return c
 
 

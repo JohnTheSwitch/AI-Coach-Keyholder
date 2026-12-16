@@ -15,6 +15,7 @@ from trust_manager.models import (
     IncidentEvidence, IntentAssessment, RepetitionEvidence, SeverityTier,
 )
 from trust_manager.repository import TrustManager
+from tests.migrated import apply_all_migrations
 
 NOW = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
 ROOT = Path(__file__).parent.parent.parent
@@ -26,9 +27,7 @@ MAJOR = (I.HIGH, B.DIRECT)
 class World:
     def __init__(self, tmp_path: Path) -> None:
         self.core = CoreDatabase(tmp_path / "t.db")
-        with self.core.raw_connection() as conn:
-            for path in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-                conn.executescript(path.read_text(encoding="utf-8"))
+        apply_all_migrations(self.core)
         self.tm = TrustManager(self.core.db_path, core=self.core)
         self.tm.create_domain(domain_id="d", display_name="D", description="d", created_via_consent_id="c", now=NOW)
         self.pe = make_penalty_engine(self.core)

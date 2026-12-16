@@ -17,6 +17,7 @@ from supervision.checkins import FOLLOW_UP_WINDOW, MAX_LATE, PROMPTS, RESPONSE_T
 from supervision.models import TrustLevel
 from system.startup import on_system_startup
 from trust_manager.repository import TrustManager
+from tests.migrated import apply_all_migrations
 
 ROOT = Path(__file__).parent.parent.parent
 PRAGUE = ZoneInfo("Europe/Prague")
@@ -45,9 +46,7 @@ class Sender:
 class Env:
     def __init__(self, tmp_path: Path, score=0.6, verdict=Verdict.SUFFICIENT, sender=None, fraction=0.5) -> None:
         self.core = CoreDatabase(tmp_path / "test.db")
-        with self.core.raw_connection() as conn:
-            for path in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-                conn.executescript(path.read_text(encoding="utf-8"))
+        apply_all_migrations(self.core)
         self.tm = TrustManager(self.core.db_path, core=self.core)
         self.tm.create_domain(domain_id="d", display_name="D", description="d", created_via_consent_id="c1",
                               now=local(MON, 9))

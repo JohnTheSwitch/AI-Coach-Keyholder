@@ -12,15 +12,14 @@ import pytest
 from infrastructure.consumer_registry import ConsumerRegistry, process_pending_events
 from infrastructure.database import Database
 from infrastructure.outbox import DomainEvent, claim_pending_events, write_event
+from tests.migrated import apply_all_migrations
 
 FIXED_TIME = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 
 def _apply_migrations(core: Database) -> None:
     migrations_dir = Path(__file__).parent.parent.parent / "database" / "migrations"
-    with core.raw_connection() as conn:
-        for path in sorted(migrations_dir.glob("*.sql")):
-            conn.executescript(path.read_text(encoding="utf-8"))
+    apply_all_migrations(core)
 
 
 @pytest.fixture

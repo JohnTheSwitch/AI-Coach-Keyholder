@@ -11,6 +11,7 @@ from cli.main import run_setup
 from cli.setup import named_trust_domains, render_report, setup_report
 from infrastructure.database import Database as CoreDatabase
 from trust_manager.domain_admin import TrustDomainAdmin
+from tests.migrated import apply_all_migrations
 
 ROOT = Path(__file__).parent.parent.parent
 NOW = datetime(2026, 11, 13, 20, 0, tzinfo=timezone.utc)
@@ -19,9 +20,7 @@ SECRET = "very-secret-value-1234567890"
 
 def migrated(tmp_path) -> CoreDatabase:
     core = CoreDatabase(tmp_path / "t.db")
-    with core.raw_connection() as conn:
-        for path in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-            conn.executescript(path.read_text(encoding="utf-8"))
+    apply_all_migrations(core)
     return core
 
 

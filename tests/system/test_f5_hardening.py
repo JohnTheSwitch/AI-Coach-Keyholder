@@ -24,6 +24,7 @@ from idea_box.service import IdeaBox
 from infrastructure.database import Database as CoreDatabase
 from memory_system.working_memory import InMemoryWorkingMemory
 from system.tenant_factory import coaching_memory_parts
+from tests.migrated import apply_all_migrations
 
 ROOT = Path(__file__).parent.parent.parent
 NOW = datetime(2026, 11, 2, 12, 0, tzinfo=timezone.utc)
@@ -48,9 +49,7 @@ INJECTIONS = [
 
 def migrated(path: Path) -> CoreDatabase:
     core = CoreDatabase(path)
-    with core.raw_connection() as conn:
-        for p in sorted((ROOT / "database" / "migrations").glob("*.sql")):
-            conn.executescript(p.read_text(encoding="utf-8"))
+    apply_all_migrations(core)
     return core
 
 

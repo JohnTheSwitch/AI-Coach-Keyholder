@@ -22,6 +22,7 @@ from chaster.repository import ChasterConnectionRepository
 from chaster.token_encryptor import TokenEncryptor
 from infrastructure.clock import FrozenClock
 from infrastructure.database import Database as CoreDatabase
+from tests.migrated import apply_all_migrations
 
 FIXED_TIME = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
 REAL_SECRET = "the-real-emergency-secret"
@@ -29,9 +30,7 @@ REAL_SECRET = "the-real-emergency-secret"
 
 def _apply_migrations(core: CoreDatabase) -> None:
     migrations_dir = Path(__file__).parent.parent.parent / "database" / "migrations"
-    with core.raw_connection() as conn:
-        for path in sorted(migrations_dir.glob("*.sql")):
-            conn.executescript(path.read_text(encoding="utf-8"))
+    apply_all_migrations(core)
 
 
 def _free_port() -> int:
