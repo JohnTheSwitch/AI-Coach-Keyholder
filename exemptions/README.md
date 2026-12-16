@@ -179,4 +179,12 @@ is not one) goes to `ExemptionService.ask_longer`. The time named (`extra_hours`
 within 30 minutes is the reason (migration 130: `extend_hours`, `extend_asked_at`). The judge rules on it as on a renewal; a health need gets at
 most 24 more hours from code when the judge can't decide; no time named means a day. Approved: `expires_at` moves and
 `exemptions.exemption_extended` is written. Declined: it ends on time. Chaster is not touched: the lock is already open.
+D213 (live, 2026-12-15): when the judge finds the reason unclear it asks its one question (migration 131: `extend_reason`, `extend_follow_up`),
+and the answer is judged together with the first reason; only a second unclear answer ends it on time.
+
+## A reminder before the end (D214, owner 2026-12-15)
+
+"Add it, but for hygiene I think 10 minutes before is better." One reminder while the lock is open: 10 minutes before a hygiene opening ends, 15
+before an exemption or a release ("15 minutes left on your exemption: relock in Chaster by 21:30, then press I'm back."), with the I'm back
+button. Its key carries the end, so more time (D212) warns again before the new end.
 

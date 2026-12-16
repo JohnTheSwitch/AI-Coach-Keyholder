@@ -79,3 +79,25 @@ def test_a_late_message_is_no_reason(tmp_path) -> None:
 def test_nothing_running_is_none(tmp_path) -> None:
     w = world(tmp_path, APPROVE)
     assert w.service.ask_longer(WEARER, "Can I extend my exemption?", w.at) is None
+
+
+def test_unclear_is_one_question_not_a_decline(tmp_path) -> None:
+    """D213 (live, 2026-12-15): "Can I extend my exemption by a day? It still hurts." was declined because the judge wanted one more answer."""
+    from tests.exemptions.test_judged_exemptions import UNCLEAR
+    w = running(tmp_path, UNCLEAR, APPROVE)
+    end = parse_iso(w.exemption()["expires_at"])
+    out = w.service.ask_longer(WEARER, "Can I extend my exemption by a day? It still hurts.", w.at)
+    assert out.text == UNCLEAR["question"] and w.service.awaiting_reason(WEARER) and w.exemption()["expires_at"] == end.isoformat().replace("+00:00", "Z")
+    out = w.service.give_reason(WEARER, "The skin under the ring is red and sore since yesterday.", w.at + SOON)
+    assert "now ends at" in out.text and parse_iso(w.exemption()["expires_at"]) == end + timedelta(hours=24)
+    assert "It still hurts" in w.model.prompts[-1][1] and "red and sore" in w.model.prompts[-1][1]
+    assert w.exemption()["extend_follow_up"] is None
+
+
+def test_unclear_twice_ends_it_on_time(tmp_path) -> None:
+    from tests.exemptions.test_judged_exemptions import UNCLEAR
+    w = running(tmp_path, UNCLEAR)
+    end = w.exemption()["expires_at"]
+    w.service.ask_longer(WEARER, "Can I extend my exemption by a day? It still hurts.", w.at)
+    out = w.service.give_reason(WEARER, "It just does.", w.at + SOON)
+    assert out.text.startswith("No more time.") and w.exemption()["expires_at"] == end

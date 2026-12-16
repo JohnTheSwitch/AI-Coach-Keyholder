@@ -60,6 +60,8 @@ CATEGORIES = {"family": "Family event", "social": "Social occasion", "work_schoo
 # Hours; a longer absence is what a vacation is for. 3 and 12: live, 2026-11-13, "till evening" had to be 24. 8, 10, 48 and 120: owner,
 # 2026-12-06 (D134, "more options for time between 6 and 12 hours", "Add 2 and 5 days"): two rows of five buttons, hours and days.
 DURATIONS = (3, 6, 8, 10, 12, 24, 48, 72, 120, 168)
+HYGIENE_WARN_BEFORE = timedelta(minutes=10)   # D214: the reminder before a hygiene opening ends
+WARN_BEFORE = timedelta(minutes=15)           # D214: ... before an exemption or a release ends
 EXTEND_REPLY_WINDOW = timedelta(minutes=30)  # D212: his reason for more time is his next message within this
 EXTEND_MAX_HOURS = 168
 UNJUDGED_LIMIT = timedelta(hours=1)          # a request the judge could not decide this long is closed, never as a decline: "ask again"
@@ -853,7 +855,7 @@ class ExemptionService:
                 extension = self._extension_waiting(tx, user_id, now)
             if extension is None:
                 apply_transition(self._core, write=lambda tx, _s: tx.execute(
-                    "UPDATE wear_exemptions SET extend_hours = NULL, extend_asked_at = NULL WHERE user_id = ? AND extend_asked_at IS NOT NULL", (user_id,)))
+                    "UPDATE wear_exemptions SET extend_hours = NULL, extend_asked_at = NULL, extend_reason = NULL, extend_follow_up = NULL WHERE user_id = ? AND extend_asked_at IS NOT NULL", (user_id,)))
                 return None
             return self._rule_extension(extension, words, now)
         what, ident, category, reason = step
@@ -1194,9 +1196,31 @@ class ExemptionService:
                     if row["opening_saved_json"] and self._opening is not None and not self._opening.restore(json.loads(row["opening_saved_json"])):
                         self._queue_restore(row, now)       # it never opened, but the opening's length had been set for it
                 else:
+                    if row["opened_at"] is not None:
+                        self._warn_before_end(row, now)
                     self._apply(row, now)
             except Exception:
                 logger.exception("An exemption could not be applied; retrying on the next pass.")
+
+    def _warn_before_end(self, row, now: datetime) -> None:
+        """D214 (owner, 2026-12-15: "Add it, but for hygiene I think 10 minutes before is better"): one reminder before an open lock is due back,
+        HYGIENE_WARN_BEFORE before a hygiene opening ends, WARN_BEFORE before an exemption or a release. Its key carries the end, so an extension
+        warns again before the new end. A lock already relocked is not warned."""
+        if row["relocked_at"] is not None:
+            return
+        end = parse_iso(row["expires_at"])
+        hygiene = row["kind"] in ("hygiene", "hygiene_health") and row["decided_by"] != RELEASE
+        lead = HYGIENE_WARN_BEFORE if hygiene else WARN_BEFORE
+        if not end - lead <= now < end:
+            return
+        minutes = max(1, round((end - now).total_seconds() / 60))
+        until = self._clock(end, now)
+        what = ("hygiene opening" if hygiene else "release" if row["decided_by"] == RELEASE else "exemption")
+        more = " If you need longer, tell me why." if row["kind"] == "exemption" and row["decided_by"] != RELEASE else ""
+        text = f"{minutes} minutes left on your {what}: relock in Chaster by {until}, then press I'm back.{more}"
+        apply_transition(self._core, write=lambda tx, _s: enqueue_in_transaction(
+            tx, user_id=row["user_id"], kind="exemption_opening", dedupe_key=f"exemption:soon:{row['id']}:{row['expires_at']}", now=now, immediate=True,
+            text=text, actions=self._back_button(row["id"])))
 
     def _check_relock_pictures(self, now: datetime) -> None:
         """Owner, 2026-11-15: RELOCK_PICTURE_WITHIN after a planned hygiene relock, Chaster's verification pictures are read. A picture from just
@@ -1634,7 +1658,8 @@ class ExemptionService:
             return None
         extra = extra_hours(text)
         apply_transition(self._core, write=lambda tx, _s: tx.execute(
-            "UPDATE wear_exemptions SET extend_hours = ?, extend_asked_at = ? WHERE id = ? AND status = 'approved'", (extra, _iso(now), row["id"])))
+            "UPDATE wear_exemptions SET extend_hours = ?, extend_asked_at = ?, extend_reason = NULL, extend_follow_up = NULL WHERE id = ? AND status = 'approved'",
+            (extra, _iso(now), row["id"])))
         decision("exemptions", "More time asked for on a running exemption.", exemption_id=row["id"], hours=extra)
         if _reason_besides(text) and self._judge is not None:
             with self._core.transaction() as tx:
@@ -1658,12 +1683,21 @@ class ExemptionService:
         extra = int(row["extend_hours"] or extra_hours(reason) or HEALTH_AUTO_HOURS)
         health = row["category"] == "health" or is_health_or_safety(reason) or is_health_or_safety(row["reason"])
         what = f"more time on a running exemption ({CATEGORIES.get(row['category'], 'something else')}, first asked because: {(row['reason'] or '')[:300]})"
+        first = row["extend_reason"] if row["extend_follow_up"] else None          # D213: this message answers the judge's one question
+        health = health or is_health_or_safety(first)
         ruling = None
         if self._judge is not None:
             try:
-                ruling = self._judge.judge(what=what, length=f"{_hours(extra)} more", reason=reason, health=health, long_health=health)
+                ruling = self._judge.judge(what=what, length=f"{_hours(extra)} more", reason=reason, earlier=first, health=health, long_health=health)
             except Exception:
                 logger.exception("The judge failed on more time for an exemption.")
+        if ruling is not None and ruling.ruling is Ruling.UNCLEAR and first is None and ruling.question:
+            # D213 (live, 2026-12-15): unclear is one more question, never a decline; the answer is judged together with this reason.
+            apply_transition(self._core, write=lambda tx, _s: tx.execute(
+                "UPDATE wear_exemptions SET extend_hours = ?, extend_asked_at = ?, extend_reason = ?, extend_follow_up = ? WHERE id = ? AND status = 'approved'",
+                (extra, _iso(now), reason, ruling.question, row["id"])))
+            decision("exemptions", "More time on an exemption: one follow-up question asked.", exemption_id=row["id"], question=ruling.question)
+            return OutgoingMessage(text=ruling.question)
         granted, said = 0, None
         if ruling is not None and ruling.ruling is Ruling.APPROVE:
             granted, said = extra, ruling.reason or "Approved."
@@ -1676,7 +1710,8 @@ class ExemptionService:
         new_end = old_end + timedelta(hours=granted)
 
         def write(tx: Transaction, _s: object) -> bool:
-            done = tx.execute("UPDATE wear_exemptions SET extend_hours = NULL, extend_asked_at = NULL, expires_at = ?, hours = COALESCE(hours, 0) + ? "
+            done = tx.execute("UPDATE wear_exemptions SET extend_hours = NULL, extend_asked_at = NULL, extend_reason = NULL, extend_follow_up = NULL, "
+                              "expires_at = ?, hours = COALESCE(hours, 0) + ? "
                               "WHERE id = ? AND status = 'approved' AND extend_asked_at IS NOT NULL", (_iso(new_end), granted, row["id"])).rowcount == 1
             if done and granted:
                 write_event(tx, DomainEvent(event_type="exemptions.exemption_extended", source_module="exemptions", occurred_at=now,
