@@ -54,7 +54,7 @@ from penalty_engine.models import FreezeReason
 logger = logging.getLogger("ai_coach_keyholder.exemptions")
 
 __all__ = ["ExemptionService", "ExemptionDecision", "is_exemption_request", "is_hygiene_request", "is_partner_request", "PARTNER_HOURS",
-           "get_partner_releases", "get_partner_weekend", "set_partner_weekend", "in_partner_weekend", "HEALTH_MINUTES", "CATEGORIES", "get_declined_requests", "DURATIONS", "SAFETY_LINE", "get_exemption_openings", "get_uncaged_spans", "RELEASE", "RELEASE_HOURS"]
+           "get_partner_releases", "get_partner_weekend", "set_partner_weekend", "in_partner_weekend", "HEALTH_MINUTES", "CATEGORIES", "get_declined_requests", "DURATIONS", "SAFETY_LINE", "get_exemption_openings", "get_uncaged_spans", "determine_health_cover_in_transaction", "RELEASE", "RELEASE_HOURS"]
 
 CATEGORIES = {"family": "Family event", "social": "Social occasion", "work_school": "Work or school", "health": "Health", "travel": "Travel", "other": "Something else"}
 # Hours; a longer absence is what a vacation is for. 3 and 12: live, 2026-11-13, "till evening" had to be 24. 8, 10, 48 and 120: owner,
@@ -360,6 +360,16 @@ def get_health_uses(core: CoreDatabase, user_id: str, lo: str, hi: str) -> list[
                             "AND (kind = 'hygiene_health' OR (kind = 'exemption' AND (category = 'health' OR decided_by = 'judge_health'))) "
                             "AND COALESCE(decided_at, created_at) >= ? AND COALESCE(decided_at, created_at) < ?", (user_id, lo, hi))
     return [(r["at"], "opening" if r["kind"] == "hygiene_health" else "exemption") for r in rows]
+
+
+def determine_health_cover_in_transaction(tx, user_id: str, lo: str, hi: str) -> bool:
+    """Read-only (D221): a health opening or health exemption, approved or ended, ran at some point in [lo, hi): from its decision (or
+    request) until its relock, its end, or its expiry; one with none of these yet still runs. Lines never grow on such a day."""
+    row = tx.fetch_one("SELECT 1 FROM wear_exemptions WHERE user_id = ? AND status IN ('approved', 'ended') "
+                       "AND (kind = 'hygiene_health' OR (kind = 'exemption' AND (category = 'health' OR decided_by = 'judge_health'))) "
+                       "AND COALESCE(decided_at, created_at) < ? AND COALESCE(relocked_at, ended_at, expires_at, ?) >= ? LIMIT 1",
+                       (user_id, hi, hi, lo))
+    return row is not None
 
 
 

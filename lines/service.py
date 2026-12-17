@@ -24,7 +24,7 @@ import logging
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Callable
 
@@ -61,6 +61,11 @@ REQUEST_DISTINCT_WORDS = 15            # ...of which at least this many differen
 REQUEST_MIN_WORDS = 30                 # B2: each of the written request's two answers (code counts words only)
 RELEASE_OPTIONS = ("lines", "swats", "request")   # B2: his choice before a release, never the one he did last time
 FALLBACK_AFTER = timedelta(hours=3)    # a sheet that waited this long for Chaster's task slot may be typed in the DM instead
+# D221 (Claude, under the owner's 2026-12-17 mandate to tighten; he may veto it): owed lines that sit unwritten grow. An evaluated day with no
+# line written while lines older than GROW_AFTER_DAYS are owed adds GROW_LINES to the newest such assignment, at most GROW_CAP per assignment.
+GROW_AFTER_DAYS = 3
+GROW_LINES = 10
+GROW_CAP = 20
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -118,6 +123,7 @@ class LineService:
         self._core = core
         self.user_id = user_id
         self.paper: PaperPort | None = None          # set by the wiring when Chaster tasks work (lines on paper)
+        self.grow_on = False                         # D221: set by the wiring for the owner only (never another wearer)
 
     # ------------------------------------------------------------------ assignment (outbox consumers)
 
@@ -128,7 +134,54 @@ class LineService:
             "extension.decision_recorded": lambda tx, event: self._assign(tx, event, LINES_WINDOW),
             "respect.repeated": lambda tx, event: self._assign(tx, event, LINES_WARNING),       # D186 (protocol/respect.py)
             "incident.withdrawn": self._withdraw,
+            "daily_evaluation.completed": self._grow,                                            # D221
         }
+
+    def _grow(self, tx: Transaction, event) -> None:
+        """D221: after an evaluated day with no line written (typed, a sheet photo sent, a sheet verified), while lines he was told about
+        GROW_AFTER_DAYS or more days ago are still owed, the newest such assignment grows by GROW_LINES (at most GROW_CAP in all). Never on a
+        paused day (vacation, no lock, plans) or a day a health opening or health exemption ran: a health need never costs. A day grows once.
+        Only an assignment that is plain lines, not on Chaster right now (the task there names its count) and not release lines."""
+        if not self.grow_on or not self.enabled(tx):
+            return
+        payload = event.payload or {}
+        if payload.get("paused") or not payload.get("local_date"):
+            return
+        day = date.fromisoformat(payload["local_date"])
+        # Local midnight is 23:00 or 22:00 UTC in Prague; from 22:00 is the earlier of the two, so the window only ever favours him.
+        lo = datetime(day.year, day.month, day.day, tzinfo=timezone.utc) - timedelta(hours=2)
+        lo_s, hi_s = _iso(lo), _iso(event.occurred_at)
+        try:
+            from exemptions.service import determine_health_cover_in_transaction
+            if determine_health_cover_in_transaction(tx, self.user_id, lo_s, hi_s):
+                return
+        except Exception:
+            logger.exception("Whether a health need covered the day could not be read; the lines do not grow.")
+            return
+        if tx.fetch_one("SELECT 1 FROM line_assignments WHERE user_id = ? AND progress_at >= ? AND progress_at <= ? LIMIT 1",
+                        (self.user_id, lo_s, hi_s)):
+            return
+        stale_before = _iso(lo - timedelta(days=GROW_AFTER_DAYS - 1))
+        rows = tx.fetch_all("SELECT * FROM line_assignments WHERE user_id = ? AND status = 'open' AND COALESCE(rule_group_id, '') != ? "
+                            "AND created_at < ? ORDER BY created_at DESC, rowid DESC", (self.user_id, RELEASE_GROUP, stale_before))
+        waiting = get_waiting_keys(tx, [f"lines:{r['incident_id']}" for r in rows])
+        rows = [r for r in rows if f"lines:{r['incident_id']}" not in waiting]
+        target = next((r for r in rows if r["mode"] is None and r["task_id"] is None and int(r["grown"] or 0) < GROW_CAP), None)
+        if target is None:
+            return
+        add = min(GROW_LINES, GROW_CAP - int(target["grown"] or 0))
+        if not tx.execute("INSERT OR IGNORE INTO line_growth (user_id, local_date, line_assignment_id, added, created_at) VALUES (?, ?, ?, ?, ?)",
+                          (self.user_id, day.isoformat(), target["id"], add, hi_s)).rowcount:
+            return
+        tx.execute("UPDATE line_assignments SET required = required + ?, grown = COALESCE(grown, 0) + ? WHERE id = ?", (add, add, target["id"]))
+        owed = tx.fetch_one("SELECT COALESCE(SUM(required - done), 0) AS n FROM line_assignments WHERE user_id = ? AND status = 'open' "
+                            "AND COALESCE(rule_group_id, '') != ?", (self.user_id, RELEASE_GROUP))["n"]
+        write_event(tx, DomainEvent(event_type="lines.grown", source_module="lines", occurred_at=event.occurred_at,
+                                    payload={"line_assignment_id": target["id"], "local_date": day.isoformat(), "added": add}))
+        enqueue_in_transaction(tx, user_id=self.user_id, kind="lines", dedupe_key=f"lines:grown:{day.isoformat()}", now=event.occurred_at,
+                               text=(f"No lines written on {day.strftime('%A')}, so \"{target['sentence']}\" grew by {add}. {int(owed)} lines owed now. "
+                                     "One sheet a day stops them growing."))
+        decision("lines", "Owed lines grew: a day passed with none written.", line_assignment_id=target["id"], local_date=day.isoformat(), added=add)
 
     def _withdraw(self, tx: Transaction, event) -> None:
         """Owner, 2026-11-29: lines for a withdrawn incident are dropped (closed as done, `withdrawn_at` set, never written). A sheet already
@@ -324,8 +377,8 @@ class LineService:
             if not row["request_why"]:
                 tx.execute("UPDATE line_assignments SET request_why = ? WHERE id = ?", (text[:2000], row["id"]))
                 return "why"
-            tx.execute("UPDATE line_assignments SET request_better = ?, done = required, status = 'done', completed_at = ? WHERE id = ? AND status = 'open'",
-                       (text[:2000], _iso(now), row["id"]))
+            tx.execute("UPDATE line_assignments SET request_better = ?, done = required, status = 'done', completed_at = ?, progress_at = ? "
+                       "WHERE id = ? AND status = 'open'", (text[:2000], _iso(now), _iso(now), row["id"]))
             write_event(tx, DomainEvent(event_type="lines.completed", source_module="lines", occurred_at=now,
                                         payload={"line_assignment_id": row["id"], "mode": "request"}))
             return "done"
@@ -497,15 +550,15 @@ class LineService:
                 self._swats_back_to_lines(row, now, "not done in 2 hours")
                 return
             if status != row["review_status"]:
-                self._set_review(row["id"], status)
+                self._set_review(row["id"], status, now)
             return
         if row.get("mode") == "swats" and status != "verified":
             self._swats_back_to_lines(row, now, "rejected" if status == "rejected" else "taken off")
             return
         if status == "verified":
             def write(tx: Transaction, _s: object) -> bool:
-                done = tx.execute("UPDATE line_assignments SET done = required, status = 'done', completed_at = ?, review_status = 'verified' "
-                                  "WHERE id = ? AND status = 'open'", (_iso(now), row["id"])).rowcount
+                done = tx.execute("UPDATE line_assignments SET done = required, status = 'done', completed_at = ?, review_status = 'verified', "
+                                  "progress_at = ? WHERE id = ? AND status = 'open'", (_iso(now), _iso(now), row["id"])).rowcount
                 if done:
                     write_event(tx, DomainEvent(event_type="lines.completed", source_module="lines", occurred_at=now,
                                                 payload={"line_assignment_id": row["id"], "verified": True}))   # D149: Honesty
@@ -550,9 +603,11 @@ class LineService:
         apply_transition(self._core, write=write)
         decision("lines", "Swats not accepted: back to lines.", line_assignment_id=row["id"], why=why)
 
-    def _set_review(self, row_id: str, status: str | None) -> None:
+    def _set_review(self, row_id: str, status: str | None, now: datetime) -> None:
         def write(tx: Transaction, _s: object) -> None:
-            tx.execute("UPDATE line_assignments SET review_status = ? WHERE id = ?", (status, row_id))
+            # D221: a photo sent in (under review) is lines written that day.
+            tx.execute("UPDATE line_assignments SET review_status = ?, progress_at = CASE WHEN ? IS NULL THEN progress_at ELSE ? END WHERE id = ?",
+                       (status, status, _iso(now), row_id))
 
         apply_transition(self._core, write=write)
 
@@ -609,8 +664,8 @@ class LineService:
                 if hits:
                     matched += hits
                     complete = row["done"] + hits >= row["required"]
-                    tx.execute("UPDATE line_assignments SET done = done + ?, status = ?, completed_at = ? WHERE id = ? AND status = 'open'",
-                               (hits, "done" if complete else "open", _iso(now) if complete else None, row["id"]))
+                    tx.execute("UPDATE line_assignments SET done = done + ?, status = ?, completed_at = ?, progress_at = ? WHERE id = ? AND status = 'open'",
+                               (hits, "done" if complete else "open", _iso(now) if complete else None, _iso(now), row["id"]))
                     if complete:
                         finished.append(row["id"])
                         write_event(tx, DomainEvent(event_type="lines.completed", source_module="lines", occurred_at=now,

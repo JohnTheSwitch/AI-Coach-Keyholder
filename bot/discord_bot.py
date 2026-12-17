@@ -1847,6 +1847,7 @@ def main() -> None:
                                "supervision_notice": supervision_notice_consumers(notice_user, config.check_in_trust_domain)}
         application_service.lines = line_service
         if notice_user == config.owner_user_id:
+            line_service.grow_on = True          # D221 (Claude, 2026-12-17 mandate): his owed lines grow on a day with none written
             # D186 (owner, 2026-12-12): his respect rule; an insult to his keyholder waits for an apology, a second within 7 days gets lines.
             from protocol.respect import RespectRule
             _respect = RespectRule(core, user_id=notice_user, lines_on=line_service.enabled)

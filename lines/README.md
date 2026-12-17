@@ -49,3 +49,14 @@ stepping aside for another task sends no DM (Chaster shows it); the first DM wit
 
 On `incident.withdrawn` the open assignment for that incident closes as `done` with `withdrawn_at` set (never written, he is told), and the
 next `paper_tick` takes a sheet still on Chaster off the lock (`lines.sheet_taken_back`).
+
+
+## Owed lines grow (D221, Claude 2026-12-17; migration 133)
+
+Under the owner's mandate to tighten (he may veto it). On `daily_evaluation.completed` for a day that was not paused (vacation, no lock,
+plans): if no line counted that day (`progress_at`: typed lines, a sheet photo sent in for review, a sheet verified, a written request) and
+lines he was told about `GROW_AFTER_DAYS` (3) or more days before are still owed, the newest such assignment grows by `GROW_LINES` (10),
+at most `GROW_CAP` (20) per assignment (`grown`), and he is told the next morning. Never on a day a health opening or health exemption ran
+(`exemptions.service.determine_health_cover_in_transaction`; a read failure grows nothing), never a sheet that is on Chaster now (its task
+names the count), never release lines, a request or swats. A day grows once (`line_growth`). The day's window starts at 22:00 UTC the
+evening before, so it only ever favours him. Off unless the wiring sets `grow_on` (the owner only; other wearers are not changed).
