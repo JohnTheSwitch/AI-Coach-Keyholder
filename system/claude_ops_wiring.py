@@ -18,6 +18,9 @@ _REVIEW_LEADS = {"sleep-score-record": "Claude entered a sleep score from your s
                  "training-credit": "Claude counted a training session from your workout app's screenshot",
                  "training-today": "Claude made today's workout your task in place of the day's task"}
 
+# D224: the kinds Claude may raise a finding of, with their Trust domain (routine or honesty).
+_RAISABLE = {"obedience_missed": "routine", "checkin_noncompliance": "routine", "contradiction": "honesty"}
+
 
 def _day(value: str) -> date:
     try:
@@ -27,8 +30,19 @@ def _day(value: str) -> date:
 
 
 def build_claude_ops(core, *, owner_user_id: str, obedience=None, signals=None, trust_manager=None, penalty_engine=None,
-                     honesty_domain: str = "honesty", exemptions=None, lines=None, health=None, routine_domain: str = "routine") -> ClaudeOps:
+                     honesty_domain: str = "honesty", exemptions=None, lines=None, health=None, routine_domain: str = "routine",
+                     tokens: bool = False) -> ClaudeOps:
     handlers = {}
+
+    if tokens:
+        def token_adjust(args, reason, now):
+            from release_engine.service import adjust_tokens_by_claude
+            delta = {"+1": 1, "1": 1, "-1": -1}.get(str(args["delta"]).strip())
+            if delta is None:
+                raise CommandRefused("delta must be +1 or -1")
+            adjust_tokens_by_claude(core, user_id=owner_user_id, delta=delta, reason=reason, now=now)
+            return f"token balance {'+1' if delta > 0 else '-1'}"
+        handlers["token-adjust"] = token_adjust
 
     if health is not None:
         def sleep_score_record(args, reason, now):
@@ -88,6 +102,20 @@ def build_claude_ops(core, *, owner_user_id: str, obedience=None, signals=None, 
                 raise CommandRefused("no task failed as missed on that day")
             return f"{day}: the missed task is now 'I have plans'"
         handlers["task-excuse"], handlers["task-to-plans"] = task_excuse, task_to_plans
+
+        def task_assign(args, reason, now):
+            day = _day(args["date"])
+            try:
+                at = datetime.fromisoformat(str(args["at"]).strip())
+            except ValueError as exc:
+                raise CommandRefused(f"not a time: {exc}") from exc
+            if at.tzinfo is None:
+                raise CommandRefused("at needs its UTC offset")
+            row_id = obedience.plan_claude_task(day, str(args["text"]), at, reason=reason, now=now)
+            if row_id is None:
+                raise CommandRefused("empty text, or Claude already set a task that day")
+            return f"task {row_id} set for {day.isoformat()}"
+        handlers["task-assign"] = task_assign
         training = getattr(obedience, "training", None)
         if training is not None:
             def training_makeup(args, reason, now):
@@ -147,6 +175,22 @@ def build_claude_ops(core, *, owner_user_id: str, obedience=None, signals=None, 
                 raise CommandRefused("no undecided finding with that id")
             return f"finding {args['signal_id']} counts"
         handlers["finding-clear"], handlers["finding-count"] = finding_clear, finding_count
+
+        def finding_raise(args, reason, now):
+            import uuid
+
+            from infractions.signals import SignalKind
+            kind, detail, facts = str(args["kind"]).strip(), " ".join(str(args["detail"]).split()), " ".join(str(args["facts"]).split())
+            if kind not in _RAISABLE or not detail or not facts:
+                raise CommandRefused(f"kind must be one of {', '.join(_RAISABLE)}, with a detail and the facts")
+            domain = honesty_domain if _RAISABLE[kind] == "honesty" else routine_domain
+            raised = signals.raise_signal(user_id=owner_user_id, kind=SignalKind(kind), subject_id=f"claude:raise:{uuid.uuid4()}",
+                                          trust_domain=domain, now=now, detail=detail, facts=f"Raised by Claude: {facts}",
+                                          wearer_text=f"Claude noticed something: {detail}")
+            if not raised:
+                raise CommandRefused("not raised")
+            return f"finding raised ({kind})"
+        handlers["finding-raise"] = finding_raise
 
         def caged_offer(args, reason, now):
             """D196: the card for an earlier message, as a notification, with a fixed cost. Never twice for the same message."""

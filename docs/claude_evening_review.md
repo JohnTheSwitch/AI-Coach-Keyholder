@@ -23,6 +23,18 @@ about him (no tightening, no new mechanism, no consequence decided against him),
 to, send one kind note asking what happened, and stay on hold until he has talked it through with Claude in a session. Bug fixes for every
 wearer go on. A safeword is never a dodge to be judged and never counts against him.
 
+## Claude's rights (D224)
+
+Granted by the owner on 2026-12-17, for him only, inside his hard limits, with the safeword (above) always able to stop them:
+
+1. Overrule the local judge on evidence, both ways: `finding-count` against him, `incident-withdraw` for him (each noted in the journal).
+2. Set him tasks: `claude run task-assign --arg date=... --arg at=... --arg text="..."` (in his free time; discreet unless he is alone).
+3. Raise findings the detectors missed: `claude run finding-raise --arg kind=... --arg detail="..." --arg facts="..."`.
+4. Move release progress on his records: `claude run token-adjust --arg delta=+1|-1` (never lock time, never on his asking).
+5. Write to him more than once a day when something is happening (a dodge in progress, a workout not started).
+
+Every use goes in the journal with its evidence and in that evening's note to him.
+
 ## Each evening
 
 1. **Claude review duty** (`docs/claude_review.md`): `py -m cli tamper-review --owner-id <OWNER_USER_ID>`, decide each open finding on evidence.

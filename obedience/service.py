@@ -51,7 +51,7 @@ from infrastructure.pass_errors import log_pass_failure
 
 logger = logging.getLogger("ai_coach_keyholder.obedience")
 
-__all__ = ["ObedienceTasks", "Ports", "get_verified_training", "get_training_outcomes", "get_plans_days", "get_task_keys", "is_plans_mention", "PLANS_LABEL", "plan_extra_task", "credit_training", "CLAUDE_CREDITABLE", "plan_board_task", "get_obedience_state", "CATALOG", "Task", "PHOTO_DEADLINE", "WORKOUT_SHARE", "GEAR", "DEFAULT_OWNED", "ALL_GEAR"]
+__all__ = ["ObedienceTasks", "Ports", "get_verified_training", "get_training_outcomes", "get_plans_days", "get_task_keys", "is_plans_mention", "PLANS_LABEL", "plan_extra_task", "credit_training", "CLAUDE_CREDITABLE", "plan_board_task", "CLAUDE_SLOT", "CLAUDE_KEY", "get_obedience_state", "CATALOG", "Task", "PHOTO_DEADLINE", "WORKOUT_SHARE", "GEAR", "DEFAULT_OWNED", "ALL_GEAR"]
 
 PHOTO_DEADLINE = timedelta(minutes=60)
 # Owner, 2026-11-29 11:35: "I know that in an emergency it will unlock me, I just don't need to be tempted." The task cards carry no
@@ -148,6 +148,9 @@ EXTRA_WINDOW_WAIT = timedelta(hours=24)
 # "Binding once accepted" and "Like a daily task"): an optional erotic task in its own slot on those days. Skip (or no answer by midnight)
 # costs nothing; once he says whether he is alone, it runs and counts like any task, and a verified one earns like the daily task.
 OPTIONAL_SLOT = 3
+# D224 (owner, 2026-12-17: "Take all of the rights listed"): a task Claude sets for a day, beside the day's own task, run like a board task.
+CLAUDE_SLOT = 5
+CLAUDE_KEY = "claude:task"
 OPTIONAL_ASK = ("An optional task today, if you want it. Are you alone right now? Alone gets the full version, not alone a discreet one. "
                 "Skipping costs nothing; once you take it, it counts like any task.")
 PREP_AHEAD = timedelta(minutes=30)      # owner, 2026-11-15: the clean-up heads-up comes this long before an erotic task
@@ -744,7 +747,7 @@ def get_obedience_today(core: CoreDatabase, user_id: str, local_date: str, clock
                 if r["catalog_key"].startswith("training:short:") else
                 "training session" if r["catalog_key"].startswith("training:") else
                 "optional obedience task (skipping it when asked costs nothing; once he takes it, it counts)" if r["slot"] == OPTIONAL_SLOT else (
-            "task-board task" if r["catalog_key"].startswith("board:") else "obedience task"))
+            "task-board task" if r["catalog_key"].startswith("board:") else "task set by Claude" if r["catalog_key"] == CLAUDE_KEY else "obedience task"))
         state = _STATE_WORDS.get(r["status"], r["status"])
         if r["status"] == "passed" and r["outcome"] != "verified":
             state = "closed without a verdict, no consequence"
@@ -1558,7 +1561,7 @@ class ObedienceTasks:
             actions = ()        # owner, 2026-11-29: no health button on the card ("I just don't need to be tempted"); see HEALTH_AFTERWARDS
         else:
             version = "" if self._ports.only_alone(now) else {ALONE: "the full version, you're alone", DISCREET: "a discreet version"}.get(mode, "")
-            what = "Your board task" if row.get("slot") == 2 else "Your task for today"
+            what = "Your board task" if row.get("slot") == 2 else "Your task from Claude" if row.get("slot") == CLAUDE_SLOT else "Your task for today"
             head = f"{what} is in Chaster now ({version}):" if version else f"{what} is in Chaster now:"
             erotic = not key.startswith(("workout_", "board:")) or key.startswith("board:e:")
             # Owner, 2026-11-16 (A0b): the standing reminders in full at most once a week; a restraint task always keeps one short line.
@@ -2490,6 +2493,29 @@ class ObedienceTasks:
         return None if row is None else dict(row)
 
     EXCUSES = ("plans", "health_or_safety", "exemption")
+
+    def plan_claude_task(self, day: date, text: str, planned_at: datetime, *, reason: str, now: datetime) -> str | None:
+        """D224: a task Claude sets for `day` (slot CLAUDE_SLOT, one a day), started at `planned_at` like a board task: Chaster task, photo,
+        community vote, the usual consequences. It waits in free time like every task; a wear exemption, a safeword or no free time takes
+        it off with no consequence. None when Claude already set one that day."""
+        text = " ".join((text or "").split())
+        if not text:
+            return None
+        row_id = str(uuid.uuid4())
+
+        def write(tx: Transaction, _s: object) -> bool:
+            done = tx.execute("INSERT OR IGNORE INTO obedience_tasks (id, user_id, local_date, catalog_key, text, planned_at, status, created_at, slot) "
+                              "VALUES (?, ?, ?, ?, ?, ?, 'planned', ?, ?)",
+                              (row_id, self.user_id, day.isoformat(), CLAUDE_KEY, text, _iso(planned_at), _iso(now), CLAUDE_SLOT)).rowcount == 1
+            if done:
+                write_event(tx, DomainEvent(event_type="obedience.claude_task_planned", source_module="obedience", occurred_at=now,
+                                            payload={"obedience_task_id": row_id, "local_date": day.isoformat(), "planned_at": _iso(planned_at)}))
+            return done
+
+        if not apply_transition(self._core, write=write):
+            return None
+        decision("obedience", "Claude set a task.", day=day.isoformat(), planned_at=_iso(planned_at), reason=reason)
+        return row_id
 
     def excuse(self, row_id: str, outcome: str, *, reason: str, now: datetime) -> bool:
         """Owner, 2026-12-01 (claude_ops `task-excuse`): an open task comes off with no consequence, as if he had pressed the matching button

@@ -35,7 +35,7 @@ from release_engine.ledger import LedgerEntryType, balance, insert_entry, revers
 from release_engine.scheduler import plan_target, validate_offsets
 from schedule_windows.windows import WindowConfig, WindowKind, classify
 
-__all__ = ["ReleaseEngine", "ReleaseGates", "CommitStatus", "CommitOutcome", "ProviderState", "TOKEN_COST", "OWNER_TEST_VALIDITY"]
+__all__ = ["ReleaseEngine", "ReleaseGates", "CommitStatus", "CommitOutcome", "ProviderState", "TOKEN_COST", "OWNER_TEST_VALIDITY", "adjust_tokens_by_claude", "CLAUDE_ADJUST_REASON"]
 
 TOKEN_COST = 1     # a Single Barrier release costs exactly one token
 # Owner, 2026-11-13: an owner test release that cannot happen within this time (no confirmed barrier, outside free time) expires unused.
@@ -526,3 +526,25 @@ class ReleaseEngine:
     @staticmethod
     def _emit(tx: Transaction, event_type: str, payload: dict, now: datetime) -> None:
         write_event(tx, DomainEvent(event_type=event_type, source_module="release_engine", payload=payload, occurred_at=now))
+
+
+# D224 (owner, 2026-12-17: "Take all of the rights listed", right 4): Claude holds back or brings forward the token that pays for the release,
+# on his records. One token a command, as an ADJUSTMENT (the ledger stays append-only); lock time on Chaster is never touched.
+CLAUDE_ADJUST_REASON = "claude_adjustment"
+
+
+def adjust_tokens_by_claude(core: CoreDatabase, *, user_id: str, delta: int, reason: str, now: datetime) -> str:
+    if delta not in (1, -1):
+        raise ValueError("delta must be +1 or -1")
+    if not (reason or "").strip():
+        raise ValueError("a reason is required")
+
+    def write(tx: Transaction, _s: object) -> str:
+        entry = insert_entry(tx, user_id=user_id, delta=delta, entry_type=LedgerEntryType.ADJUSTMENT, reason_code=CLAUDE_ADJUST_REASON, now=now)
+        write_event(tx, DomainEvent(event_type="release_engine.tokens_adjusted", source_module="release_engine", occurred_at=now,
+                                    payload={"user_id": user_id, "delta": delta, "entry_id": entry, "by": "claude"}))
+        return entry
+
+    entry = apply_transition(core, write=write)
+    release_decision("Claude adjusted the token balance.", delta=delta, reason=reason)
+    return entry

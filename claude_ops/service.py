@@ -73,6 +73,15 @@ COMMANDS: dict[str, Command] = {c.name: c for c in (
     Command("sleep-score-record", ("night_date", "score", "asleep_hours", "sleep_start"), True,
             "Apple's Sleep Score for the night that ended on night_date, read from his screenshot (asleep_hours e.g. 6.73; sleep_start ISO "
             "with offset, e.g. 2026-12-02T22:23+01:00, or '-')."),
+    # D224 (owner, 2026-12-17: "Take all of the rights listed"): Claude sets tasks, raises findings and moves release progress on his records.
+    Command("task-assign", ("date", "at", "text"), False,
+            "Set him a task for a local date (at: ISO with offset, in his free time; text: what to do and the photo, e.g. '30 push-ups. Photo of "
+            "the floor only.'), run like a board task: Chaster, photo, vote, the usual consequences. One a day. Discreet unless he is alone."),
+    Command("finding-raise", ("kind", "detail", "facts"), False,
+            "Raise a finding the detectors missed (kind: obedience_missed | checkin_noncompliance | contradiction): he is asked to explain, "
+            "the judge decides, and Claude may overrule with finding-count / finding-clear. detail: what he is asked about; facts: the evidence."),
+    Command("token-adjust", ("delta",), False,
+            "Hold back (-1) or bring forward (+1) the token that pays for his release, on his records. Lock time is never touched."),
     Command("exemption-void", ("exemption_id",), True, "A judge's exemption decline that rested on a system error no longer counts: the next request is judged fresh."),
 )}
 
