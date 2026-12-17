@@ -758,7 +758,10 @@ def get_obedience_today(core: CoreDatabase, user_id: str, local_date: str, clock
         elif not photos and r["status"] == "failed":
             state = "failed (not done by the deadline): decided"
         due = {"due": clock(_parse_iso(r["deadline"]))} if clock is not None and r["status"] == "assigned" and r["deadline"] else {}
-        unnamed = "chosen when he says he is alone" if r["status"] == "asking" else "not chosen yet"
+        # D227 (live, 2026-12-17: after "I am not alone" took today's task off, the model said "today's task hasn't been chosen yet"): a task
+        # that is closed without ever being chosen is no task at all today, never one still to come.
+        unnamed = ("chosen when he says he is alone" if r["status"] == "asking" else
+                   "none: it came off before a task was chosen" if r["status"] in ("skipped", "cancelled", "failed") else "not chosen yet")
         out.append({"kind": kind, "task": chaster_brief(r["text"] or "") or unnamed, "state": state, **due})
     return out
 

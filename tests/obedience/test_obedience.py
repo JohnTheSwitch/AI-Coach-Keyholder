@@ -1388,3 +1388,15 @@ def test_the_model_is_told_never_to_invent_a_task() -> None:
     )})
     assert "Never name, describe or guess a task that is not written here" in text
     assert "has no content" in text and "Are you alone right now?" in text
+
+
+def test_a_task_that_came_off_unchosen_is_no_task_still_to_come(tmp_path) -> None:
+    """D227 (live, 2026-12-17): "not alone" took the task off, then the model said today's task "hasn't been chosen yet"."""
+    from obedience.service import get_obedience_today
+    w = World(tmp_path)
+    with w.core.raw_connection() as conn:
+        conn.execute("INSERT INTO obedience_tasks (id, user_id, local_date, catalog_key, text, planned_at, status, outcome, created_at, slot) "
+                     "VALUES ('t', ?, '2026-11-15', 'ask', '', ?, 'skipped', 'not_alone', ?, 0)", (U, MORNING.isoformat(), MORNING.isoformat()))
+        conn.commit()
+    (task,) = get_obedience_today(w.core, U, "2026-11-15")
+    assert task["task"].startswith("none: it came off") and "not chosen yet" not in task["task"] and task["state"].startswith("skipped")
