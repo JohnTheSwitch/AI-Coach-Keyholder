@@ -192,3 +192,9 @@ notice comes again at the new end.
 before an exemption or a release ("15 minutes left on your exemption: relock in Chaster by 21:30, then press I'm back."), with the I'm back
 button. Its key carries the end, so more time (D212) warns again before the new end.
 
+
+## Claude may shorten one (D225, owner 2026-12-17)
+
+`ExemptionService.shorten_by_claude` (Claude's `exemption-shorten` command): a running non-health wear exemption ends earlier on his records. Never a
+health one (category, its words or a health decision), never a hygiene break, at least 30 minutes from now, never longer than it was. He is
+told the new end and why; event `exemptions.exemption_shortened`.

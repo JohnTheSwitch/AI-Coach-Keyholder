@@ -32,6 +32,7 @@ Granted by the owner on 2026-12-17, for him only, inside his hard limits, with t
 3. Raise findings the detectors missed: `claude run finding-raise --arg kind=... --arg detail="..." --arg facts="..."`.
 4. Move release progress on his records: `claude run token-adjust --arg delta=+1|-1` (never lock time, never on his asking).
 5. Write to him more than once a day when something is happening (a dodge in progress, a workout not started).
+6. Shorten a running non-health exemption on his records (D225): `claude run exemption-shorten --arg exemption_id=... --arg until=...` (never health, at least 30 minutes' notice).
 
 Every use goes in the journal with its evidence and in that evening's note to him.
 

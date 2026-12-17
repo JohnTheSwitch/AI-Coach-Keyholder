@@ -82,6 +82,10 @@ COMMANDS: dict[str, Command] = {c.name: c for c in (
             "the judge decides, and Claude may overrule with finding-count / finding-clear. detail: what he is asked about; facts: the evidence."),
     Command("token-adjust", ("delta",), False,
             "Hold back (-1) or bring forward (+1) the token that pays for his release, on his records. Lock time is never touched."),
+    # D225 (owner, 2026-12-17: "take the exemption right too").
+    Command("exemption-shorten", ("exemption_id", "until"), False,
+            "Shorten a running NON-health wear exemption on his records (until: ISO with offset, at least 30 minutes from now, before its end). "
+            "Never a health one or a hygiene break; he is told the new end and why."),
     Command("exemption-void", ("exemption_id",), True, "A judge's exemption decline that rested on a system error no longer counts: the next request is judged fresh."),
 )}
 

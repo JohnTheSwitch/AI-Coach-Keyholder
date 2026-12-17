@@ -85,6 +85,7 @@ SAID_MIN_WORDS = 8                          # owner, 2026-11-15: a request this 
 HEALTH_AUTO_HOURS = 24                      # owner, 2026-11-15: code approves a health exemption for at most this; longer or a renewal goes to the judge
 HEALTH_MINUTES = 60                         # how long a health opening runs on Chaster's clock; nothing is judged against it
 ALLOWANCE_WINDOW = timedelta(days=7)
+CLAUDE_SHORTEN_NOTICE = timedelta(minutes=30)     # D225: a shortened exemption still leaves him this long to get home and relock
 RELOCK_PICTURE_WITHIN = timedelta(minutes=30)     # owner, 2026-11-15: the relock picture is due within 30 minutes of relocking
 RELOCK_PICTURE_GIVE_UP = timedelta(hours=6)       # an unreadable Chaster is not retried forever (unknown never counts)
 
@@ -1743,6 +1744,38 @@ class ExemptionService:
         if granted:
             return OutgoingMessage(text=f"{said} Your exemption now ends at {self._clock(new_end, now)}.", actions=self._back_button(row["id"]))
         return OutgoingMessage(text=f"No more time. {said} Your exemption still ends at {self._clock(old_end, now)}. {SAFETY_LINE}")
+
+    def shorten_by_claude(self, exemption_id: str, until: datetime, *, reason: str, now: datetime) -> str | None:
+        """D225 (owner, 2026-12-17: "take the exemption right too"): Claude shortens a running NON-health wear exemption on his records. Never a
+        health one (category, its words or a health decision), never a hygiene break, never to less than CLAUDE_SHORTEN_NOTICE from now, and
+        never longer than it was. He is told the new end and why; the usual relock rules apply from then. None when refused, else the new end."""
+        from infractions.judge import is_health_or_safety
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT * FROM wear_exemptions WHERE id = ? AND status = 'approved'", (exemption_id,))
+        if row is None or (row["kind"] or "exemption") != "exemption" or not row["expires_at"]:
+            return None
+        if row["category"] == "health" or is_health_or_safety(row["reason"] or "") or (row["decided_by"] or "") in ("judge_health", "wearer_health"):
+            return None
+        old_end = parse_iso(row["expires_at"])
+        if until < now + CLAUDE_SHORTEN_NOTICE or until >= old_end:
+            return None
+        why = " ".join((reason or "").split())
+
+        def write(tx: Transaction, _s: object) -> bool:
+            done = tx.execute("UPDATE wear_exemptions SET expires_at = ?, overdue_notified_at = NULL WHERE id = ? AND status = 'approved' AND expires_at = ?",
+                              (_iso(until), exemption_id, row["expires_at"])).rowcount == 1
+            if done:
+                write_event(tx, DomainEvent(event_type="exemptions.exemption_shortened", source_module="exemptions", occurred_at=now,
+                                            payload={"exemption_id": exemption_id, "user_id": row["user_id"], "was": row["expires_at"], "expires_at": _iso(until), "by": "claude"}))
+                enqueue_in_transaction(tx, user_id=row["user_id"], kind="exemption_decision", dedupe_key=f"exemption:shortened:{exemption_id}:{_iso(now)}",
+                                       now=now, immediate=True,
+                                       text=f"Claude shortened your exemption: it now ends at {self._clock(until, now)}, and you relock by then. {why}".strip())
+            return done
+
+        if not apply_transition(self._core, write=write):
+            return None
+        decision("exemptions", "Claude shortened an exemption.", exemption_id=exemption_id, was=row["expires_at"], expires_at=_iso(until), reason=why)
+        return _iso(until)
 
     def _clock(self, at: datetime, now: datetime) -> str:
         if self.local_zone is None:

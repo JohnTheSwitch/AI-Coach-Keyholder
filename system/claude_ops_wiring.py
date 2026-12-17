@@ -73,6 +73,19 @@ def build_claude_ops(core, *, owner_user_id: str, obedience=None, signals=None, 
         handlers["lines-drop-withdrawn"] = lines_drop_withdrawn
 
     if exemptions is not None:
+        def exemption_shorten(args, reason, now):
+            try:
+                until = datetime.fromisoformat(str(args["until"]).strip())
+            except ValueError as exc:
+                raise CommandRefused(f"not a time: {exc}") from exc
+            if until.tzinfo is None:
+                raise CommandRefused("until needs its UTC offset")
+            end = exemptions.shorten_by_claude(str(args["exemption_id"]), until, reason=reason, now=now)
+            if end is None:
+                raise CommandRefused("not a running non-health exemption, or until is under 30 minutes away or not before its end")
+            return f"exemption {args['exemption_id']} now ends {end}"
+        handlers["exemption-shorten"] = exemption_shorten
+
         def exemption_void(args, reason, now):
             if not exemptions.void_decline(str(args["exemption_id"]), reason=reason, now=now):
                 raise CommandRefused("no judge's decline with that id")
