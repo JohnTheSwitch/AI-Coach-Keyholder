@@ -1709,7 +1709,7 @@ class ExemptionService:
         elif ruling is not None:
             said = ruling.reason if ruling.ruling is Ruling.DECLINE and ruling.reason else "That isn't specific enough to give you more time."
         old_end = parse_iso(row["expires_at"])
-        new_end = max(old_end, now) + timedelta(hours=granted)    # D217: past its end, more time counts from now
+        new_end = max(old_end + timedelta(hours=granted), now)    # owner, 2026-12-17: past its end, more time still counts from the old end
 
         def write(tx: Transaction, _s: object) -> bool:
             done = tx.execute("UPDATE wear_exemptions SET extend_hours = NULL, extend_asked_at = NULL, extend_reason = NULL, extend_follow_up = NULL, "

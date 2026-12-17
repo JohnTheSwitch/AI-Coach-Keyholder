@@ -111,17 +111,17 @@ def test_asked_just_before_the_end_the_answer_still_counts(tmp_path) -> None:
     out = w.service.ask_longer(WEARER, "Can I extend my exemption by a day? It still hurts.", end - timedelta(seconds=8))
     assert out.text == UNCLEAR["question"]
     out = w.service.give_reason(WEARER, "The skin is still red and I want it to heal.", end + timedelta(minutes=2))
-    assert "now ends at" in out.text and parse_iso(w.exemption()["expires_at"]) == end + timedelta(minutes=2, hours=24)
+    assert "now ends at" in out.text and parse_iso(w.exemption()["expires_at"]) == end + timedelta(hours=24)
 
 
-def test_past_its_end_but_not_relocked_it_can_still_be_extended_from_now(tmp_path) -> None:
+def test_past_its_end_but_not_relocked_it_can_still_be_extended_from_the_old_end(tmp_path) -> None:
     """D217 (live, 2026-12-17): ended but not relocked, a new request got "you already have one, ask for longer" and asking for longer
     was refused as over: no way to more time at all."""
     w = running(tmp_path)
     end = parse_iso(w.exemption()["expires_at"])
     later = end + timedelta(hours=1)
     out = w.service.ask_longer(WEARER, "Can I extend my exemption by a day? I'm sick with a fever.", later)
-    assert "now ends at" in out.text and parse_iso(w.exemption()["expires_at"]) == later + timedelta(hours=24)
+    assert "now ends at" in out.text and parse_iso(w.exemption()["expires_at"]) == end + timedelta(hours=24)
 
 
 def test_once_relocked_it_is_not_an_extension(tmp_path) -> None:
