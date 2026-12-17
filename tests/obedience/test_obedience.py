@@ -1400,3 +1400,25 @@ def test_a_task_that_came_off_unchosen_is_no_task_still_to_come(tmp_path) -> Non
         conn.commit()
     (task,) = get_obedience_today(w.core, U, "2026-11-15")
     assert task["task"].startswith("none: it came off") and "not chosen yet" not in task["task"] and task["state"].startswith("skipped")
+
+
+class TestAloneButBusy:
+    """D231 (owner, 2026-12-17): alone but short of time, a task to wear while doing other things; still mandatory."""
+
+    def test_the_question_offers_it_and_the_answer_gives_a_wear_task(self, tmp_path) -> None:
+        from obedience.service import BACKGROUND_KEYS
+        w = World(tmp_path)
+        w.tasks.tick(MORNING)
+        w.tasks.tick(w.due())
+        with w.core.transaction() as tx:
+            ask = tx.fetch_one("SELECT text, actions_json FROM notifications WHERE dedupe_key LIKE 'obedience:ask:%'")
+        assert "Alone, but busy" in ask["actions_json"] and "short of time" in ask["text"]
+        out = w.tasks.press(user_id=U, row_id=w.row()["id"], action="busy", now=w.due())
+        row = w.row()
+        assert out.startswith("Alone but busy") and row["mode"] == "busy" and row["status"] == "assigned"
+        assert row["catalog_key"] in BACKGROUND_KEYS
+
+    def test_without_gear_for_a_wear_task_the_full_version_comes(self, tmp_path) -> None:
+        w = World(tmp_path)
+        w.tasks.owned_gear = lambda: frozenset()
+        assert w.tasks._pick_background(MORNING.date()) is None

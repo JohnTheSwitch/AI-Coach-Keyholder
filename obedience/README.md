@@ -272,3 +272,6 @@ deadline, the question "is that what you mean?" names it, and a training session
 D228 (owner, 2026-12-17): a wearer whose tasks come only while alone, answering "not alone" with no time alone left that day, gets a short
 non-erotic body-weight task (`NOT_ALONE_TASKS`, never yesterday's) at once instead of none; it counts as usual. With time alone left, the
 task is still asked about again later; a task already out that is interrupted still just comes off.
+
+D231 (owner, 2026-12-17): the alone question also offers "Alone, but busy" (owner's install; not on optional or only-alone days): a task to wear
+while doing other things (`BACKGROUND_KEYS`), with his gear and not a recent one, else the full version. Mandatory like the others.
