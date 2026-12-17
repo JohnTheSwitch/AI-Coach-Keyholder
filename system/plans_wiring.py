@@ -26,6 +26,7 @@ def wire_plans(obedience, core, application_service, daily, weekly_review=None) 
     user = obedience.user_id
     application_service.plans_offer = (lambda user_id, text, now, o=obedience:
                                        o.plans_offer(user_id, now) if is_plans_mention(text) else None)
+    application_service.alone_answer = lambda user_id, text, now, o=obedience: o.alone_answer(user_id, text, now)    # D216
     if daily is not None:
         daily.plans_on = lambda day, c=core, u=user: bool(get_plans_days(c, u, day.isoformat(), day.isoformat()))
     if weekly_review is not None:

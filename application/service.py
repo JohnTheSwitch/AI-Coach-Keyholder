@@ -225,6 +225,7 @@ class ApplicationService:
         # Owner, 2026-11-29: Callable(user_id, text, now) -> OutgoingMessage | None, set by the bot: he mentions plans (a date, friends) and
         # today's task is open, so he gets the "I have plans" button. Only an offer; the press commits.
         self.plans_offer = None
+        self.alone_answer = None                                   # D216: "I'm alone now" answers the open alone question
         self.todays_tasks = None              # (user_id, now) -> obedience.get_obedience_today rows (owner's bot; live 2026-11-30)
         # Set by the bot after the detectors are built: an object with `capture(user_id, text, now) -> OutgoingMessage | None` (the wearer's answer to a
         # detector's question, after they pressed Explain or Appeal) and `forget_words(user_id)`. Deterministic routing, before any model.
@@ -671,6 +672,14 @@ class ApplicationService:
                 exemption = self._exemption_reply(user.id, incoming.text, incoming.received_at)
                 if exemption is not None:
                     return exemption
+            if self.alone_answer is not None:
+                try:
+                    alone = self.alone_answer(user.id, incoming.text, incoming.received_at)
+                except Exception:
+                    logger.exception("The alone answer failed; the message goes on as usual.")
+                    alone = None
+                if alone is not None:
+                    return alone if isinstance(alone, OutgoingMessage) else OutgoingMessage(text=alone)
             if self.plans_offer is not None:
                 try:
                     offer = self.plans_offer(user.id, incoming.text, incoming.received_at)

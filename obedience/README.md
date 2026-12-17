@@ -61,6 +61,9 @@ clamps off after 10 minutes at most. Events: `obedience.alone_asked`, `obedience
 Owner, 2026-11-25: a rope tie (thighs) is held 20, 25 or 30 minutes (`ROPE_MINUTES`), because tying takes a while; a combination whose limits
 can't reach 20 minutes (discreet, AirPods, clamps) is never given with rope. Every task time is a multiple of 5 (under 5 minutes excepted, and
 the exact minutes left on "Try again (N min)", which have their own reason).
+D216 (live, 2026-12-16): while the question is open, the wearer's own words answer it like the buttons (`alone_answer`, wired by
+`system/plans_wiring.py`, before the chat model): "I'm alone now", "nobody's home", "jsem sám" are alone; "not alone", "someone's home" are
+not. Anything else goes on as usual.
 
 **No writing on his body (owner, 2026-11-15):** the "'locked' written on your thigh" add-on was removed.
 

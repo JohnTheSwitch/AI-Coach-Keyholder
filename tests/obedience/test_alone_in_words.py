@@ -1,0 +1,50 @@
+"""D216 (live, 2026-12-16): a wearer typed that he was alone instead of pressing "I'm alone"; the chat model answered, the task never went
+out and failed at midnight. While the alone question is open, plain words answer it like the buttons. Made-up words; no network."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pytest
+
+from obedience.service import alone_in_words
+from tests.obedience.test_obedience import MORNING, U, World
+
+
+@pytest.mark.parametrize("text", ["I am alone now Sir", "I'm alone", "im home alone", "Alone now.", "I'm by myself now", "Nobody's home",
+                                  "Jsem sám", "jsem teď sama"])
+def test_alone(text) -> None:
+    assert alone_in_words(text) == "alone"
+
+
+@pytest.mark.parametrize("text", ["I'm not alone", "Not alone right now, sorry", "I am not home alone", "Someone's home", "Nejsem sám"])
+def test_not_alone(text) -> None:
+    assert alone_in_words(text) == "discreet"
+
+
+@pytest.mark.parametrize("text", ["Thank you Sir", "I live alone with my dog", "Leave me alone", "Yes"])
+def test_neither(text) -> None:
+    assert alone_in_words(text) is None
+
+
+def test_it_answers_only_an_open_alone_question(tmp_path) -> None:
+    w = World(tmp_path)
+    w.tasks.tick(MORNING)
+    assert w.tasks.alone_answer(U, "I am alone now Sir", MORNING) is None          # planned, not asked yet
+    due = w.due()
+    w.tasks.tick(due)
+    assert w.row()["status"] == "asking"
+    assert w.tasks.alone_answer(U, "Thank you Sir", due) is None
+    assert w.tasks.alone_answer("someone-else", "I'm alone", due) is None
+    assert w.tasks.alone_answer(U, "I am alone now Sir", due + timedelta(minutes=2)) == "Alone: the full version. It's in Chaster now."
+    assert w.row()["status"] == "assigned" and w.chaster.assigned
+    assert w.tasks.alone_answer(U, "I'm alone", due + timedelta(minutes=3)) is None   # answered already: the chat goes on
+
+
+def test_the_message_service_is_wired_to_it() -> None:
+    from types import SimpleNamespace
+    from system.plans_wiring import wire_plans
+    obedience = SimpleNamespace(user_id=U, alone_answer=lambda user_id, text, now: f"answered: {text}")
+    service = SimpleNamespace()
+    wire_plans(obedience, None, service, None)
+    assert service.alone_answer(U, "I'm alone", MORNING) == "answered: I'm alone"

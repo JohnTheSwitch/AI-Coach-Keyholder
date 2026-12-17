@@ -181,6 +181,8 @@ most 24 more hours from code when the judge can't decide; no time named means a 
 `exemptions.exemption_extended` is written. Declined: it ends on time. Chaster is not touched: the lock is already open.
 D213 (live, 2026-12-15): when the judge finds the reason unclear it asks its one question (migration 131: `extend_reason`, `extend_follow_up`),
 and the answer is judged together with the first reason; only a second unclear answer ends it on time.
+D216 (live, 2026-12-17): a request made while the exemption runs stays answerable for the whole 30-minute reply window, even when the
+end passes meanwhile (asked seconds before the end, the follow-up question came after it and the answer was dropped).
 
 ## A reminder before the end (D214, owner 2026-12-15)
 

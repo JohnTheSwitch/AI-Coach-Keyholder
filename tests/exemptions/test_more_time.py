@@ -101,3 +101,20 @@ def test_unclear_twice_ends_it_on_time(tmp_path) -> None:
     w.service.ask_longer(WEARER, "Can I extend my exemption by a day? It still hurts.", w.at)
     out = w.service.give_reason(WEARER, "It just does.", w.at + SOON)
     assert out.text.startswith("No more time.") and w.exemption()["expires_at"] == end
+
+
+def test_asked_just_before_the_end_the_answer_still_counts(tmp_path) -> None:
+    """D216 (live, 2026-12-17): asked seconds before the end, the judge's question came after it and the answer was dropped as too late."""
+    from tests.exemptions.test_judged_exemptions import UNCLEAR
+    w = running(tmp_path, UNCLEAR, APPROVE)
+    end = parse_iso(w.exemption()["expires_at"])
+    out = w.service.ask_longer(WEARER, "Can I extend my exemption by a day? It still hurts.", end - timedelta(seconds=8))
+    assert out.text == UNCLEAR["question"]
+    out = w.service.give_reason(WEARER, "The skin is still red and I want it to heal.", end + timedelta(minutes=2))
+    assert "now ends at" in out.text and parse_iso(w.exemption()["expires_at"]) == end + timedelta(hours=24)
+
+
+def test_asked_after_the_end_it_is_not_an_extension(tmp_path) -> None:
+    w = running(tmp_path)
+    end = parse_iso(w.exemption()["expires_at"])
+    assert w.service.ask_longer(WEARER, "Can I extend my exemption by a day?", end + timedelta(seconds=1)) is None

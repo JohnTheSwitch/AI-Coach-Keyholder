@@ -1673,7 +1673,9 @@ class ExemptionService:
     def _extension_waiting(self, tx: Transaction, user_id: str, now: datetime):
         row = tx.fetch_one("SELECT * FROM wear_exemptions WHERE user_id = ? AND status = 'approved' AND extend_asked_at IS NOT NULL "
                            "ORDER BY extend_asked_at DESC LIMIT 1", (user_id,))
-        if row is None or now - parse_iso(row["extend_asked_at"]) > EXTEND_REPLY_WINDOW or parse_iso(row["expires_at"]) <= now:
+        # D216 (live, 2026-12-17): asked 8 s before the end, the judge's question came after it, and the answer was dropped because the
+        # exemption had ended meanwhile. A request made while it ran (ask_longer checks that) stays answerable for the reply window.
+        if row is None or now - parse_iso(row["extend_asked_at"]) > EXTEND_REPLY_WINDOW:
             return None
         return row
 

@@ -99,6 +99,23 @@ _PLANS_WORDS = re.compile(
 def is_plans_mention(text: str) -> bool:
     """He mentions social plans (English or Czech): the bot offers "I have plans" for today's open task. Only an offer; a press commits."""
     return bool(_PLANS_WORDS.search(text or ""))
+# D216 (live, 2026-12-16): a wearer typed "I am alone now Sir" instead of pressing "I'm alone"; the chat model answered, the task never went
+# out and failed as unanswered at midnight. While the alone question is open, plain words answer it like the buttons.
+_NOT_ALONE_WORDS = re.compile(
+    r"\b(?:(?:i'?m|i am|im)\s+not\s+(?:\w+\s+)?alone|not\s+alone|(?:i'?m|i am|im)\s+not\s+by\s+myself|someone(?:'s| is) (?:home|here|with me)|"
+    r"nejsem\s+s[aá]m[aá]?)\b", re.IGNORECASE)
+_ALONE_WORDS = re.compile(
+    r"\b(?:(?:i'?m|i am|im)\s+(?:now\s+|home\s+|all\s+|finally\s+)*alone|alone\s+now|(?:i'?m|i am|im)\s+(?:now\s+)?by\s+myself|"
+    r"(?:nobody|no one)(?:'s| is)\s+(?:home|here)|jsem\s+(?:te[dď]\s+)?s[aá]m[aá]?)\b", re.IGNORECASE)
+
+
+def alone_in_words(text: str) -> str | None:
+    """"alone", "discreet" (not alone) or None, from the wearer's own words (English or Czech)."""
+    if _NOT_ALONE_WORDS.search(text or ""):
+        return "discreet"
+    return "alone" if _ALONE_WORDS.search(text or "") else None
+
+
 # Owner, 2026-11-23: "I'll start myself and then we will continue after the restart". `run toy` or `run toy 45` in the DM starts the bot's
 # session for the task he is doing now (the full task time, or the minutes he names, never more), like pressing "It's in: run it".
 _RUN_TOY = re.compile(r"(run (the )?toy|run (the )?deep diver|spust hracku|spusť hračku)( (?P<min>\d{1,3})( ?(min|minutes|minut))?)?")
@@ -2262,6 +2279,20 @@ class ObedienceTasks:
                     self._chaster.unassign(row["lock_id"])
         except Exception:
             logger.exception("A cancelled obedience task could not be taken back in Chaster.")
+
+    def alone_answer(self, user_id: str, text: str, now: datetime):
+        """D216: while "Are you alone right now?" is open, "I'm alone now" / "not alone" in his own words answers it like the buttons. None
+        otherwise (no open question, or the words say neither), and the message goes on as usual."""
+        if user_id != self.user_id:
+            return None
+        action = alone_in_words(text)
+        if action is None:
+            return None
+        row = self._row_for(self._ports.today(now))
+        if row is None or row["status"] != "asking":
+            return None
+        decision("obedience", "The alone question was answered in words.", action=action)
+        return self.press(user_id=user_id, row_id=row["id"], action=action, now=now)
 
     def plans_offer(self, user_id: str, now: datetime) -> OutgoingMessage | None:
         """He mentioned plans in the chat: today's open task with the "I have plans" button, or None (nothing open, or not his)."""
