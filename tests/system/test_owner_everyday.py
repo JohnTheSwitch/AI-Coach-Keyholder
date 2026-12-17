@@ -125,10 +125,22 @@ class TestOrdinaryWords:
         w, stopped = World(tmp_path), []
         insert(w)
         w.tasks.toy = SimpleNamespace(stop=lambda: stopped.append(1))
-        assert owner(w).stop_word(U, "red", AFTERNOON) == STOPPED and stopped == [1] and w.row()["outcome"] == "health_or_safety"
+        assert owner(w).stop_word(U, "red", AFTERNOON).startswith(STOPPED) and stopped == [1] and w.row()["outcome"] == "health_or_safety"
         assert owner(w).stop_word(U, "I painted it red", AFTERNOON) is None
         w.tasks.toy = SimpleNamespace(stop=lambda: 1 / 0)
-        assert owner(w).stop_word(U, "red", AFTERNOON) == STOPPED
+        assert owner(w).stop_word(U, "red", AFTERNOON).startswith(STOPPED)
+
+    def test_purple_onion_is_his_safeword_and_holds_claude(self, tmp_path) -> None:
+        """D223: "purple onion(s)" stops everything as "red" does and puts Claude's control on hold."""
+        from system.owner_everyday import CLAUDE_HOLD, purple_onion
+        w, stopped = World(tmp_path), []
+        insert(w)
+        w.tasks.toy = SimpleNamespace(stop=lambda: stopped.append(1))
+        reply = owner(w).stop_word(U, "Purple onions!", AFTERNOON)
+        assert reply.startswith(STOPPED) and CLAUDE_HOLD in reply and stopped == [1] and w.row()["outcome"] == "health_or_safety"
+        assert purple_onion("purple onion") and purple_onion("PURPLE ONION.") and purple_onion("purple-onions purple onions")
+        assert not purple_onion("I bought a purple onion at the market today for the salad we are making tonight with my family and friends")
+        assert not purple_onion("a red onion") and owner(w).stop_word(U, "onions", AFTERNOON) is None
 
     def test_the_hours_he_is_alone_are_never_taken_from_a_sentence(self, tmp_path) -> None:
         day = owner(World(tmp_path))

@@ -11,6 +11,8 @@ task photos stay, and the hours he is alone are never taken from a sentence (the
 
 from __future__ import annotations
 
+import re
+
 import logging
 from datetime import datetime
 from types import SimpleNamespace
@@ -31,6 +33,18 @@ __all__ = ["OwnerEveryday", "STOPPED"]
 STOPPED = ("Stopped. Today's task is off, and this never counts against you. If something hurts or feels wrong, take it off or out now.\n"
            "To get out of the device: ask me for a health exemption, or use Chaster's own emergency unlock; you never need my permission for that. "
            "Tell me what happened when you want to, not before.")
+# D223 (owner, 2026-12-17: "I want to give you more control over this project and me but for that we would need to establish a safeword";
+# "purple onions/purple onion as a safeword"): his own safeword. It stops everything as "red" does, and it puts Claude's control on hold: the
+# decision log line below is what Claude's reviews look for, and until he and Claude have talked Claude changes nothing about him.
+_PURPLE_ONION = re.compile(r"(?:\bpurple[\s-]*onions?\b[\s,.!]*)+")
+CLAUDE_HOLD = "Claude is told too: nothing new from Claude until the two of you have talked."
+
+
+def purple_onion(text: str) -> bool:
+    said = " ".join((text or "").lower().split())
+    return len(said) <= 80 and _PURPLE_ONION.search(said) is not None
+
+
 REST = "That comes first. Shall I take today's workout off? A health need never counts against you."
 
 
@@ -40,8 +54,11 @@ class OwnerEveryday(Everyday):
                          alone=SimpleNamespace(hours=SimpleNamespace(settled=lambda day: False)))
         self._rest: str | None = None                                        # the card that asks whether today's workout comes off
 
+    def _is_safeword(self, text: str) -> bool:
+        return safeword(text) or purple_onion(text)
+
     def stop_word(self, user_id: str, text: str, now: datetime) -> str | None:
-        if user_id != self._user or not safeword(text):
+        if user_id != self._user or not self._is_safeword(text):
             return None
         toy = getattr(self.obedience, "toy", None)
         try:
@@ -50,7 +67,8 @@ class OwnerEveryday(Everyday):
         except Exception:
             logger.exception("The toy could not be stopped after a safeword; the task still ends.")
         super().stop_word(user_id, text, now)
-        return STOPPED
+        decision("claude", "SAFEWORD: the owner used his safeword; Claude's control is on hold until they have talked (D223).")
+        return STOPPED + "\n" + CLAUDE_HOLD
 
     def press(self, *, user_id: str, row_id: str, action: str, now: datetime):
         if user_id == self._user and action in ("rest_yes", "rest_no"):

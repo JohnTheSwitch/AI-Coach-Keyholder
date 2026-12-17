@@ -175,8 +175,11 @@ class Everyday:
 
     # ------------------------------------------------------------------ a safeword
 
+    def _is_safeword(self, text: str) -> bool:
+        return safeword(text)
+
     def stop_word(self, user_id: str, text: str, now: datetime) -> str | None:
-        if user_id != self._user or not safeword(text):
+        if user_id != self._user or not self._is_safeword(text):
             return None
         ended = False
         if self.obedience is not None:
