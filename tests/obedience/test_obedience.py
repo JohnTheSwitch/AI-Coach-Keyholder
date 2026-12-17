@@ -1291,6 +1291,21 @@ def test_a_daily_task_that_still_waits_is_announced(tmp_path) -> None:
     assert w.row()["status"] == "planned" and note["text"].startswith("Today's task is waiting")
 
 
+def test_an_unanswered_alone_question_does_not_wait_for_chaster(tmp_path) -> None:
+    """Live, 2026-12-17: an unanswered question was told "Today's task is waiting" when another task held Chaster, and pushed sheets aside."""
+    w = World(tmp_path)
+    w.tasks.tick(MORNING)
+    w.tasks.tick(w.due())
+    assert w.row()["status"] == "asking"
+    w.chaster.current = {"id": "another-task"}
+    yielded = []
+    w.tasks.yield_slot = lambda lock, current, now: yielded.append(current["id"]) or False
+    w.tasks.tick(w.due() + timedelta(minutes=10))
+    with w.core.transaction() as tx:
+        note = tx.fetch_one("SELECT text FROM notifications WHERE dedupe_key LIKE 'obedience:waiting:%'")
+    assert note is None and yielded == [] and w.row()["status"] == "asking"
+
+
 def test_claude_can_excuse_an_open_task(tmp_path) -> None:
     """Owner, 2026-12-01 (claude_ops `task-excuse`): it comes off in Chaster and closes with no consequence; a decided one stays."""
     w = World(tmp_path)

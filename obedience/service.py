@@ -1526,6 +1526,10 @@ class ObedienceTasks:
         if row["catalog_key"] == KNEEL_KEY and now > _parse_iso(row["planned_at"]) + KNEEL_START_BY:
             self._close(row, "skipped", "no_free_slot", now)            # rung 6: the slot stayed taken, so the kneel is skipped, never missed
             return False
+        if asked and row.get("mode") is None:
+            # Live, 2026-12-17: an optional task's unanswered alone question was told "Today's task is waiting" once the day's other
+            # task went into Chaster, and on every pass it could push a lines sheet aside. Chaster matters only once he answers.
+            return False                                                # waits for his answer (no timer since 2026-11-16)
         lock_id = self._ports.lock_id(now)
         current = self._chaster.current_task(lock_id) if lock_id is not None and not self._ports.halted() else None
         if (current is not None and not self._ports.slot_taken() and self.yield_slot is not None
@@ -1550,8 +1554,6 @@ class ObedienceTasks:
             if row["status"] == "planned":
                 self._ask(row, now)
                 return False
-            if mode is None:
-                return False                                            # waits for his answer (no timer since 2026-11-16)
             prepared, room = self._prepared(row, mode), self._room(now) if mode == ALONE else None
             if room is not None and room < LEAST_ROOM:                  # answered at the very end of their time alone
                 if self._close(row, "skipped", "no_free_slot", now, text="There's too little time left while you're alone, so there's no task today."):

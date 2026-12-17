@@ -123,6 +123,11 @@ and wearing-time sentences stay in the DM only. Training texts are brief already
 The day after a release a clean-up heads-up came for a task that could never be put in Chaster (no lock). `_prep_notice` now waits while
 there is no lock or the runtime halt holds, like the task itself; a task still waiting when free time ends is skipped without consequence.
 
+## An unanswered alone question waits for no slot (bug fix 2026-12-17, live, D232)
+
+An asked task with no answer yet returns before it looks at Chaster: it sends no "is waiting" notice and pushes no lines sheet aside.
+The slot matters only once he answers; midnight still closes it (missed, or skipped when optional).
+
 ## Heads-up only before anal tasks; deadline = task time + 1 hour (owner, 2026-11-16; queue A0, A0b; migration 081)
 
 At the clean-up heads-up (PREP_AHEAD before the task) both versions are chosen and kept in `obedience_tasks.prepared`; the answer to "Are you
