@@ -249,6 +249,13 @@ class LineService:
 
     # ------------------------------------------------------------------ reads
 
+    def get_set_finished_since(self, user_id: str, since: str | None) -> bool:
+        """Read-only (D234): a whole set of lines (one sentence's lines) was finished at or after `since` (ISO; None: ever)."""
+        with self._core.transaction() as tx:
+            return tx.fetch_one("SELECT 1 FROM line_assignments WHERE user_id = ? AND status = 'done' AND completed_at IS NOT NULL "
+                                "AND completed_at >= ? AND COALESCE(rule_group_id, '') != ? LIMIT 1",
+                                (user_id, since or "", RELEASE_GROUP)) is not None
+
     def open_lines(self, user_id: str) -> int:
         """How many lines are still owed (0 when none). Live, 2026-11-30: lines assigned at 05:28 held his hygiene at 06:40 although their
         notice waited for the morning until 07:00. Lines count only once he has been told: while their notice is still queued they hold nothing."""

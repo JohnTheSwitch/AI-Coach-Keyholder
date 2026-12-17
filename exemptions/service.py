@@ -422,6 +422,9 @@ class ExemptionService:
         self.tell_owner: Callable[[str, str], None] | None = None
         self.release_relock: Callable[[], bool] | None = None          # D159: the wearer's "release relock" switch (features/), for open_release
         self.lines_open = None                      # (user_id) -> lines still owed (lines/service.py, owner 2026-11-14): planned hygiene waits for them
+        # D234 (2026-12-17, decided by Claude on the merits of his request: the "all lines first" hold got no line written in 17 days and, with
+        # lines growing (D221), could hold planned hygiene for weeks): one whole set finished since the last planned opening earns the next one.
+        self.lines_set_since = None                 # (user_id, since ISO | None) -> bool; None: the old rule (all lines first)
         # Owner, 2026-11-13: the hygiene Trust domain. A planned opening relocked on time then emits `hygiene_opening.relocked_on_time`, which earns
         # hygiene Trust (it had no way up at all). None: no event.
         self.hygiene_trust_domain: str | None = None
@@ -679,7 +682,7 @@ class ExemptionService:
         owed = self._lines_owed(user_id)
         if owed:
             decision("exemptions", "Planned hygiene opening held: lines are still owed.", exemption_id=ident, lines_owed=owed)
-            return OutgoingMessage(text=f"Finish your lines first: {owed} to go. A health need never waits for them.", actions=(health, cancel))
+            return OutgoingMessage(text=self._lines_first(owed), actions=(health, cancel))
         if within:
             # Owner, 2026-11-29 ("I would need longer hygiene opening to trim myself"): a double opening, twice as long, uses two of the week's breaks.
             double = ((ActionSpec(action_id=f"exemption:hdouble:{ident}", label=f"Double: {2 * minutes} min (uses 2 breaks)"),)
@@ -692,12 +695,25 @@ class ExemptionService:
         return OutgoingMessage(text="You've used this week's planned breaks, so another one needs your keyholder. A health need is different: it never counts against anything.",
                                actions=(ActionSpec(action_id=f"exemption:hask:{ident}", label="Ask my keyholder", style="primary"), health, cancel))
 
+    def _lines_first(self, owed: int) -> str:
+        if self.lines_set_since is not None:                                # D234
+            return f"Lines first: {owed} owed. One whole set finished earns your next planned opening. A health need never waits for them."
+        return f"Finish your lines first: {owed} to go. A health need never waits for them."
+
     def _lines_owed(self, user_id: str) -> int:
-        """Lines still owed; 0 when lines are not wired or cannot be read (a read failure never blocks hygiene)."""
+        """Lines still owed that hold a planned opening; 0 when lines are not wired or cannot be read (a read failure never blocks hygiene),
+        and 0 when a whole set was finished since the last planned opening (D234: each set earns the next one)."""
         if self.lines_open is None:
             return 0
         try:
-            return int(self.lines_open(user_id))
+            owed = int(self.lines_open(user_id))
+            if owed and self.lines_set_since is not None:
+                with self._core.transaction() as tx:
+                    last = tx.fetch_one("SELECT MAX(opened_at) AS at FROM wear_exemptions WHERE user_id = ? AND kind = 'hygiene' AND opened_at IS NOT NULL",
+                                        (user_id,))
+                if self.lines_set_since(user_id, last["at"] if last else None):
+                    return 0
+            return owed
         except Exception:
             logger.exception("Could not read the owed lines; hygiene is not held.")
             return 0
@@ -715,7 +731,7 @@ class ExemptionService:
             decision("exemptions", "Hygiene opening declined by the wearer; nothing was opened.", exemption_id=exemption_id)
             return OutgoingMessage(text="Okay, nothing was opened.")
         if action in ("hopen", "hask", "hdouble") and self._lines_owed(user_id):
-            return OutgoingMessage(text=f"Finish your lines first: {self._lines_owed(user_id)} to go. A health need never waits for them.")
+            return OutgoingMessage(text=self._lines_first(self._lines_owed(user_id)))
         if action == "hask" or (action == "hopen" and self._planned_this_week(user_id, now) >= self._allowance()[0]):
             if self._judge is not None:
                 def ask(tx: Transaction, _s: object) -> None:

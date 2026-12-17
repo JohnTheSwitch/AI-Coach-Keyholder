@@ -208,3 +208,28 @@ class TestOnPaper:
         assert "Lines go on paper" in s.take(U, line, NOW).text and s.open_lines(U) == 20
         assert s.take(U, "How are you?", NOW) is None
         assert s.take(U, line, NOW + timedelta(hours=3)).text == "1 counted, 19 to go."
+
+
+class TestOneSetEarnsAnOpening:
+    """D234 (2026-12-17): with lines owed, one whole set finished since the last planned opening earns the next one."""
+
+    def test_a_finished_set_earns_the_next_planned_opening(self, tmp_path) -> None:
+        w = HygieneWorld(tmp_path)
+        w.service.lines_open = lambda user_id: 180
+        finished = {"yes": False}
+        w.service.lines_set_since = lambda user_id, since: finished["yes"]
+        card = w.ask()
+        assert card.text.startswith("Lines first: 180 owed. One whole set finished earns your next planned opening.")
+        finished["yes"] = True
+        card = w.ask()
+        assert "Open it" in [a.label for a in card.actions]
+
+    def test_the_lines_read_finds_a_set_finished_since(self, tmp_path) -> None:
+        db = core(tmp_path)
+        s = LineService(db, user_id=U)
+        assign(s, db, "penalty_warning.recorded")
+        assert not s.get_set_finished_since(U, None)
+        with db.raw_connection() as conn:
+            conn.execute("UPDATE line_assignments SET status = 'done', done = required, completed_at = '2026-12-18T10:00:00Z'")
+            conn.commit()
+        assert s.get_set_finished_since(U, "2026-12-18T09:00:00Z") and not s.get_set_finished_since(U, "2026-12-18T11:00:00Z")

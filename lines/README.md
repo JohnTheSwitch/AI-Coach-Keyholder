@@ -60,3 +60,6 @@ at most `GROW_CAP` (20) per assignment (`grown`), and he is told the next mornin
 (`exemptions.service.determine_health_cover_in_transaction`; a read failure grows nothing), never a sheet that is on Chaster now (its task
 names the count), never release lines, a request or swats. A day grows once (`line_growth`). The day's window starts at 22:00 UTC the
 evening before, so it only ever favours him. Off unless the wiring sets `grow_on` (the owner only; other wearers are not changed).
+
+D234 (2026-12-17): with lines owed, one whole set finished since the last planned hygiene opening earns the next one (`get_set_finished_since`,
+read by exemptions). Before, every owed line held planned hygiene.

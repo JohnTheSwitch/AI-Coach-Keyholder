@@ -1448,6 +1448,7 @@ class TenantFactory:
         runtime.dm_actions["lines"] = ObedienceDm(line_service, resolve_user=discord_user_resolver(core), now=self._shared.clock.now)
         if runtime.exemptions is not None:
             runtime.exemptions.lines_open = line_service.open_lines
+            runtime.exemptions.lines_set_since = line_service.get_set_finished_since          # D234
         if wiring.release_task is not None and getattr(wiring.release_task, "user_id", None) == wearer_id:
             wiring.release_task.release_debt = lambda u=wearer_id: line_service.open_lines(u)
 

@@ -1877,6 +1877,7 @@ def main() -> None:
                 peer.watch.is_spot_check = lambda obs, before=earlier, ls=line_service: before(obs) or ls.is_lines_task(obs.task_id)
         if bot.exemptions is not None:
             bot.exemptions.lines_open = line_service.open_lines
+            bot.exemptions.lines_set_since = line_service.get_set_finished_since          # D234
         release_task = getattr(wiring, "release_task", None)
         if release_task is not None and getattr(release_task, "user_id", None) == notice_user:
             release_task.release_debt = lambda: line_service.open_lines(notice_user)     # roadmap B4: owed lines hold a release
