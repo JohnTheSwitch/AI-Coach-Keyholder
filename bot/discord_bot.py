@@ -2009,7 +2009,7 @@ def main() -> None:
             honesty_domain=getattr(config, "honesty_trust_domain", None) or "honesty",
             exemptions=getattr(bot, "exemptions", None), lines=getattr(application_service, "lines", None),
             health=getattr(bot, "health_data", None), routine_domain=config.check_in_trust_domain or "routine",
-            tokens=True).loop(clock)
+            tokens=True, check_ins=getattr(wiring, "check_ins", None)).loop(clock)
         logger.info("Claude commands are active: `cli claude run` queues them, the bot carries them out every 30 s.")
     except Exception:
         logger.exception("Claude commands could not be set up; NOT active.")

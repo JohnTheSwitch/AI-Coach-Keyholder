@@ -90,6 +90,9 @@ COMMANDS: dict[str, Command] = {c.name: c for c in (
     Command("exemption-extend", ("exemption_id", "until"), False,
             "Give a running wear exemption more time on his records (health ones too, never a hygiene break; until: ISO with offset, later than "
             "its end, at most 3 days past it). Never because he asked: that goes to the judge. He is told the new end and why."),
+    # D229 (owner, 2026-12-17: "pardon me but decide to run the photo check-in now again").
+    Command("photo-check", (), False,
+            "Send him a photo check-in now (2 hours to answer, the usual rules), e.g. after excusing a missed one. One a day; needs his photo consent."),
     Command("exemption-void", ("exemption_id",), True, "A judge's exemption decline that rested on a system error no longer counts: the next request is judged fresh."),
 )}
 

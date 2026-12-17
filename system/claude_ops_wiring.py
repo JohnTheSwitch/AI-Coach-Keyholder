@@ -31,8 +31,16 @@ def _day(value: str) -> date:
 
 def build_claude_ops(core, *, owner_user_id: str, obedience=None, signals=None, trust_manager=None, penalty_engine=None,
                      honesty_domain: str = "honesty", exemptions=None, lines=None, health=None, routine_domain: str = "routine",
-                     tokens: bool = False) -> ClaudeOps:
+                     tokens: bool = False, check_ins=None) -> ClaudeOps:
     handlers = {}
+
+    if check_ins is not None:
+        def photo_check(args, reason, now):
+            row_id = check_ins.order_photo_by_claude(now, reason=reason)
+            if row_id is None:
+                raise CommandRefused("photo check-ins are off, or one was already ordered today")
+            return f"photo check-in {row_id} ordered"
+        handlers["photo-check"] = photo_check
 
     if tokens:
         def token_adjust(args, reason, now):

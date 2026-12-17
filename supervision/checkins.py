@@ -69,7 +69,7 @@ logger = logging.getLogger("ai_coach_keyholder.supervision.checkins")
 
 __all__ = ["excuse_missed_check_in", 
     "CheckInService", "CheckInSender", "SendOutcome", "RESPONSE_TIMEOUT", "FOLLOW_UP_WINDOW", "MAX_LATE", "PROMPTS",
-    "STRICT_RESPONSE_TIMEOUT", "STRICT_FOLLOW_UP_WINDOW", "RELEASE_SLOT", "RELEASE_CHECK_IN_VALIDITY",
+    "STRICT_RESPONSE_TIMEOUT", "CLAUDE_PHOTO_SLOT", "STRICT_FOLLOW_UP_WINDOW", "RELEASE_SLOT", "RELEASE_CHECK_IN_VALIDITY",
 ]
 
 RESPONSE_TIMEOUT = timedelta(minutes=60)     # CHECKIN_RESPONSE_TIMEOUT_MINUTES
@@ -99,6 +99,7 @@ ANSWERED = "answered"        # D203: on_user_message's value for the first answe
 # it was sent and 30 minutes before its deadline. Answered in time, it counts fully. Never for the release check-in (it costs nothing).
 REMIND_AFTER = timedelta(minutes=20)
 REMIND_BEFORE_DEADLINE = timedelta(minutes=30)
+CLAUDE_PHOTO_SLOT = 51                       # D229: a photo check-in Claude orders (after excusing a missed one), one a day
 RELEASE_SLOT = 100                           # above any scheduled slot index: one release check-in per local day
 RELEASE_CHECK_IN_VALIDITY = timedelta(hours=12)
 _MAX_RESPONSE_CHARS = 4000
@@ -743,6 +744,31 @@ class CheckInService:
 
         if apply_transition(self._core, write=write):
             decision("check_ins", "Supervision photo check-in drawn for today.", level=int(level))
+
+    def order_photo_by_claude(self, now: datetime, *, reason: str) -> str | None:
+        """D229 (owner, 2026-12-17: "pardon me but run the photo check-in now again"): Claude orders a photo check-in now, in its own slot
+        (CLAUDE_PHOTO_SLOT, one a day), sent on the next pass like any photo check-in (same consent, holds, window and 2 hours to answer).
+        None when photo check-ins are off, it is not his free time now (it would only be skipped), or today already has one ordered."""
+        if not self._photos_on() or classify(self._cfg, now) is not WindowKind.DISCRETIONARY:
+            return None
+        day = self._cfg.local(now).date().isoformat()
+        level = self._level() or TrustLevel.LEVEL_3
+        row_id = str(uuid.uuid4())
+
+        def write(tx: Transaction, _s: object) -> bool:
+            if tx.fetch_one("SELECT 1 FROM check_ins WHERE user_id = ? AND local_date = ? AND slot_index = ?", (self._user, day, CLAUDE_PHOTO_SLOT)):
+                return False
+            tx.execute("INSERT INTO check_ins (id, user_id, local_date, slot_index, level, due_at, status, kind, created_at, updated_at) "
+                       "VALUES (?, ?, ?, ?, ?, ?, 'scheduled', 'photo', ?, ?)",
+                       (row_id, self._user, day, CLAUDE_PHOTO_SLOT, int(level), _iso(now), _iso(now), _iso(now)))
+            write_event(tx, DomainEvent(event_type="check_in.photo_ordered", source_module="supervision", occurred_at=now,
+                                        payload={"check_in_id": row_id, "by": "claude"}))
+            return True
+
+        if not apply_transition(self._core, write=write):
+            return None
+        decision("check_ins", "Claude ordered a photo check-in now.", check_in_id=row_id, reason=reason)
+        return row_id
 
     def _send_photo(self, row, now: datetime) -> None:
         deadline = now + PHOTO_RESPONSE_TIMEOUT
