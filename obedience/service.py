@@ -427,6 +427,16 @@ WORKOUTS: tuple[Task, ...] = (
 # ask: nothing they did not approve.
 NO_PHOTO_FALLBACK = "Kneel for 5 minutes, hands on your thighs, and think about who holds your key."      # D162: nothing to show, so something to do
 CUSTOM_FALLBACK = Task("custom:fallback", "Show your locked cage. Photo of the cage only.", "erotic")
+# D228 (owner, 2026-12-17: "give him a non-erotic task when not alone"): a wearer whose erotic tasks come only while alone gets one of these
+# instead when they answer that somebody is around. Body weight only, quiet, nothing to show but the floor; done on their word when they
+# have photos off. Never erotic, so it may run whoever is home.
+NOT_ALONE_TASKS: tuple[Task, ...] = (
+    Task("plain:squats", "3 rounds of 20 squats and a 45-second wall sit, 1 minute rest between rounds. Photo of the floor only.", "workout"),
+    Task("plain:core", "3 rounds of a 40-second plank and 15 glute bridges. Photo of the floor only.", "workout"),
+    Task("plain:lunges", "3 rounds of 10 lunges per leg and 20 calf raises. Photo of the floor only.", "workout"),
+    Task("plain:circuit", "4 rounds of 15 squats, 20 jumping jacks and a 30-second plank. Photo of the floor only.", "workout"),
+    Task("plain:stairs", "10 minutes of brisk stair climbs or step-ups at home, no stopping. Photo of the stairs only.", "workout"),
+)
 CATALOG: tuple[Task, ...] = EXTRAS + WORKOUTS                # the fixed tasks (composed and ladder tasks are built when picked)
 _BY_KEY = {t.key: t for t in CATALOG}
 
@@ -1657,6 +1667,10 @@ class ObedienceTasks:
             self._take_back(row)
         moments = [m for m in self._moments(now, self._ports.task_time or self._ports.free_time) if m >= now + ASK_AGAIN]
         if not moments or row.get("slot"):
+            # D228: no time alone is left today, so the day's task becomes a non-erotic one instead of none (asked about, never one already out).
+            if (not row.get("slot") and row["status"] == "asking" and row["catalog_key"] == ASK_KEY
+                    and (plain := self._plain_instead(row, now)) is not None):
+                return plain
             if self._close(row, "skipped", "not_alone", now):
                 decision("obedience", "The wearer isn't alone, so the task came off; no consequence.", task=row["catalog_key"])
             return "Then there's no task now, and it doesn't count against you."
@@ -1729,6 +1743,34 @@ class ObedienceTasks:
         if self._ports.only_alone(now):
             return "It's in Chaster now." if started else "It comes as soon as Chaster's task slot is free."
         head = "Alone: the full version." if mode == ALONE else "Not alone: a discreet version."
+        return f"{head} It's in Chaster now." if started else f"{head} It comes as soon as Chaster's task slot is free."
+
+    def _plain_instead(self, row: dict, now: datetime) -> str | None:
+        """D228: not alone and no time alone left today, so today's task becomes a non-erotic one (NOT_ALONE_TASKS), given now and counted as usual. Not yesterday's. None
+        when it could not be set (the row changed meanwhile): the old way then applies."""
+        day = self._ports.today(now)
+        with self._core.transaction() as tx:
+            last = {r["catalog_key"] for r in tx.fetch_all("SELECT catalog_key FROM obedience_tasks WHERE user_id = ? AND local_date = ?",
+                                                             (self.user_id, (day - timedelta(days=1)).isoformat()))}
+        task = self._rng.choice([t for t in NOT_ALONE_TASKS if t.key not in last] or list(NOT_ALONE_TASKS))
+
+        def write(tx: Transaction, _s: object) -> bool:
+            done = tx.execute("UPDATE obedience_tasks SET catalog_key = ?, text = ?, mode = ?, status = 'planned', planned_at = ?, anytime = 1 "
+                              "WHERE id = ? AND status = 'asking' AND mode IS NULL", (task.key, task.text, DISCREET, _iso(now), row["id"])).rowcount
+            if done:
+                write_event(tx, DomainEvent(event_type="obedience.alone_answered", source_module="obedience", occurred_at=now,
+                                            payload={"obedience_task_id": row["id"], "mode": DISCREET, "plain": task.key}))
+            return bool(done)
+
+        if not apply_transition(self._core, write=write):
+            return None
+        decision("obedience", "The wearer isn't alone: today's task is a non-erotic one instead.", task=task.key)
+        started = False
+        try:
+            started = self._start(self._row(row["id"]), now)
+        except Exception:
+            logger.exception("The non-erotic task could not start after the answer; it is retried.")
+        head = "Then something that isn't erotic: today's task is a short workout."
         return f"{head} It's in Chaster now." if started else f"{head} It comes as soon as Chaster's task slot is free."
 
     def _upgrade(self, row: dict, now: datetime) -> str:

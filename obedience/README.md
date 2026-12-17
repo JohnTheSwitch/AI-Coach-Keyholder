@@ -268,3 +268,7 @@ those hours change; `stop_today` ends the open ones after a safeword, with no co
 
 `naming.task_name(row)` says a task in a few plain words ("your Lower body A workout"). The reply to a task asked for while one is out names it with its
 deadline, the question "is that what you mean?" names it, and a training session done on the wearer's word is named and asks what they managed.
+
+D228 (owner, 2026-12-17): a wearer whose tasks come only while alone, answering "not alone" with no time alone left that day, gets a short
+non-erotic body-weight task (`NOT_ALONE_TASKS`, never yesterday's) at once instead of none; it counts as usual. With time alone left, the
+task is still asked about again later; a task already out that is interrupted still just comes off.

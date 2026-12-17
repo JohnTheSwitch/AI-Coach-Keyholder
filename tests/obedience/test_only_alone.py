@@ -77,8 +77,22 @@ def test_not_alone_is_asked_again_while_the_hours_last(tmp_path) -> None:
     w.tasks.tick(w.due())
     assert w.row()["status"] == "asking" and len([n for n in w.notes() if n["dedupe_key"].startswith("obedience:ask:")]) == 2      # asked anew
     w.ask(MORNING.replace(hour=13))
-    assert w.press("discreet", MORNING.replace(hour=13)) == "Then there's no task now, and it doesn't count against you."
-    assert (w.row()["status"], w.row()["outcome"]) == ("skipped", "not_alone") and w.failures == [] and w.chaster.assigned == []
+    # D228 (owner, 2026-12-17): no time alone is left, so the day's task becomes a non-erotic one instead of none.
+    assert w.press("discreet", MORNING.replace(hour=13)).startswith("Then something that isn't erotic")
+    row = w.row()
+    assert row["catalog_key"].startswith("plain:") and row["status"] == "assigned" and row["mode"] == "discreet" and w.failures == []
+    assert w.chaster.assigned and w.chaster.assigned[-1].startswith(("3 rounds", "4 rounds", "10 minutes"))
+
+
+def test_with_no_time_alone_left_a_non_erotic_task_comes_instead(tmp_path) -> None:
+    """D228: never erotic with somebody home; never yesterday's; an assigned erotic task interrupted still just comes off."""
+    from obedience.service import NOT_ALONE_TASKS
+    assert all(t.kind == "workout" and not t.needs for t in NOT_ALONE_TASKS)
+    w = Alone(tmp_path)
+    at = MORNING.replace(hour=13, minute=30)
+    w.ask(at)
+    assert w.press("discreet", at).startswith("Then something that isn't erotic")
+    assert w.row()["catalog_key"] in {t.key for t in NOT_ALONE_TASKS} and w.row()["text"] in {t.text for t in NOT_ALONE_TASKS}
 
 
 def test_someone_comes_home_during_the_task(tmp_path) -> None:
