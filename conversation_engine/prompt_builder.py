@@ -275,6 +275,10 @@ def _render_todays_tasks(data: object) -> str:
     # Bug fix 2026-11-17: "I wanna do a leg day today" got "you're not getting out of tomorrow's leg day": yesterday's turns carry no date.
     lines.append("These are all for TODAY, the user's current day. Earlier messages in this conversation can be from previous days: a workout or "
                  "task scheduled there was for that day. Never call a session listed here tomorrow's, and never invent a session for tomorrow.")
+    # D220 (live, 2026-11-30: with the alone question open, "," got "The obedience task today is to take a photo of yourself"): a task's
+    # content comes only from this list, word for word in meaning; one not chosen yet has none to tell.
+    lines.append("Never name, describe or guess a task that is not written here, and never change what one asks. A task that is not chosen "
+                 "yet has no content: say only what its state says (for example that he answers the alone question first).")
     return "\n".join(lines)
 
 

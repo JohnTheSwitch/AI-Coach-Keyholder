@@ -30,6 +30,8 @@ kind `exemption`), nothing is planned or started, and an open task is cancelled 
 exemption: asking for one never cancels a task.
 D219: asked "what is my task today?" meanwhile, the bot says there is no daily task while the exemption runs, and when it ends
 (`system/self_report_wiring.exemption_until_reader`).
+D220: today's tasks in the model's context forbid it to name, describe or guess a task not listed there (it once made one up while the
+alone question was open).
 
 **Variety (owner, 2026-11-14: "make the tasks so that it's not repetitive").** Most erotic days are composed from a pose (kneeling,
 all fours, forehead to the floor, facing a wall, corner, face down) and one or two add-ons (the vibrating Deep Diver, blindfold, cuffs,

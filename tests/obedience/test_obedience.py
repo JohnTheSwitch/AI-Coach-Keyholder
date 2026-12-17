@@ -1377,3 +1377,14 @@ def test_a_task_without_a_name_is_not_quoted_empty() -> None:
     from system.obedience_wiring import _named
     assert _named({"text": ""}) == "" and _named({"text": None}) == ""
     assert _named({"text": "Kneel"}) == ' ("Kneel")'
+
+
+def test_the_model_is_told_never_to_invent_a_task() -> None:
+    """D220 (live, 2026-11-30): with the alone question open, a near-empty message got a made-up task from the model."""
+    from conversation_engine.prompt_builder import _render_todays_tasks
+    text = _render_todays_tasks({"tasks": (
+        {"kind": "task-board task", "task": "Plug in. Photo of the base only.", "state": "verified"},
+        {"kind": "obedience task", "task": "chosen when he says he is alone", "state": "still open today: \"Are you alone right now?\" is not answered yet"},
+    )})
+    assert "Never name, describe or guess a task that is not written here" in text
+    assert "has no content" in text and "Are you alone right now?" in text
