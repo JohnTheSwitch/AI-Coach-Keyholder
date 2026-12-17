@@ -183,6 +183,8 @@ D213 (live, 2026-12-15): when the judge finds the reason unclear it asks its one
 and the answer is judged together with the first reason; only a second unclear answer ends it on time.
 D216 (live, 2026-12-17): a request made while the exemption runs stays answerable for the whole 30-minute reply window, even when the
 end passes meanwhile (asked seconds before the end, the follow-up question came after it and the answer was dropped).
+D217 (live, 2026-12-17): past its end but not relocked, an exemption can still be extended; the more time counts from now and the overdue
+notice comes again at the new end.
 
 ## A reminder before the end (D214, owner 2026-12-15)
 

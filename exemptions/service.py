@@ -1654,7 +1654,7 @@ class ExemptionService:
         with self._core.transaction() as tx:
             row = tx.fetch_one("SELECT * FROM wear_exemptions WHERE user_id = ? AND status = 'approved' AND kind = 'exemption' AND decided_by != ? "
                                "ORDER BY decided_at DESC LIMIT 1", (user_id, RELEASE))
-        if row is None or parse_iso(row["expires_at"]) <= now:
+        if row is None:                                          # D217: past its end but not relocked yet it is still his to extend
             return None
         extra = extra_hours(text)
         apply_transition(self._core, write=lambda tx, _s: tx.execute(
@@ -1709,12 +1709,13 @@ class ExemptionService:
         elif ruling is not None:
             said = ruling.reason if ruling.ruling is Ruling.DECLINE and ruling.reason else "That isn't specific enough to give you more time."
         old_end = parse_iso(row["expires_at"])
-        new_end = old_end + timedelta(hours=granted)
+        new_end = max(old_end, now) + timedelta(hours=granted)    # D217: past its end, more time counts from now
 
         def write(tx: Transaction, _s: object) -> bool:
             done = tx.execute("UPDATE wear_exemptions SET extend_hours = NULL, extend_asked_at = NULL, extend_reason = NULL, extend_follow_up = NULL, "
-                              "expires_at = ?, hours = COALESCE(hours, 0) + ? "
-                              "WHERE id = ? AND status = 'approved' AND extend_asked_at IS NOT NULL", (_iso(new_end), granted, row["id"])).rowcount == 1
+                              "expires_at = ?, hours = COALESCE(hours, 0) + ?, "
+                              "overdue_notified_at = CASE WHEN ? > 0 THEN NULL ELSE overdue_notified_at END "      # D217: the new end warns again
+                              "WHERE id = ? AND status = 'approved' AND extend_asked_at IS NOT NULL", (_iso(new_end), granted, granted, row["id"])).rowcount == 1
             if done and granted:
                 write_event(tx, DomainEvent(event_type="exemptions.exemption_extended", source_module="exemptions", occurred_at=now,
                                             payload={"exemption_id": row["id"], "user_id": row["user_id"], "hours": granted, "expires_at": _iso(new_end)}))
