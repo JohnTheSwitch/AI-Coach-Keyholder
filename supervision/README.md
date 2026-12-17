@@ -179,3 +179,7 @@ queues one DM each (what changes, that it holds the release, what ends it; never
 `python -m cli check-in-window --tenant <id> --from HH:MM --to HH:MM --reason ... --yes` (or `--clear`). `slots_for_day(own=...)` plans inside them, also in work
 time, and never lets the answer run into quiet hours; a check-in already planned outside them is moved. `excuse_missed_check_in` (`python -m cli
 check-in-excuse`) turns a missed check-in into `skipped` with `check_in.voided`: Trust takes the miss back, and the daily evaluation looks at its day again.
+
+D218 (owner, 2026-12-17): another wearer can have their own time to answer a check-in (`wearer_locale.check_in_answer_minutes`, migration
+132, 30 minutes to 12 hours), set by the owner with `py -m cli check-in-time --owner-id ... --tenant ... --minutes 180 --yes`; it replaces
+`CHECKIN_RESPONSE_TIMEOUT_MINUTES` in that wearer's settings from the bot's next start.

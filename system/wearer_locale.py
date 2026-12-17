@@ -27,6 +27,7 @@ __all__ = ["WearerLocale", "WearerLocaleStore", "valid_timezone", "normalize_cou
 class WearerLocale:
     timezone: str | None = None          # None: not set (the owner's applies)
     holiday_country: str | None = None   # None: not set; "": no public holidays
+    check_in_answer_minutes: int | None = None   # D218: None: the configured time to answer a check-in applies
 
 
 def valid_timezone(name: str) -> str | None:
@@ -63,14 +64,17 @@ def normalize_country(code: str) -> str | None:
     return upper if upper in holidays.list_supported_countries() else None
 
 
+CHECK_IN_ANSWER_MIN, CHECK_IN_ANSWER_MAX = 30, 12 * 60
+
+
 class WearerLocaleStore:
     def __init__(self, core: CoreDatabase) -> None:
         self._core = core
 
     def get(self) -> WearerLocale:
         with self._core.transaction() as tx:
-            row = tx.fetch_one("SELECT timezone, holiday_country FROM wearer_locale WHERE id = 1")
-        return WearerLocale() if row is None else WearerLocale(row["timezone"], row["holiday_country"])
+            row = tx.fetch_one("SELECT timezone, holiday_country, check_in_answer_minutes FROM wearer_locale WHERE id = 1")
+        return WearerLocale() if row is None else WearerLocale(row["timezone"], row["holiday_country"], row["check_in_answer_minutes"])
 
     def set_timezone(self, name: str, *, now: datetime) -> None:
         self._write("timezone", name, now)
@@ -78,8 +82,14 @@ class WearerLocaleStore:
     def set_holiday_country(self, code: str, *, now: datetime) -> None:
         self._write("holiday_country", code, now)
 
-    def _write(self, column: str, value: str, now: datetime) -> None:
-        assert column in ("timezone", "holiday_country")
+    def set_check_in_answer_minutes(self, minutes: int, *, now: datetime) -> None:
+        """D218 (owner, 2026-12-17): this wearer's own time to answer a check-in."""
+        if not CHECK_IN_ANSWER_MIN <= int(minutes) <= CHECK_IN_ANSWER_MAX:
+            raise ValueError(f"between {CHECK_IN_ANSWER_MIN} and {CHECK_IN_ANSWER_MAX} minutes")
+        self._write("check_in_answer_minutes", int(minutes), now)
+
+    def _write(self, column: str, value, now: datetime) -> None:
+        assert column in ("timezone", "holiday_country", "check_in_answer_minutes")
 
         def write(tx: Transaction, _s: object) -> None:
             tx.execute(f"INSERT INTO wearer_locale (id, {column}, updated_at) VALUES (1, ?, ?) "

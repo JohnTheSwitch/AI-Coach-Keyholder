@@ -251,10 +251,11 @@ def tenant_config(base: Config, *, db_path: Path, wearer_user_id: str, locale: W
     locale = locale or WearerLocale()
     zone = {"app_timezone": locale.timezone} if locale.timezone else {}
     days = {"holiday_country": locale.holiday_country} if locale.holiday_country is not None else {}
+    answer = {"checkin_response_timeout_minutes": locale.check_in_answer_minutes} if locale.check_in_answer_minutes else {}   # D218
     return dataclasses.replace(
         base, db_path=db_path, chaster_execution_wearer_user_id=wearer_user_id, check_in_user_id=None,
         enable_chaster_messaging=False, chaster_llm_tools_enabled=False, enable_multi_wearer=False,
-        **zone, **days)     # slice 8 (Q9): spot checks and the Honesty domain now that the invitation discloses them and `proof checks off` exists
+        **zone, **days, **answer)     # slice 8 (Q9): spot checks and the Honesty domain now that the invitation discloses them and `proof checks off` exists
 
 
 class TenantFactory:

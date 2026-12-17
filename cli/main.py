@@ -971,6 +971,25 @@ def run_check_in_excuse(args, *, out, now, sources=None) -> int:
     return 0
 
 
+def run_check_in_time(args, *, out, now, sources=None) -> int:
+    """D218 (owner, 2026-12-17: "give him 3 hours"): another wearer's own time to answer a check-in. Applies from the bot's next start."""
+    if not args.yes or getattr(args, "tenant", None) in (None, "tenant_0"):
+        print("Refused: give another wearer's --tenant and --yes (your own time is CHECKIN_RESPONSE_TIMEOUT_MINUTES).", file=out)
+        return 3
+    found = _wearer_db(args, out, sources)
+    if found is None:
+        return 3
+    db, _user, label = found
+    from system.wearer_locale import WearerLocaleStore
+    try:
+        WearerLocaleStore(db).set_check_in_answer_minutes(args.minutes, now=now())
+    except ValueError as exc:
+        print(f"Refused: {exc}.", file=out)
+        return 3
+    print(f"{label}: {args.minutes} minutes to answer a check-in, from the bot's next start.", file=out)
+    return 0
+
+
 def run_finding_withdraw(args, *, out, now, sources=None) -> int:
     """D201 (owner, 2026-12-14: "Yes, do all of suggested"): an open finding of a wearer that should not count closes without consequence; they are
     told why (`--reason`, whole sentences, written to them)."""
@@ -1709,6 +1728,11 @@ def main(argv: list[str], *, out: TextIO | None = None,
     iw.add_argument("--reason", required=True)
     iw.add_argument("--yes", action="store_true", help="confirm")
     iw.add_argument("--tenant", help="D201: another wearer's tenant id (default: your own, tenant_0)")
+    ct = sub.add_parser("check-in-time", help="LIVE, owner only (D218): another wearer's own time to answer a check-in, in minutes (from the next start).")
+    ct.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
+    ct.add_argument("--tenant", required=True, help="the wearer's tenant id")
+    ct.add_argument("--minutes", type=int, required=True)
+    ct.add_argument("--yes", action="store_true", help="confirm")
     fw = sub.add_parser("finding-withdraw", help="LIVE, owner only (D201): an open finding of a wearer closes without consequence; they are told the reason.")
     fw.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
     fw.add_argument("--signal-id", required=True)
@@ -2014,6 +2038,8 @@ def main(argv: list[str], *, out: TextIO | None = None,
         return run_supervision_end(args, out=out, now=now)
     if args.command == "incident-withdraw":
         return run_incident_withdraw(args, out=out, now=now)
+    if args.command == "check-in-time":
+        return run_check_in_time(args, out=out, now=now)
     if args.command == "finding-withdraw":
         return run_finding_withdraw(args, out=out, now=now)
     if args.command == "release-to-partner":
