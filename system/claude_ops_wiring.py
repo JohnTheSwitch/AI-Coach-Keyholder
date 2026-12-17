@@ -86,6 +86,19 @@ def build_claude_ops(core, *, owner_user_id: str, obedience=None, signals=None, 
             return f"exemption {args['exemption_id']} now ends {end}"
         handlers["exemption-shorten"] = exemption_shorten
 
+        def exemption_extend(args, reason, now):
+            try:
+                until = datetime.fromisoformat(str(args["until"]).strip())
+            except ValueError as exc:
+                raise CommandRefused(f"not a time: {exc}") from exc
+            if until.tzinfo is None:
+                raise CommandRefused("until needs its UTC offset")
+            end = exemptions.extend_by_claude(str(args["exemption_id"]), until, reason=reason, now=now)
+            if end is None:
+                raise CommandRefused("not a running wear exemption, or until is not later than its end or over 3 days past it")
+            return f"exemption {args['exemption_id']} now ends {end}"
+        handlers["exemption-extend"] = exemption_extend
+
         def exemption_void(args, reason, now):
             if not exemptions.void_decline(str(args["exemption_id"]), reason=reason, now=now):
                 raise CommandRefused("no judge's decline with that id")

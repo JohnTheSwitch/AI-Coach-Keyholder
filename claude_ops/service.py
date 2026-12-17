@@ -86,6 +86,10 @@ COMMANDS: dict[str, Command] = {c.name: c for c in (
     Command("exemption-shorten", ("exemption_id", "until"), False,
             "Shorten a running NON-health wear exemption on his records (until: ISO with offset, at least 30 minutes from now, before its end). "
             "Never a health one or a hygiene break; he is told the new end and why."),
+    # D226 (owner, 2026-12-17: "Take the right to also make the exemption longer").
+    Command("exemption-extend", ("exemption_id", "until"), False,
+            "Give a running wear exemption more time on his records (health ones too, never a hygiene break; until: ISO with offset, later than "
+            "its end, at most 3 days past it). Never because he asked: that goes to the judge. He is told the new end and why."),
     Command("exemption-void", ("exemption_id",), True, "A judge's exemption decline that rested on a system error no longer counts: the next request is judged fresh."),
 )}
 

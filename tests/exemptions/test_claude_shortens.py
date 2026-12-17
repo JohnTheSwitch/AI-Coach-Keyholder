@@ -48,3 +48,20 @@ def test_the_command_is_wired_and_refuses_a_time_without_offset(tmp_path) -> Non
         handler({"exemption_id": w.exemption()["id"], "until": "2026-01-01T10:00"}, "r", w.at)
     until = (w.at + timedelta(hours=2)).isoformat()
     assert "now ends" in handler({"exemption_id": w.exemption()["id"], "until": until}, "seen at the gym", w.at)
+
+
+def test_claude_gives_more_time_within_three_days_health_too(tmp_path) -> None:
+    """D226: Claude may also make an exemption longer, health ones included; never past 3 days at once, never shorter."""
+    w = running(tmp_path)
+    row = w.exemption()
+    end = parse_iso(row["expires_at"])
+    assert w.service.extend_by_claude(row["id"], end - timedelta(hours=1), reason="r", now=w.at) is None            # never shorter
+    assert w.service.extend_by_claude(row["id"], end + timedelta(days=3, hours=1), reason="r", now=w.at) is None    # at most 3 days
+    with w.core.raw_connection() as conn:
+        conn.execute("UPDATE wear_exemptions SET category = 'health' WHERE id = ?", (row["id"],))
+        conn.commit()
+    assert w.service.extend_by_claude(row["id"], end + timedelta(hours=12), reason="Still healing; rest it.", now=w.at) is not None
+    assert parse_iso(w.exemption()["expires_at"]) == end + timedelta(hours=12)
+    with w.core.transaction() as tx:
+        note = tx.fetch_one("SELECT text FROM notifications WHERE dedupe_key LIKE 'exemption:claude_extended:%'")
+    assert note["text"].startswith("Claude gave your exemption more time") and "Still healing" in note["text"]

@@ -85,6 +85,7 @@ SAID_MIN_WORDS = 8                          # owner, 2026-11-15: a request this 
 HEALTH_AUTO_HOURS = 24                      # owner, 2026-11-15: code approves a health exemption for at most this; longer or a renewal goes to the judge
 HEALTH_MINUTES = 60                         # how long a health opening runs on Chaster's clock; nothing is judged against it
 ALLOWANCE_WINDOW = timedelta(days=7)
+CLAUDE_EXTEND_MAX = timedelta(days=3)             # D226: the most Claude adds past an exemption's current end in one go
 CLAUDE_SHORTEN_NOTICE = timedelta(minutes=30)     # D225: a shortened exemption still leaves him this long to get home and relock
 RELOCK_PICTURE_WITHIN = timedelta(minutes=30)     # owner, 2026-11-15: the relock picture is due within 30 minutes of relocking
 RELOCK_PICTURE_GIVE_UP = timedelta(hours=6)       # an unreadable Chaster is not retried forever (unknown never counts)
@@ -1775,6 +1776,36 @@ class ExemptionService:
         if not apply_transition(self._core, write=write):
             return None
         decision("exemptions", "Claude shortened an exemption.", exemption_id=exemption_id, was=row["expires_at"], expires_at=_iso(until), reason=why)
+        return _iso(until)
+
+    def extend_by_claude(self, exemption_id: str, until: datetime, *, reason: str, now: datetime) -> str | None:
+        """D226 (owner, 2026-12-17: "Take the right to also make the exemption longer"): Claude moves a running wear exemption's end later on
+        his records (health ones too; never a hygiene break), by at most CLAUDE_EXTEND_MAX past its current end. Not because he asked: that is
+        `ask_longer` and the judge. He is told the new end and why. None when refused, else the new end."""
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT * FROM wear_exemptions WHERE id = ? AND status = 'approved'", (exemption_id,))
+        if row is None or (row["kind"] or "exemption") != "exemption" or not row["expires_at"]:
+            return None
+        old_end = parse_iso(row["expires_at"])
+        if until <= max(old_end, now) or until > max(old_end, now) + CLAUDE_EXTEND_MAX:
+            return None
+        why = " ".join((reason or "").split())
+        added = int((until - old_end).total_seconds() // 3600)
+
+        def write(tx: Transaction, _s: object) -> bool:
+            done = tx.execute("UPDATE wear_exemptions SET expires_at = ?, hours = COALESCE(hours, 0) + ?, overdue_notified_at = NULL "
+                              "WHERE id = ? AND status = 'approved' AND expires_at = ?", (_iso(until), max(added, 0), exemption_id, row["expires_at"])).rowcount == 1
+            if done:
+                write_event(tx, DomainEvent(event_type="exemptions.exemption_extended", source_module="exemptions", occurred_at=now,
+                                            payload={"exemption_id": exemption_id, "user_id": row["user_id"], "hours": max(added, 0), "expires_at": _iso(until), "by": "claude"}))
+                enqueue_in_transaction(tx, user_id=row["user_id"], kind="exemption_decision", dedupe_key=f"exemption:claude_extended:{exemption_id}:{_iso(now)}",
+                                       now=now, immediate=True,
+                                       text=f"Claude gave your exemption more time: it now ends at {self._clock(until, now)}. {why}".strip())
+            return done
+
+        if not apply_transition(self._core, write=write):
+            return None
+        decision("exemptions", "Claude extended an exemption.", exemption_id=exemption_id, was=row["expires_at"], expires_at=_iso(until), reason=why)
         return _iso(until)
 
     def _clock(self, at: datetime, now: datetime) -> str:

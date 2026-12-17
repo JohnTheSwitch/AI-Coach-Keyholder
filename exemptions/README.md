@@ -198,3 +198,6 @@ button. Its key carries the end, so more time (D212) warns again before the new 
 `ExemptionService.shorten_by_claude` (Claude's `exemption-shorten` command): a running non-health wear exemption ends earlier on his records. Never a
 health one (category, its words or a health decision), never a hygiene break, at least 30 minutes from now, never longer than it was. He is
 told the new end and why; event `exemptions.exemption_shortened`.
+
+D226 (owner, 2026-12-17): `extend_by_claude` (Claude's `exemption-extend`) moves a running wear exemption's end later on his records, health
+ones too, never a hygiene break, at most 3 days past its end at once, never because he asked. He is told the new end and why.
