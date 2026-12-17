@@ -1437,3 +1437,18 @@ class TestAloneButBusy:
         w = World(tmp_path)
         w.tasks.owned_gear = lambda: frozenset()
         assert w.tasks._pick_background(MORNING.date()) is None
+
+    def test_claude_swaps_a_full_version_for_a_wear_task_and_no_rope(self, tmp_path) -> None:
+        """D233: the option came after he answered, so Claude may swap; a rope harness is never a busy task."""
+        from obedience.service import BACKGROUND_KEYS
+        assert "wear_rope_long" not in BACKGROUND_KEYS
+        w = World(tmp_path)
+        w.tasks.tick(MORNING)
+        w.tasks.tick(w.due())
+        w.tasks.press(user_id=U, row_id=w.row()["id"], action="alone", now=w.due())
+        row = w.row()
+        assert row["status"] == "assigned" and row["mode"] == "alone"
+        assert w.tasks.swap_to_busy_by_claude(row["id"], reason="option came later", now=w.due()) is not None
+        after = w.row()
+        assert after["mode"] == "busy" and after["catalog_key"] in BACKGROUND_KEYS and after["status"] == "assigned"
+        assert w.tasks.swap_to_busy_by_claude(row["id"], reason="r", now=w.due()) is None         # once: it is no longer the full version

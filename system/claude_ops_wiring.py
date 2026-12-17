@@ -150,6 +150,13 @@ def build_claude_ops(core, *, owner_user_id: str, obedience=None, signals=None, 
                 raise CommandRefused("empty text, or Claude already set a task that day")
             return f"task {row_id} set for {day.isoformat()}"
         handlers["task-assign"] = task_assign
+
+        def task_busy(args, reason, now):
+            said = obedience.swap_to_busy_by_claude(str(args["task_id"]), reason=reason, now=now)
+            if said is None:
+                raise CommandRefused("not a full-version task that is out with no photo, or no wear task fits his gear")
+            return f"task {args['task_id']} {said}"
+        handlers["task-busy"] = task_busy
         training = getattr(obedience, "training", None)
         if training is not None:
             def training_makeup(args, reason, now):

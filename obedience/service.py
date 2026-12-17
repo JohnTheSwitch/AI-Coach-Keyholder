@@ -141,7 +141,8 @@ ALONE, DISCREET = "alone", "discreet"
 # D231 (owner, 2026-12-17: "a say in if I will get an erotic obedience task that I can do something else with or no, because of time"): alone
 # but short of time, he gets a task he wears while doing other things. The task itself is never easier to skip: mandatory like the others.
 BUSY = "busy"
-BACKGROUND_KEYS = ("wear_diver_long", "wear_bijou_long", "wear_collar_long", "wear_rope_long", "plug_quiet")
+# D233 (owner, 2026-12-17: "I don't think a rope harness should be in that because that takes some time to do"): only what goes on in a minute.
+BACKGROUND_KEYS = ("wear_diver_long", "wear_bijou_long", "wear_collar_long", "plug_quiet")
 SURPRISE_SHARE = 0.2                     # owner, 2026-11-15 (research a): about 1 in 5 verified tasks...
 SURPRISE_REWARD = "0.05"                 # ...adds this to the token pool, unannounced until it happens
 # Owner, 2026-12-02 ("Can we invent anything else to help me?" -> "Earn task on request"): the extra task he asks for (`extra task`, slot 1)
@@ -1841,6 +1842,41 @@ class ObedienceTasks:
             logger.exception("The full version could not start after the swap; it is retried.")
         return ("Alone: the full version instead. It's in Chaster now." if started
                 else "Alone: the full version instead. It comes as soon as Chaster's task slot is free.")
+
+    def swap_to_busy_by_claude(self, row_id: str, *, reason: str, now: datetime) -> str | None:
+        """D233 (owner, 2026-12-17: "I didn't have the alone but busy option before that"): Claude swaps a full-version task that is out,
+        with no photo yet, for one he wears while doing other things, as `_upgrade` swaps the other way. Never a training session. None when
+        refused, else what he is told."""
+        row = self._row(row_id)
+        if (row is None or row["status"] != "assigned" or row.get("mode") != ALONE or row.get("details") or not row.get("task_id")
+                or self._ports.halted() or self._pick_background(self._ports.today(now)) is None):
+            return None
+        try:
+            current = self._chaster.current_task(row["lock_id"])
+            if current is None or current.get("id") != row["task_id"]:
+                return None                                             # a photo is in, or Chaster no longer shows it
+            self._chaster.unassign(row["lock_id"])
+        except Exception:
+            logger.exception("The task could not be taken back in Chaster; no swap.")
+            return None
+
+        def write(tx: Transaction, _s: object) -> bool:
+            done = tx.execute("UPDATE obedience_tasks SET status = 'asking', mode = ?, catalog_key = ?, task_id = NULL, deadline = NULL, prepared = NULL "
+                              "WHERE id = ? AND status = 'assigned' AND mode = ?", (BUSY, ASK_KEY, row_id, ALONE)).rowcount
+            if done:
+                write_event(tx, DomainEvent(event_type="obedience.alone_answered", source_module="obedience", occurred_at=now,
+                                            payload={"obedience_task_id": row_id, "mode": BUSY, "by": "claude"}))
+            return bool(done)
+
+        if not apply_transition(self._core, write=write):
+            return None
+        decision("obedience", "Claude swapped a full-version task for one to wear while busy.", task=row["catalog_key"], reason=reason)
+        started = False
+        try:
+            started = self._start(self._row(row_id), now)
+        except Exception:
+            logger.exception("The wear task could not start after the swap; it is retried.")
+        return "swapped; in Chaster now" if started else "swapped; it goes to Chaster when its slot is free"
 
     # ------------------------------------------------------------------ gear list (owner, 2026-11-15)
 

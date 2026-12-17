@@ -93,6 +93,9 @@ COMMANDS: dict[str, Command] = {c.name: c for c in (
     # D229 (owner, 2026-12-17: "pardon me but decide to run the photo check-in now again").
     Command("photo-check", (), False,
             "Send him a photo check-in now (2 hours to answer, the usual rules), e.g. after excusing a missed one. One a day; needs his photo consent."),
+    # D233 (owner, 2026-12-17: "I didn't have the alone but busy option before that").
+    Command("task-busy", ("task_id",), False,
+            "Swap his full-version task that is out (no photo yet) for one he wears while doing other things. Never a training session."),
     Command("exemption-void", ("exemption_id",), True, "A judge's exemption decline that rested on a system error no longer counts: the next request is judged fresh."),
 )}
 
