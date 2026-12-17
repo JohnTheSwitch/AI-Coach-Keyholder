@@ -411,6 +411,8 @@ class TenantFactory:
                                 wiring=wiring, process_id=process_id, clock=s.clock, notes=list(wiring.notes), lock_source=source)
         runtime.last_alive = parse_iso(lease["acquired_at"]) if lease is not None and lease["acquired_at"] else None
         self._answers(runtime, service, wiring, window, todays_tasks, coach_dm)          # D151
+        from system.self_report_wiring import exemption_until_reader
+        service.exemption_until = exemption_until_reader(cfg, core)                    # D219
         detectors = self._detectors(path, core, cfg, wearer.id, tokens, connections, wiring)
         if detectors is not None and detectors.signals is not None:
             from system.dm_actions import InfractionDm, discord_user_resolver as _resolver

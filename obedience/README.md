@@ -28,6 +28,8 @@ consequence.
 **No task during a wear exemption (owner, 2026-11-14).** While a real wear exemption is in force (`ExemptionService.wear_exemption_in_force`,
 kind `exemption`), nothing is planned or started, and an open task is cancelled with no consequence. A hygiene opening is NOT a wear
 exemption: asking for one never cancels a task.
+D219: asked "what is my task today?" meanwhile, the bot says there is no daily task while the exemption runs, and when it ends
+(`system/self_report_wiring.exemption_until_reader`).
 
 **Variety (owner, 2026-11-14: "make the tasks so that it's not repetitive").** Most erotic days are composed from a pose (kneeling,
 all fours, forehead to the floor, facing a wall, corner, face down) and one or two add-ons (the vibrating Deep Diver, blindfold, cuffs,

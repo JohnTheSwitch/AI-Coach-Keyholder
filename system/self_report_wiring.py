@@ -26,6 +26,17 @@ def opening_reader(cfg, core):
     return lambda user_id, now: get_opening_for_context(core, user_id, now, lambda at: window.local(at).strftime("%H:%M"))
 
 
+def exemption_until_reader(cfg, core):
+    """D219: while a wear exemption (not a hygiene break) is in force, when it ends on their clock ("Fri 06:49"); else None. Read-only."""
+    from exemptions.service import get_opening_for_context
+    from system.composition import window_config_from
+    window = window_config_from(cfg)
+
+    def read(user_id, now):
+        opening = get_opening_for_context(core, user_id, now, lambda at: window.local(at).strftime("%a %H:%M"))
+        return opening["until"] if opening is not None and opening["kind"] == "exemption" else None
+    return read
+
 def opening_allows_coming(kind: str | None) -> bool:
     """Owner, 2026-11-29: coming is fine while he is open for a hygiene break (its own misuse rule covers it). D196 (owner, 2026-12-13, yes): not
     while the cage is off for an exemption, which counts like coming while locked ("An exemption is for wearing")."""

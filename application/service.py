@@ -227,6 +227,7 @@ class ApplicationService:
         self.plans_offer = None
         self.alone_answer = None                                   # D216: "I'm alone now" answers the open alone question
         self.todays_tasks = None              # (user_id, now) -> obedience.get_obedience_today rows (owner's bot; live 2026-11-30)
+        self.exemption_until = None           # D219: (user_id, now) -> "Fri 06:49" while a wear exemption is in force (no daily task then)
         # Set by the bot after the detectors are built: an object with `capture(user_id, text, now) -> OutgoingMessage | None` (the wearer's answer to a
         # detector's question, after they pressed Explain or Appeal) and `forget_words(user_id)`. Deterministic routing, before any model.
         self.explanations = None
@@ -2076,6 +2077,16 @@ class ApplicationService:
                 tasks = None
             if tasks is not None:
                 if not tasks:
+                    # D219 (live, 2026-12-17): "What is my task today?" during a wear exemption got "the daily task comes at a moment in your
+                    # free time", but no task is planned while one is in force (owner, 2026-11-14).
+                    until = None
+                    if self.exemption_until is not None:
+                        try:
+                            until = self.exemption_until(ctx.user.id, ctx.now)
+                        except Exception:
+                            logger.exception("The exemption could not be read for the task question.")
+                    if until is not None:
+                        return OutgoingMessage(text=f"No task today: there is no daily task while your wear exemption runs. It ends at {until}.")
                     return OutgoingMessage(text="Nothing assigned yet today. The daily task comes at a moment in your free time.")
                 return OutgoingMessage(text="Today:\n" + "\n".join(f"- {t['kind'].split(' (')[0].capitalize()}: {t['task']} ({t['state'].split(':')[0]})"
                                                                 for t in tasks))

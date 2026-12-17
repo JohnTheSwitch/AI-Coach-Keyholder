@@ -1465,6 +1465,8 @@ def main() -> None:
                                                                 routine_domain=_routine, released_now=_released_now, exemption_open=_exemption_open)
         application_service.self_reports = offer_self_report
         application_service.todays_tasks = _todays_tasks          # live, 2026-11-30: "what is the task today?" from the records
+        from system.self_report_wiring import exemption_until_reader
+        application_service.exemption_until = exemption_until_reader(config, core)        # D219
         application_service.confession_check = confession_check
         # Owner, 2026-11-29 ("Apply the new rule to it"): his message of 22:41 that night gets the card once (his install only).
         try:
