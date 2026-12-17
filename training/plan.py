@@ -58,7 +58,8 @@ SESSIONS: dict[str, tuple[str, tuple[str, ...]]] = {
     "legs_a_short": ("Leg day A, short (30 min)", ("squat", "calf")),
     "legs_b": ("Leg day B: back of the thighs and glutes", ("rdl", "front_squat", "hip_thrust", "nordic", "seated_calf")),
     "legs_b_short": ("Leg day B, short (30 min)", ("rdl", "hip_thrust")),
-    "upper": ("Upper body in supersets (40-45 min)", ("bench", "pullups", "incline", "cable_row", "triceps", "curl", "pec_deck", "lateral", "crunch")),
+    # D230 (live, 2026-12-17): his workout app timed it at 1:31 (22 Nov) and 1:12 (13 Dec), not the 40-45 minutes first written.
+    "upper": ("Upper body in supersets (75-90 min)", ("bench", "pullups", "incline", "cable_row", "triceps", "curl", "pec_deck", "lateral", "crunch")),
     "upper_short": ("Upper body, short (25 min): blocks 1 and 2", ("bench", "pullups", "incline", "cable_row")),
 }
 WARM_UP = {"upper": "Warm-up: one set of bench with 60 kg.", "upper_short": "Warm-up: one set of bench with 60 kg."}
