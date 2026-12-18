@@ -62,7 +62,7 @@ names the count), never release lines, a request or swats. A day grows once (`li
 evening before, so it only ever favours him. Off unless the wiring sets `grow_on` (the owner only; other wearers are not changed).
 
 D234 (2026-12-17): with lines owed, one whole set finished since the last planned hygiene opening earns the next one (`get_set_finished_since`,
-read by exemptions). Before, every owed line held planned hygiene.
+read by exemptions). Before, every owed line held planned hygiene. A set dropped for a withdrawn incident earns nothing (D239).
 
 
 ## Plug instead (D238, owner 2026-12-18: "Yes, build it"; migration 135)

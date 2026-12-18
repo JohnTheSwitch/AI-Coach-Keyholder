@@ -270,9 +270,11 @@ class LineService:
     # ------------------------------------------------------------------ reads
 
     def get_set_finished_since(self, user_id: str, since: str | None) -> bool:
-        """Read-only (D234): a whole set of lines (one sentence's lines) was finished at or after `since` (ISO; None: ever)."""
+        """Read-only (D234): a whole set of lines (one sentence's lines) was finished at or after `since` (ISO; None: ever). D239 (live,
+        2026-12-18 23:10): a set dropped because its incident was withdrawn was never written and earns nothing."""
         with self._core.transaction() as tx:
             return tx.fetch_one("SELECT 1 FROM line_assignments WHERE user_id = ? AND status = 'done' AND completed_at IS NOT NULL "
+                                "AND withdrawn_at IS NULL "
                                 "AND completed_at >= ? AND COALESCE(rule_group_id, '') != ? LIMIT 1",
                                 (user_id, since or "", RELEASE_GROUP)) is not None
 

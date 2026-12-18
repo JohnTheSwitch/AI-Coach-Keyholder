@@ -233,3 +233,13 @@ class TestOneSetEarnsAnOpening:
             conn.execute("UPDATE line_assignments SET status = 'done', done = required, completed_at = '2026-12-18T10:00:00Z'")
             conn.commit()
         assert s.get_set_finished_since(U, "2026-12-18T09:00:00Z") and not s.get_set_finished_since(U, "2026-12-18T11:00:00Z")
+
+    def test_a_withdrawn_set_earns_nothing(self, tmp_path) -> None:
+        """D239 (live, 2026-12-18): a set dropped for a withdrawn incident was never written."""
+        db = core(tmp_path)
+        s = LineService(db, user_id=U)
+        assign(s, db, "penalty_warning.recorded")
+        with db.raw_connection() as conn:
+            conn.execute("UPDATE line_assignments SET status = 'done', completed_at = '2026-12-18T10:00:00Z', withdrawn_at = '2026-12-18T10:00:00Z'")
+            conn.commit()
+        assert not s.get_set_finished_since(U, "2026-12-18T09:00:00Z")
