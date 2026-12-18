@@ -302,3 +302,48 @@ class TestOnlyABadPieceStartsIt:
         assert svc.end_now("d", now=NOW + timedelta(minutes=1), reason="test") and not svc.is_active("d")
         assert evaluate(core, svc, NOW + timedelta(minutes=2)) is None and not svc.is_active("d")
         assert not svc.end_now("d", now=NOW + timedelta(minutes=3), reason="test")
+
+
+def _piece(core, weight, at, entity, entity_type):  # noqa: F811
+    with core.transaction() as tx:
+        tx.execute("INSERT INTO trust_evidence (id, domain_id, created_at, evidence_type, source_entity_type, source_entity_id, raw_weight, "
+                   "evidence_confidence, explanation) VALUES (?, 'd', ?, 'incident_impact', ?, ?, ?, 1.0, 'e')",
+                   (f"e{next(_ids)}", iso(at), entity_type, entity, weight))
+
+
+def _recalculated(core, svc, at, triggered_by="incident_withdrawn"):  # noqa: F811
+    with core.transaction() as tx:
+        svc.on_trust_recalculated(tx, SimpleNamespace(payload={"domain_id": "d", "triggered_by": triggered_by}, occurred_at=at))
+
+
+class TestAWithdrawnIncident:
+    """D236 (owner, 2026-12-18: "Yes"): a withdrawn incident takes the supervision it started with it; the D209 rule is checked again."""
+
+    def started_by_one_incident(self, core):  # noqa: F811
+        svc = service(core)
+        for i in range(5):
+            bad(core, NOW - timedelta(hours=i + 1))
+        evaluate(core, svc, NOW)
+        svc.end_now("d", now=NOW + timedelta(minutes=1), reason="test")
+        _piece(core, -0.2, NOW + timedelta(hours=1), "inc1", "incident")
+        assert evaluate(core, svc, NOW + timedelta(hours=1)) == "entered"
+        return svc
+
+    def test_it_ends_the_supervision_it_started(self, core) -> None:  # noqa: F811
+        svc = self.started_by_one_incident(core)
+        _piece(core, 0.2, NOW + timedelta(hours=2), "inc1", "manual_review")
+        _recalculated(core, svc, NOW + timedelta(hours=2))
+        assert not svc.is_active("d")
+
+    def test_another_new_bad_piece_keeps_it(self, core) -> None:  # noqa: F811
+        svc = self.started_by_one_incident(core)
+        bad(core, NOW + timedelta(hours=1, minutes=30))
+        _piece(core, 0.2, NOW + timedelta(hours=2), "inc1", "manual_review")
+        _recalculated(core, svc, NOW + timedelta(hours=2))
+        assert svc.is_active("d")
+
+    def test_only_a_withdrawal_ends_it_this_way(self, core) -> None:  # noqa: F811
+        svc = self.started_by_one_incident(core)
+        _piece(core, 0.2, NOW + timedelta(hours=2), "inc1", "manual_review")
+        _recalculated(core, svc, NOW + timedelta(hours=2), triggered_by="incident")
+        assert svc.is_active("d")

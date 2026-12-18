@@ -13,6 +13,8 @@ ActiveSupervisionState (v0.39), derived from SHORT-TERM Trust (owner, 2026-11-13
 - Exit: short-term >= 0.60 (any number of pieces). With nothing bad left in the window and one good piece, that is 1.0: the run of bad
   evidence has aged out and something good came after it. No evidence at all: it stays (nothing shows it is better).
 - The band 0.40 - 0.60 neither enters nor exits (hysteresis), so the state does not flip back and forth.
+- D236 (owner, 2026-12-18): when an incident is withdrawn (`triggered_by: incident_withdrawn`) and, without it, no bad piece after the previous
+  exit would have started the running supervision, it ends then.
 - Evaluated on every `trust_domain.recalculated` (that domain) and on every `daily_evaluation.completed` (every domain with a row here, plus
   the evaluation's own), so evidence ageing out of the window ends supervision even when nothing new happens.
 
@@ -60,7 +62,20 @@ class SupervisionService:
     # Outbox handlers -----------------------------------------------------
 
     def on_trust_recalculated(self, tx: Transaction, event: ClaimedDomainEvent) -> None:
-        self.evaluate_in_transaction(tx, domain_id=event.payload["domain_id"], now=event.occurred_at)
+        if self.evaluate_in_transaction(tx, domain_id=event.payload["domain_id"], now=event.occurred_at) is None \
+                and event.payload.get("triggered_by") == "incident_withdrawn":
+            self._end_if_its_start_was_withdrawn(tx, event.payload["domain_id"], event.occurred_at)
+
+    def _end_if_its_start_was_withdrawn(self, tx: Transaction, domain_id: str, now: datetime) -> bool:
+        """D236 (owner, 2026-12-18: "Yes"): a withdrawn incident takes the supervision it started with it. A running supervision ends when,
+        with the withdrawn piece gone, no bad piece after the previous exit would have started it (the D209 rule, checked again)."""
+        row = tx.fetch_one("SELECT * FROM supervision_states WHERE domain_id = ? AND active = 1", (domain_id,))
+        if row is None or self._a_bad_piece_started_it(tx, domain_id, now, row["exited_at"]):
+            return False
+        self._upsert(tx, domain_id, active=0, entered_at=row["entered_at"], entry_score=row["entry_score"], streak=0, exited_at=_iso(now), now=now)
+        write_event(tx, DomainEvent(event_type="supervision.exited", source_module="supervision", payload={"domain_id": domain_id}, occurred_at=now))
+        decision("supervision", "Supervision ended: the incident that started it was withdrawn.", domain_id=domain_id)
+        return True
 
     def on_daily_evaluation(self, tx: Transaction, event: ClaimedDomainEvent) -> None:
         """Evidence ages out of the window without any new event; the daily evaluation is the clock that notices."""

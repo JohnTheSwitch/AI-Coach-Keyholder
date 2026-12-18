@@ -121,6 +121,8 @@ one number, a bad week took weeks to climb out of. Now:
 - **Only a new bad piece starts it** (D209, owner 2026-12-15): it enters only if the record was already below 0.40 (5+ pieces) when the newest bad
   piece arrived, and that piece came after the last supervision ended. Good evidence ageing out of the window, or a good piece making up the
   fifth, never starts it (live: hygiene started on 15 Dec and honesty on 13 Dec that way). `cli supervision-end` ends a running one.
+- **A withdrawn incident takes it along** (D236, owner 2026-12-18): when an incident is withdrawn, the rule above is checked again without it
+  (a reversed piece is no bad piece); if no other bad piece after the last exit would have started the running supervision, it ends.
 - In practice: every check-in answered for about six days ends routine supervision after a bad week (`TestTheLiveHistory` replays the owner's
   November record), answering two of three keeps it off, one of three starts it. Two on-time hygiene openings outweigh a minor hygiene incident.
 - What supervision does is unchanged: it holds releases and shortens the follow-up window after an insufficient check-in answer.

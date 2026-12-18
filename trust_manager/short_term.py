@@ -95,12 +95,16 @@ def determine_short_term_trust_in_transaction(tx: Transaction, domain_id: str, *
 
 def determine_last_bad_piece_at_in_transaction(tx: Transaction, domain_id: str, *, now: datetime, window: timedelta = DEFAULT_WINDOW,
                                                misses_from: datetime | None = None) -> datetime | None:
-    """D209: when the newest bad piece of the window arrived (None: no bad piece). Read-only. A correction is no piece of its own."""
+    """D209: when the newest bad piece of the window arrived (None: no bad piece). Read-only. A correction is no piece of its own, and (D236)
+    a piece a correction reversed by now (a withdrawn incident) is no bad piece any more, as in `_net_corrections`."""
     excluded = tuple(sorted(EXCLUDED_TYPES))
     row = tx.fetch_one(
         "SELECT MAX(created_at) AS at FROM trust_evidence WHERE domain_id = ? AND created_at > ? AND created_at <= ? AND raw_weight * evidence_confidence < 0 "
-        "AND source_entity_type IS NOT 'manual_review' AND evidence_type NOT IN (" + ", ".join("?" for _ in excluded) + ")" + _misses_clause(misses_from)[0],
-        (domain_id, _iso(now - window), _iso(now), *excluded, *_misses_clause(misses_from)[1]))
+        "AND source_entity_type IS NOT 'manual_review' AND evidence_type NOT IN (" + ", ".join("?" for _ in excluded) + ")" + _misses_clause(misses_from)[0]
+        + " AND raw_weight * evidence_confidence + COALESCE((SELECT SUM(c.raw_weight * c.evidence_confidence) FROM trust_evidence c "
+          "WHERE c.domain_id = trust_evidence.domain_id AND c.source_entity_type = 'manual_review' AND c.source_entity_id = trust_evidence.source_entity_id "
+          "AND c.created_at <= ?), 0) < -1e-12",
+        (domain_id, _iso(now - window), _iso(now), *excluded, *_misses_clause(misses_from)[1], _iso(now)))
     if row is None or row["at"] is None:
         return None
     return datetime.fromisoformat(str(row["at"]).replace("Z", "+00:00"))
