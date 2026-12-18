@@ -1,0 +1,197 @@
+"""D238 (owner, 2026-12-18): "Plug instead" pays owed lines with the Deep Diver, 2 minutes a line, paid on a verified photo of the plug base."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+from lines.service import LineService, PaperPort, plug_minutes_for
+from tests.lines.test_lines import NOW, U, assign, core, rows
+from tests.recovery_tasks.test_recovery_tasks import FakeChaster
+
+
+class FakeToy:
+    def __init__(self) -> None:
+        self.starts, self.played, self.stopped = [], 0.0, 0
+        self._done = self._problem = None
+
+    def start(self, minutes, mode, *, profile=None, base=0.5, on_problem=None, on_done=None, on_started=None):
+        if self._done is not None:
+            return False
+        self.starts.append((minutes, mode, profile))
+        self._done, self._problem = on_done, on_problem
+        self.played = 0.0
+        on_started()
+        return True
+
+    def finish(self, seconds: float) -> None:
+        self.played, done = seconds, self._done
+        self._done = self._problem = None
+        done()
+
+    def break_off(self, seconds: float) -> None:
+        self.played, problem = seconds, self._problem
+        self._done = self._problem = None
+        problem("lost")
+
+    def played_seconds(self) -> float:
+        return self.played
+
+    def stop(self) -> bool:
+        self.stopped += 1
+        return True
+
+    def pause(self) -> bool:
+        return True
+
+    def resume(self) -> bool:
+        return True
+
+
+def plug(db, chaster, toy):
+    s = LineService(db, user_id=U)
+    s.paper = PaperPort(chaster=chaster, lock_id=lambda now: "lock", halted=lambda: False, slot_taken=lambda: False)
+    s.toy = toy
+    return s
+
+
+def only(db):
+    return rows(db, "SELECT * FROM line_assignments")[0]
+
+
+def text(reply):
+    return getattr(reply, "text", reply)
+
+
+def verify(chaster, status="verified"):
+    chaster.entries[chaster.current["id"]] = {"createdAt": NOW.isoformat(), "peerVerification": {"status": status}}
+
+
+class TestPlugInstead:
+    def test_the_button_is_offered_only_with_the_toy(self, tmp_path) -> None:
+        db = core(tmp_path)
+        assign(plug(db, FakeChaster(), FakeToy()), db, "penalty_warning.recorded")
+        note = rows(db, "SELECT text, actions_json FROM notifications WHERE kind = 'lines'")[0]
+        assert "Plug instead" in note["actions_json"] and "Deep Diver in for 40 minutes" in note["text"]
+        db2 = core(tmp_path / "b")
+        assign(LineService(db2, user_id=U), db2, "penalty_warning.recorded")
+        assert "Plug instead" not in rows(db2, "SELECT actions_json FROM notifications WHERE kind = 'lines'")[0]["actions_json"]
+
+    def test_two_minutes_a_line_at_most_ninety(self) -> None:
+        assert plug_minutes_for(20) == 40 and plug_minutes_for(40) == 80 and plug_minutes_for(60) == 90 and plug_minutes_for(1) == 2
+
+    def test_a_full_session_with_a_verified_photo_pays_the_set(self, tmp_path) -> None:
+        db, chaster, toy = core(tmp_path), FakeChaster(), FakeToy()
+        s = plug(db, chaster, toy)
+        assign(s, db, "penalty_warning.recorded")
+        rid = only(db)["id"]
+        assert "40 minutes" in text(s.press(user_id=U, row_id=rid, action="plug", now=NOW))
+        s.paper_tick(NOW)
+        assert chaster.assigned[-1].startswith("Plug set: the Deep Diver in for 40 minutes")
+        assert "It's in: run it" in rows(db, "SELECT actions_json FROM notifications WHERE dedupe_key LIKE 'lines:sheet:%'")[0]["actions_json"]
+        assert "Running it for 40 minutes" in text(s.press(user_id=U, row_id=rid, action="plugrun", now=NOW))
+        assert toy.starts == [(40.0, "alone", "wear")]
+        verify(chaster)
+        s.paper_tick(NOW + timedelta(minutes=10))                 # verified while it still runs: waits for the session
+        assert only(db)["status"] == "open" and only(db)["review_status"] == "verified"
+        toy.finish(40 * 60)
+        row = only(db)
+        assert row["status"] == "done" and row["done"] == 20 and s.open_lines(U) == 0
+        assert "That set is done" in rows(db, "SELECT text FROM notifications WHERE dedupe_key LIKE 'lines:plug_paid:%'")[0]["text"]
+
+    def test_stopped_early_pays_only_the_time_it_ran(self, tmp_path) -> None:
+        db, chaster, toy = core(tmp_path), FakeChaster(), FakeToy()
+        s = plug(db, chaster, toy)
+        assign(s, db, "penalty_warning.recorded")
+        rid = only(db)["id"]
+        s.press(user_id=U, row_id=rid, action="plug", now=NOW)
+        s.paper_tick(NOW)
+        s.press(user_id=U, row_id=rid, action="plugrun", now=NOW)
+        toy.finish(13 * 60)                                       # Stop after 13 minutes: 6 lines
+        assert "once the plug photo is verified" in rows(db, "SELECT text FROM notifications WHERE dedupe_key LIKE 'lines:plug_ended:%'")[0]["text"]
+        verify(chaster)
+        s.paper_tick(NOW + timedelta(minutes=20))
+        row = only(db)
+        assert row["status"] == "open" and row["done"] == 6 and row["mode"] == "plug" and row["task_id"] is None
+
+    def test_one_session_a_day(self, tmp_path) -> None:
+        db, chaster, toy = core(tmp_path), FakeChaster(), FakeToy()
+        s = plug(db, chaster, toy)
+        from tests.lines.test_lines import event
+        from infrastructure.database import apply_transition
+        for inc in ("a", "b"):
+            apply_transition(db, write=lambda tx, _s, inc=inc: s.consumers()["penalty_warning.recorded"](tx, event("penalty_warning.recorded", incident=inc)))
+        first, second = [r["id"] for r in rows(db, "SELECT id FROM line_assignments ORDER BY created_at, rowid")]
+        s.press(user_id=U, row_id=first, action="plug", now=NOW)
+        s.press(user_id=U, row_id=second, action="plug", now=NOW)
+        s.paper_tick(NOW)
+        s.press(user_id=U, row_id=first, action="plugrun", now=NOW)
+        toy.finish(40 * 60)
+        verify(chaster)
+        s.paper_tick(NOW + timedelta(minutes=41))                  # paid; the second set waits for tomorrow
+        assert len(chaster.assigned) == 1
+        chaster.current = None                                    # the verified task is off the lock
+        s.paper_tick(NOW + timedelta(hours=2))
+        assert len(chaster.assigned) == 1
+        s.paper_tick(NOW + timedelta(days=1))
+        assert len(chaster.assigned) == 2
+
+    def test_a_rejected_photo_brings_the_lines_back(self, tmp_path) -> None:
+        db, chaster, toy = core(tmp_path), FakeChaster(), FakeToy()
+        s = plug(db, chaster, toy)
+        assign(s, db, "penalty_warning.recorded")
+        rid = only(db)["id"]
+        s.press(user_id=U, row_id=rid, action="plug", now=NOW)
+        s.paper_tick(NOW)
+        s.press(user_id=U, row_id=rid, action="plugrun", now=NOW)
+        toy.finish(40 * 60)
+        verify(chaster, "rejected")
+        s.paper_tick(NOW + timedelta(minutes=45))
+        row = only(db)
+        assert row["mode"] is None and row["done"] == 0 and row["plug_seconds"] is None and s.open_lines(U) == 20
+
+    def test_no_session_in_24_hours_brings_the_lines_back(self, tmp_path) -> None:
+        db, chaster, toy = core(tmp_path), FakeChaster(), FakeToy()
+        s = plug(db, chaster, toy)
+        assign(s, db, "penalty_warning.recorded")
+        rid = only(db)["id"]
+        s.press(user_id=U, row_id=rid, action="plug", now=NOW)
+        s.paper_tick(NOW)
+        s.paper_tick(NOW + timedelta(hours=25))
+        assert only(db)["mode"] is None and chaster.unassigned == 1
+
+    def test_a_lost_toy_keeps_what_ran_and_try_again_runs_the_rest(self, tmp_path) -> None:
+        db, chaster, toy = core(tmp_path), FakeChaster(), FakeToy()
+        s = plug(db, chaster, toy)
+        assign(s, db, "penalty_warning.recorded")
+        rid = only(db)["id"]
+        s.press(user_id=U, row_id=rid, action="plug", now=NOW)
+        s.paper_tick(NOW)
+        s.press(user_id=U, row_id=rid, action="plugrun", now=NOW)
+        toy.break_off(10 * 60)
+        assert "Try again (30 min)" in rows(db, "SELECT actions_json FROM notifications WHERE dedupe_key LIKE 'lines:plug_problem:%'")[0]["actions_json"]
+        s.press(user_id=U, row_id=rid, action="plugrun", now=NOW + timedelta(minutes=12))   # same day, same set: allowed
+        assert toy.starts[-1][0] == 30.0
+        toy.finish(30 * 60)
+        verify(chaster)
+        s.paper_tick(NOW + timedelta(minutes=50))
+        assert only(db)["status"] == "done"
+
+    def test_plug_instead_in_the_dm_leaves_a_sheet_in_chaster_alone(self, tmp_path) -> None:
+        db, chaster, toy = core(tmp_path), FakeChaster(), FakeToy()
+        s = plug(db, chaster, toy)
+        from tests.lines.test_lines import event
+        from infrastructure.database import apply_transition
+        for inc in ("a", "b"):
+            apply_transition(db, write=lambda tx, _s, inc=inc: s.consumers()["penalty_warning.recorded"](tx, event("penalty_warning.recorded", incident=inc)))
+        s.paper_tick(NOW)                                         # the oldest sheet is in Chaster
+        reply = s.take(U, "Plug instead", NOW)
+        assert reply is not None and "Plug instead" in reply.text
+        modes = [r["mode"] for r in rows(db, "SELECT mode FROM line_assignments ORDER BY created_at, rowid")]
+        assert modes == [None, "plug"] and chaster.unassigned == 0
+
+    def test_not_for_a_release_and_not_without_the_toy(self, tmp_path) -> None:
+        db, chaster = core(tmp_path), FakeChaster()
+        s = plug(db, chaster, None)
+        assign(s, db, "penalty_warning.recorded")
+        assert "isn't available" in text(s.press(user_id=U, row_id=only(db)["id"], action="plug", now=NOW))
+        assert s.take(U, "plug instead", NOW) is None

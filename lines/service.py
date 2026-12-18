@@ -61,6 +61,13 @@ REQUEST_DISTINCT_WORDS = 15            # ...of which at least this many differen
 REQUEST_MIN_WORDS = 30                 # B2: each of the written request's two answers (code counts words only)
 RELEASE_OPTIONS = ("lines", "swats", "request")   # B2: his choice before a release, never the one he did last time
 FALLBACK_AFTER = timedelta(hours=3)    # a sheet that waited this long for Chaster's task slot may be typed in the DM instead
+# D238 (owner, 2026-12-18: "Yes, build it"; the numbers are Claude's): "Plug instead". The Deep Diver in while the bot runs its long-wear
+# pattern, PLUG_SECONDS_PER_LINE of play per line, at most toy_control's MAX_MINUTES a session, one session a local day, the plug base
+# photographed in a Chaster task (community review). Lines are paid only for time the toy actually played (pauses excluded) and only once the
+# photo is verified; a rejected or removed photo, or no session within PLUG_WITHIN, brings the lines back unchanged (never a new incident).
+PLUG_SECONDS_PER_LINE = 120
+PLUG_WITHIN = timedelta(hours=24)
+PLUG_TOLERANCE_SECONDS = 5             # a session that ended within this of its target ran its full time
 # D221 (Claude, under the owner's 2026-12-17 mandate to tighten; he may veto it): owed lines that sit unwritten grow. An evaluated day with no
 # line written while lines older than GROW_AFTER_DAYS are owed adds GROW_LINES to the newest such assignment, at most GROW_CAP per assignment.
 GROW_AFTER_DAYS = 3
@@ -94,6 +101,7 @@ SENTENCES = {
     "HYGIENE_LATE_SHORT": "I relock on time, every time.",
     "RESPECT": "I speak to my Mistress with respect.",                  # D186 (owner, 2026-12-12): a second insult within 7 days
 }
+_PLUG_ASK = re.compile(r"(the )?plug( instead)?[.!]?")      # D238: "plug instead" in the DM
 _NUMBER = re.compile(r"^\s*\d{1,3}\s*[.):-]\s*")
 _QUOTES = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"'})
 
@@ -101,6 +109,12 @@ _QUOTES = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"'})
 REQUEST_ASK = ("Write me a request, in two messages of at least 30 words each: first why you earned this release, then what you will do "
                "better this week. I keep what you promise.")
 _OPTION_LABEL = {"lines": "Lines", "swats": "Swats instead", "request": "Written request"}
+
+
+def plug_minutes_for(lines: int) -> int:
+    """D238: the minutes one plug session pays for `lines` (2 a line, at most one session's MAX_MINUTES)."""
+    from toy_control.session import MAX_MINUTES
+    return max(1, min(MAX_MINUTES, lines * PLUG_SECONDS_PER_LINE // 60))
 
 
 def swats_for(lines: int) -> int:
@@ -124,6 +138,10 @@ class LineService:
         self.user_id = user_id
         self.paper: PaperPort | None = None          # set by the wiring when Chaster tasks work (lines on paper)
         self.grow_on = False                         # D221: set by the wiring for the owner only (never another wearer)
+        self.toy = None                              # D238: toy_control.session.ToySessions, the owner's only ("Plug instead")
+        self.toy_level: Callable[[], float] = lambda: 0.5
+        self.zone = None                             # D238: his local zone (ZoneInfo), for "one plug session a day"; None: UTC
+        self.clock: Callable[[], datetime] | None = None   # D238: the injected Clock's now(), for when a plug session ends (None: the press time)
 
     # ------------------------------------------------------------------ assignment (outbox consumers)
 
@@ -243,8 +261,10 @@ class LineService:
         enqueue_in_transaction(tx, user_id=self.user_id, kind="lines", dedupe_key=f"lines:{incident_id}", now=event.occurred_at,
                                text=(f"Lines: write this {required} times, {how}:\n\"{sentence}\"\n"
                                      "Until they're done, your next planned hygiene break and any release wait. A health need never waits.\n"
-                                     f"Or, your choice: {swats_for(required)} light swats instead."),
-                               actions=(ActionSpec(action_id=f"lines:swats:{line_id}", label="Swats instead"),))
+                                     f"Or, your choice: {swats_for(required)} light swats instead"
+                                     + (f", or the Deep Diver in for {plug_minutes_for(required)} minutes (Plug instead)." if self.toy is not None
+                                        else ".")),
+                               actions=self._choice_buttons(line_id))
         decision("lines", f"{required} lines assigned for a confirmed incident.", incident_id=incident_id, rule_group_id=rule)
 
     # ------------------------------------------------------------------ reads
@@ -330,12 +350,22 @@ class LineService:
 
     # ------------------------------------------------------------------ his choice: swats (B1) or the written request (B2)
 
-    def press(self, *, user_id: str, row_id: str, action: str, now: datetime) -> str:
-        if user_id != self.user_id or action not in ("swats", "request", "lines"):
+    def _choice_buttons(self, line_id: str) -> tuple:
+        buttons = (ActionSpec(action_id=f"lines:swats:{line_id}", label="Swats instead"),)
+        if self.toy is not None:
+            buttons += (ActionSpec(action_id=f"lines:plug:{line_id}", label="Plug instead"),)
+        return buttons
+
+    def press(self, *, user_id: str, row_id: str, action: str, now: datetime):
+        if user_id != self.user_id:
+            return "That button isn't for you."
+        if action in ("plugrun", "plugstop", "plugpause", "pluggo"):
+            return self._plug_button(row_id, action, now)
+        if action not in ("swats", "request", "lines", "plug"):
             return "That button isn't for you."
         with self._core.transaction() as tx:
             row = tx.fetch_one("SELECT * FROM line_assignments WHERE id = ? AND user_id = ?", (row_id, user_id))
-            allowed = self._release_choices(tx)[0] if row is not None and row["rule_group_id"] == RELEASE_GROUP else ("lines", "swats")
+            allowed = self._release_choices(tx)[0] if row is not None and row["rule_group_id"] == RELEASE_GROUP else ("lines", "swats", "plug")
         if row is None or row["status"] != "open":
             return "Those lines are already done."
         mode = None if action == "lines" else action
@@ -343,6 +373,10 @@ class LineService:
             return "That choice isn't open for these."
         if action == "swats" and self.paper is None:          # bug fix 2026-11-16: swats need a Chaster task, or they could never be done
             return "Swats need a Chaster task, and Chaster tasks aren't available right now. The lines stand."
+        if action == "plug" and (self.paper is None or self.toy is None):
+            return "Plug instead needs a Chaster task and the bot running your Deep Diver, and one of them isn't available right now. The lines stand."
+        if row["mode"] == "plug" and row["plug_seconds"] is not None and not row["plug_finished_at"]:
+            return "Your plug session for these has started. Finish it first."
         if row["task_id"] and self.paper is not None:
             try:
                 current = self.paper.chaster.current_task(row["lock_id"])
@@ -352,7 +386,8 @@ class LineService:
                 logger.exception("The old lines task could not be taken back in Chaster.")
 
         def write(tx: Transaction, _s: object) -> bool:
-            done = tx.execute("UPDATE line_assignments SET mode = ?, mode_chosen_at = ?, task_id = NULL, review_status = NULL "
+            done = tx.execute("UPDATE line_assignments SET mode = ?, mode_chosen_at = ?, task_id = NULL, review_status = NULL, "
+                              "plug_target_seconds = NULL, plug_seconds = NULL, plug_finished_at = NULL "
                               "WHERE id = ? AND status = 'open'", (mode, _iso(now), row_id)).rowcount
             if done:
                 write_event(tx, DomainEvent(event_type="lines.mode_chosen", source_module="lines", occurred_at=now,
@@ -368,7 +403,174 @@ class LineService:
                     "stop if anything feels wrong. A Chaster task will ask for a photo of the skin only; you have 2 hours once it's there.")
         if action == "request":
             return REQUEST_ASK
+        if action == "plug":
+            minutes = plug_minutes_for(left)
+            more = "" if minutes * 60 >= left * PLUG_SECONDS_PER_LINE else " One session pays at most 45 lines; the rest come in the next one."
+            return (f"Plug instead: the Deep Diver in for {minutes} minutes while I run it, 2 minutes for every line.{more} Only at home and "
+                    "alone, never instead of a workout, and one plug session a day. A Chaster task will ask for a photo of the plug base only; "
+                    "then press \"It's in: run it\". Use lube. Pain or a health need: press Stop, nothing counts against you. If it makes you "
+                    "come, that's a caged orgasm like any other.")
         return f"Lines it is: \"{row['sentence']}\" {left} times."
+
+    # ------------------------------------------------------------------ D238: plug instead
+
+    def _plug_by_message(self, user_id: str, now: datetime) -> OutgoingMessage | None:
+        """"plug instead" in the DM: the oldest owed set that isn't in Chaster right now (a sheet he may already have written stays) is paid
+        with the plug, for sets whose notice came before the button existed. None when nothing is owed (an ordinary message)."""
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT id FROM line_assignments WHERE user_id = ? AND status = 'open' AND COALESCE(rule_group_id, '') != ? "
+                               "AND COALESCE(mode, '') != 'plug' ORDER BY task_id IS NOT NULL, created_at, rowid LIMIT 1", (user_id, RELEASE_GROUP))
+        if row is None:
+            return None
+        reply = self.press(user_id=user_id, row_id=row["id"], action="plug", now=now)
+        return reply if isinstance(reply, OutgoingMessage) else OutgoingMessage(text=reply)
+
+    def _local_day(self, now: datetime) -> str:
+        return (now.astimezone(self.zone) if self.zone is not None else now.astimezone(timezone.utc)).date().isoformat()
+
+    def _plug_day_taken(self, tx: Transaction, now: datetime, *, other_than: str | None = None) -> bool:
+        """A plug session already reached the toy today for another assignment (or another task of this one)."""
+        return tx.fetch_one("SELECT 1 FROM line_assignments WHERE user_id = ? AND plug_day = ? AND id != ? LIMIT 1",
+                            (self.user_id, self._local_day(now), other_than or "")) is not None
+
+    def _plug_button(self, row_id: str, action: str, now: datetime):
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT * FROM line_assignments WHERE id = ? AND user_id = ?", (row_id, self.user_id))
+            day_taken = row is not None and self._plug_day_taken(tx, now, other_than=row_id)
+        if row is None or row["status"] != "open" or row["mode"] != "plug":
+            return "There's no plug set waiting for this."
+        if action == "plugstop":
+            return "Stopped. You're paid for the time it ran." if self.toy is not None and self.toy.stop() else "Nothing is running."
+        if action == "plugpause":
+            if self.toy is None or not self.toy.pause():
+                return "Nothing is running."
+            return OutgoingMessage(text="Paused: the toy is off, and the clock waits with it.", actions=self._plug_buttons(row_id, paused=True))
+        if action == "pluggo":
+            if self.toy is None or not self.toy.resume():
+                return "Nothing is paused."
+            return OutgoingMessage(text="Running again.", actions=self._plug_buttons(row_id))
+        # plugrun: "It's in: run it" (also "Try again" after the toy could not be reached)
+        if self.toy is None:
+            return "I can't run the toy for you."
+        if not row["task_id"] or not row["plug_target_seconds"]:
+            return "Your plug set isn't in Chaster yet. Wait for its task, then send the photo of the plug base."
+        if row["plug_finished_at"]:
+            return "This plug session is over. Its photo decides the rest."
+        if row["plug_day"] != self._local_day(now) and day_taken:     # a Try again of today's own session is fine
+            return "One plug session a day, and you've had today's. Tomorrow."
+        left_s = max(0.0, float(row["plug_target_seconds"]) - float(row["plug_seconds"] or 0.0))
+        minutes = max(1.0, left_s / 60)
+        toy, played_before = self.toy, float(row["plug_seconds"] or 0.0)
+
+        reached: list[bool] = []                     # the toy's played_seconds() belongs to this run only once it reached the toy
+
+        def add_played(tx: Transaction, finished: bool, at: datetime) -> dict | None:
+            played = float(getattr(toy, "played_seconds", lambda: 0.0)() or 0.0) if reached else 0.0
+            tx.execute("UPDATE line_assignments SET plug_seconds = ?, plug_finished_at = CASE WHEN ? THEN ? ELSE plug_finished_at END, "
+                       "progress_at = CASE WHEN ? > 0 THEN ? ELSE progress_at END WHERE id = ? AND status = 'open' AND mode = 'plug'",
+                       (played_before + played, 1 if finished else 0, _iso(at), played, _iso(at), row_id))
+            fresh = tx.fetch_one("SELECT * FROM line_assignments WHERE id = ?", (row_id,))
+            return dict(fresh) if fresh is not None else None
+
+        def started() -> None:
+            reached.append(True)
+
+            def write(tx: Transaction, _s: object) -> None:
+                tx.execute("UPDATE line_assignments SET plug_day = ?, plug_seconds = COALESCE(plug_seconds, 0) WHERE id = ?", (self._local_day(now), row_id))
+                enqueue_in_transaction(tx, user_id=self.user_id, kind="lines", dedupe_key=f"lines:plug_started:{row_id}:{_iso(now)}", now=now,
+                                       immediate=True, actions=self._plug_buttons(row_id),
+                                       text=("Connected to your Deep Diver: you should have felt a short buzz. If you didn't, press Stop and "
+                                             "check the toy and Intiface."))
+            apply_transition(self._core, write=write)
+
+        def when() -> datetime:
+            return self.clock() if self.clock is not None else now
+
+        def done() -> None:
+            self._plug_session_ended(add_played, finished=True, at=when())
+
+        def problem(_text: str) -> None:
+            self._plug_session_ended(add_played, finished=False, at=when())
+
+        if not toy.start(minutes, "alone", profile="wear", base=self.toy_level(), on_problem=problem, on_done=done, on_started=started):
+            return "The toy is already running."
+        decision("lines", "The bot is running the Deep Diver for a plug set.", line_assignment_id=row_id, minutes=round(minutes, 1))
+        return OutgoingMessage(text=f"Running it for {round(minutes)} minutes. I decide how strong and when. Do your homework or watch something; "
+                                    "Pause stops the clock, Stop ends it.", actions=self._plug_buttons(row_id))
+
+    @staticmethod
+    def _plug_buttons(row_id: str, *, paused: bool = False) -> tuple:
+        first = ActionSpec(action_id=f"lines:pluggo:{row_id}", label="Continue") if paused else \
+            ActionSpec(action_id=f"lines:plugpause:{row_id}", label="Pause")
+        return (first, ActionSpec(action_id=f"lines:plugstop:{row_id}", label="Stop"))
+
+    def _plug_session_ended(self, add_played, *, finished: bool, at: datetime) -> None:
+        """On the toy's thread: what played is recorded; a finished session (time up or Stop) is paid once its photo is verified."""
+        def write(tx: Transaction, _s: object) -> None:
+            row = add_played(tx, finished, at)
+            if row is None:
+                return
+            if not finished:
+                left = max(1, round((float(row["plug_target_seconds"] or 0) - float(row["plug_seconds"] or 0)) / 60))
+                enqueue_in_transaction(tx, user_id=self.user_id, kind="lines", dedupe_key=f"lines:plug_problem:{row['id']}:{_iso(at)}", now=at,
+                                       immediate=True, actions=(ActionSpec(action_id=f"lines:plugrun:{row['id']}", label=f"Try again ({left} min)"),),
+                                       text=("I couldn't reach your Deep Diver (Intiface open on the PC, the toy on and near it?). Fix that and "
+                                             "press Try again; the time it already ran counts."))
+                return
+            if row["review_status"] == "verified":
+                self._pay_plug(tx, row, at)
+            else:
+                enqueue_in_transaction(tx, user_id=self.user_id, kind="lines", dedupe_key=f"lines:plug_ended:{row['id']}:{_iso(at)}", now=at,
+                                       immediate=True, text=(f"Plug session over: {int(float(row['plug_seconds'] or 0) // 60)} minutes. "
+                                                             "The lines are paid once the plug photo is verified."))
+
+        apply_transition(self._core, write=write)
+        decision("lines", "A plug session ended." if finished else "A plug session could not reach the toy.")
+
+    def _pay_plug(self, tx: Transaction, row: dict, now: datetime) -> None:
+        """Verified photo and a finished session: the lines the toy's time paid come off (2 minutes a line)."""
+        paid = min(int(row["required"]) - int(row["done"]), int(float(row["plug_seconds"] or 0) + PLUG_TOLERANCE_SECONDS) // PLUG_SECONDS_PER_LINE)
+        complete = int(row["done"]) + paid >= int(row["required"])
+        tx.execute("UPDATE line_assignments SET done = done + ?, status = ?, completed_at = ?, progress_at = ?, task_id = NULL, "
+                   "plug_target_seconds = NULL, plug_seconds = NULL, plug_finished_at = NULL, review_status = ? WHERE id = ? AND status = 'open'",
+                   (paid, "done" if complete else "open", _iso(now) if complete else None, _iso(now), "verified" if complete else None, row["id"]))
+        left = int(row["required"]) - int(row["done"]) - paid
+        if complete:
+            write_event(tx, DomainEvent(event_type="lines.completed", source_module="lines", occurred_at=now,
+                                        payload={"line_assignment_id": row["id"], "mode": "plug", "verified": True}))
+            text = f"Plug set verified: {paid} lines paid. That set is done."
+        else:
+            text = f"Plug set verified: {paid} lines paid, {left} still owed. Another plug session can come tomorrow."
+        enqueue_in_transaction(tx, user_id=self.user_id, kind="lines", dedupe_key=f"lines:plug_paid:{row['id']}:{_iso(now)}", now=now,
+                               immediate=True, text=text)
+        decision("lines", "A plug set was paid.", line_assignment_id=row["id"], lines=paid, complete=complete)
+
+    def _plug_back_to_lines(self, row: dict, now: datetime, why: str) -> None:
+        """D238: a plug set not done or not accepted: the lines come back unchanged (minus nothing), no new incident."""
+        if self.toy is not None and row.get("plug_seconds") is not None and not row.get("plug_finished_at"):
+            try:
+                self.toy.stop()
+            except Exception:
+                logger.exception("The toy could not be stopped.")
+        try:
+            current = self.paper.chaster.current_task(row["lock_id"])
+            if current is not None and current.get("id") == row["task_id"]:
+                self.paper.chaster.unassign(row["lock_id"])
+        except Exception:
+            logger.exception("The plug task could not be taken back in Chaster.")
+
+        def write(tx: Transaction, _s: object) -> None:
+            if tx.execute("UPDATE line_assignments SET mode = NULL, task_id = NULL, review_status = NULL, plug_target_seconds = NULL, "
+                          "plug_seconds = NULL, plug_finished_at = NULL WHERE id = ? AND status = 'open'", (row["id"],)).rowcount:
+                write_event(tx, DomainEvent(event_type="lines.mode_chosen", source_module="lines", occurred_at=now,
+                                            payload={"line_assignment_id": row["id"], "mode": "lines", "why": why}))
+                enqueue_in_transaction(tx, user_id=self.user_id, kind="lines", dedupe_key=f"lines:plug_back:{row['id']}:{row['task_id']}", now=now,
+                                       immediate=True, actions=self._choice_buttons(row["id"]),
+                                       text=f"Your plug set was {why}, so the lines are back: \"{row['sentence']}\" "
+                                            f"{row['required'] - row['done']} times.")
+
+        apply_transition(self._core, write=write)
+        decision("lines", "Plug set not accepted: back to lines.", line_assignment_id=row["id"], why=why)
 
     def _take_request(self, user_id: str, text: str, now: datetime) -> OutgoingMessage | None:
         """B2: an open written request takes his answers (at least REQUEST_MIN_WORDS words each); a shorter message is an ordinary one."""
@@ -461,18 +663,36 @@ class LineService:
                                                       "AND COALESCE(mode, '') != 'request' ORDER BY created_at, rowid", (self.user_id,))]
             if not rows:
                 return
+        # D238: a plug set waits for tomorrow once today's plug session ran, or while the bot can't run the toy; the rest go in order.
+        with self._core.transaction() as tx:
+            plug_today = self._plug_day_taken(tx, now)
+        rows = [r for r in rows if r.get("mode") != "plug" or (self.toy is not None and not plug_today)]
+        if not rows:
+            return
         lock_id = port.lock_id(now)
         if lock_id is None or port.halted() or port.slot_taken() or port.chaster.current_task(lock_id) is not None:
             return
         row = rows[0]
         left = row["required"] - row["done"]
-        text = (f"{swats_for(left)} light hand swats, counted aloud. Photo of the skin only." if row.get("mode") == "swats"
-                else f"{left} handwritten lines: \"{row['sentence']}\" Photo of the sheet only.")
+        plug_minutes = plug_minutes_for(left)
+        if row.get("mode") == "swats":
+            text = f"{swats_for(left)} light hand swats, counted aloud. Photo of the skin only."
+        elif row.get("mode") == "plug":
+            text = f"Plug set: the Deep Diver in for {plug_minutes} minutes while the bot runs it. Photo of the plug base only."
+        else:
+            text = f"{left} handwritten lines: \"{row['sentence']}\" Photo of the sheet only."
         task_id = port.chaster.assign(lock_id, text[:200])
 
         def write(tx: Transaction, _s: object) -> None:
-            tx.execute("UPDATE line_assignments SET lock_id = ?, task_id = ?, task_assigned_at = ?, review_status = NULL WHERE id = ? AND status = 'open'",
-                       (lock_id, task_id, _iso(now), row["id"]))
+            tx.execute("UPDATE line_assignments SET lock_id = ?, task_id = ?, task_assigned_at = ?, review_status = NULL, "
+                       "plug_target_seconds = CASE WHEN mode = 'plug' THEN COALESCE(plug_target_seconds, ?) ELSE plug_target_seconds END "
+                       "WHERE id = ? AND status = 'open'", (lock_id, task_id, _iso(now), plug_minutes * 60, row["id"]))
+            if row.get("mode") == "plug":
+                enqueue_in_transaction(tx, user_id=self.user_id, kind="lines", dedupe_key=f"lines:sheet:{row['id']}:{task_id}", now=now,
+                                       actions=(ActionSpec(action_id=f"lines:plugrun:{row['id']}", label="It's in: run it"),),
+                                       text=(f"Your plug set is in Chaster: {plug_minutes} minutes with the Deep Diver in, at home and alone. "
+                                             "Lube, put it in, send the photo of the plug base in the Chaster task, then press the button. "
+                                             "Within 24 hours, or the lines come back."))
             write_event(tx, DomainEvent(event_type="lines.sheet_assigned", source_module="lines", occurred_at=now,
                                         payload={"line_assignment_id": row["id"]}))
             # Owner, 2026-12-06 (too many DMs; chose "Lines 'back in Chaster' too"): a sheet going into Chaster sends nothing, Chaster shows
@@ -545,6 +765,8 @@ class LineService:
             if current is not None and current.get("id") == row["task_id"]:
                 if row.get("mode") == "swats" and row["task_assigned_at"] and now > _parse_iso(row["task_assigned_at"]) + SWATS_WITHIN:
                     self._swats_back_to_lines(row, now, "not done in 2 hours")
+                elif self._plug_overdue(row, now):
+                    self._plug_back_to_lines(row, now, "not done in 24 hours")
                 return                                       # still open, nothing submitted yet
             status = "removed"
         elif entry.get("status") == "removed":
@@ -552,6 +774,9 @@ class LineService:
         else:
             review = entry.get("peerVerification") if isinstance(entry.get("peerVerification"), dict) else {}
             status = review.get("status")
+        if row.get("mode") == "plug":
+            self._read_plug(row, status, now)
+            return
         if status not in ("verified", "rejected", "removed"):
             if row.get("mode") == "swats" and entry is None and row["task_assigned_at"] and now > _parse_iso(row["task_assigned_at"]) + SWATS_WITHIN:
                 self._swats_back_to_lines(row, now, "not done in 2 hours")
@@ -588,6 +813,30 @@ class LineService:
 
         apply_transition(self._core, write=reset)
         decision("lines", "A sheet of lines was not accepted; a new one will be asked for.", line_assignment_id=row["id"], status=status)
+
+    def _plug_overdue(self, row: dict, now: datetime) -> bool:
+        """D238: a plug set whose session for this task never reached the toy within PLUG_WITHIN (plug_seconds is set once it does)."""
+        return (row.get("mode") == "plug" and row.get("plug_seconds") is None and bool(row.get("task_assigned_at"))
+                and now > _parse_iso(row["task_assigned_at"]) + PLUG_WITHIN)
+
+    def _read_plug(self, row: dict, status: str | None, now: datetime) -> None:
+        """D238: the plug photo's review. Rejected or removed: the lines come back (a running session stops). Verified: paid once the session
+        is over (or now, when it already is). No session within PLUG_WITHIN: the lines come back."""
+        if status in ("rejected", "removed"):
+            self._plug_back_to_lines(row, now, "rejected" if status == "rejected" else "taken off")
+            return
+        if self._plug_overdue(row, now):
+            self._plug_back_to_lines(row, now, "not done in 24 hours")
+            return
+        if status == "verified" and row.get("plug_finished_at"):
+            def write(tx: Transaction, _s: object) -> None:
+                fresh = tx.fetch_one("SELECT * FROM line_assignments WHERE id = ? AND status = 'open' AND mode = 'plug'", (row["id"],))
+                if fresh is not None and fresh["plug_finished_at"]:
+                    self._pay_plug(tx, dict(fresh), now)
+            apply_transition(self._core, write=write)
+            return
+        if status != row["review_status"]:
+            self._set_review(row["id"], status, now)
 
     def _swats_back_to_lines(self, row: dict, now: datetime, why: str) -> None:
         """B1: swats not done or not accepted: the lines come back unchanged, no new incident."""
@@ -638,6 +887,8 @@ class LineService:
         request = self._take_request(user_id, text, now)
         if request is not None:
             return request
+        if self.toy is not None and _PLUG_ASK.fullmatch(text.strip().lower()):
+            return self._plug_by_message(user_id, now)
         written = [normalize(line) for line in text.splitlines() if line.strip()]
         if not written:
             return None

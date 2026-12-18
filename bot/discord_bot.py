@@ -1849,6 +1849,14 @@ def main() -> None:
         application_service.lines = line_service
         if notice_user == config.owner_user_id:
             line_service.grow_on = True          # D221 (Claude, 2026-12-17 mandate): his owed lines grow on a day with none written
+            # D238 (owner, 2026-12-18): "Plug instead" runs his Deep Diver through the obedience module's one toy session slot.
+            if obedience is not None and getattr(obedience, "toy", None) is not None:
+                from zoneinfo import ZoneInfo
+                line_service.toy = obedience.toy
+                if getattr(obedience, "toy_levels", None) is not None:
+                    line_service.toy_level = obedience.toy_levels.level
+                line_service.zone = ZoneInfo(config.app_timezone)
+                line_service.clock = clock.now
             # D186 (owner, 2026-12-12): his respect rule; an insult to his keyholder waits for an apology, a second within 7 days gets lines.
             from protocol.respect import RespectRule
             _respect = RespectRule(core, user_id=notice_user, lines_on=line_service.enabled)

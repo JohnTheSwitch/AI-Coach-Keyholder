@@ -63,3 +63,21 @@ evening before, so it only ever favours him. Off unless the wiring sets `grow_on
 
 D234 (2026-12-17): with lines owed, one whole set finished since the last planned hygiene opening earns the next one (`get_set_finished_since`,
 read by exemptions). Before, every owed line held planned hygiene.
+
+
+## Plug instead (D238, owner 2026-12-18: "Yes, build it"; migration 135)
+
+A third button on incident lines, next to "Swats instead", for the owner only (`toy` is wired from the obedience module's `ToySessions`):
+the Deep Diver in while the bot runs its long-wear pattern (`profile="wear"`, his own level), `PLUG_SECONDS_PER_LINE` (120) of play per line,
+at most `MAX_MINUTES` (90) a session (`plug_minutes_for`), so a set over 45 lines takes more than one session.
+
+- The set goes on Chaster as a task ("Plug set: the Deep Diver in for N minutes ... Photo of the plug base only.", community review) with a DM
+  and the button "It's in: run it". Pause stops the clock, Stop ends the session; a toy that can't be reached gets "Try again" for the rest.
+- **Paid** only for time the toy actually played (`played_seconds`, pauses excluded), and only once the photo is verified: a set paid in
+  full is done (`lines.completed`, mode `plug`); a part paid leaves the rest owed for another day.
+- **One session a local day** (`plug_day`, his zone): a second plug set waits in `paper_tick` until tomorrow.
+- **Back to lines**, unchanged and never a new incident: a rejected or removed photo (nothing is paid, a running session stops), or no
+  session within `PLUG_WITHIN` (24 hours) of the task.
+- "plug instead" typed in the DM picks the oldest owed set that isn't in Chaster right now (for sets whose notice came before the button).
+- Never for release lines. Plug sets don't grow (D221 grows plain lines only), like swats.
+- Columns: `plug_target_seconds`, `plug_seconds`, `plug_finished_at`, `plug_day`; the table was rebuilt only to allow mode `plug`.
