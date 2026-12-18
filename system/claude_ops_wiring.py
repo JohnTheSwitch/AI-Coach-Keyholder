@@ -80,6 +80,13 @@ def build_claude_ops(core, *, owner_user_id: str, obedience=None, signals=None, 
             return f"lines {args['assignment_id']} dropped"
         handlers["lines-drop-withdrawn"] = lines_drop_withdrawn
 
+        def lines_next(args, reason, now):
+            why = lines.put_next(str(args["assignment_id"]), now)
+            if why is not None:
+                raise CommandRefused(why)
+            return f"lines {args['assignment_id']} are in Chaster now"
+        handlers["lines-next"] = lines_next
+
     if exemptions is not None:
         def exemption_shorten(args, reason, now):
             try:

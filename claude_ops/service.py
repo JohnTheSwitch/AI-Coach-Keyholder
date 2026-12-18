@@ -69,6 +69,8 @@ COMMANDS: dict[str, Command] = {c.name: c for c in (
             "A training session the bot never saw done (skipped for no free time, or cancelled for plans or an exemption) counts as done, "
             "from his workout app's screenshot. Earns nothing; a credited session is no longer owed as a make-up."),
     Command("penalty-window-end", (), True, "End the running Penalty Window now."),
+    # D240 (live, 2026-12-19: he had already written a later set by hand).
+    Command("lines-next", ("assignment_id",), False, "Put this owed set of lines on Chaster now; a sheet there with no photo yet steps aside (still owed)."),
     Command("lines-drop-withdrawn", ("assignment_id",), True, "Drop open lines whose incident was withdrawn (they should never have been assigned)."),
     Command("sleep-score-record", ("night_date", "score", "asleep_hours", "sleep_start"), True,
             "Apple's Sleep Score for the night that ended on night_date, read from his screenshot (asleep_hours e.g. 6.73; sleep_start ISO "

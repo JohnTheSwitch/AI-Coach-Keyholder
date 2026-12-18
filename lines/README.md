@@ -81,3 +81,6 @@ at most `MAX_MINUTES` (90) a session (`plug_minutes_for`), so a set over 45 line
 - "plug instead" typed in the DM picks the oldest owed set that isn't in Chaster right now (for sets whose notice came before the button).
 - Never for release lines. Plug sets don't grow (D221 grows plain lines only), like swats.
 - Columns: `plug_target_seconds`, `plug_seconds`, `plug_finished_at`, `plug_day`; the table was rebuilt only to allow mode `plug`.
+
+D240 (live, 2026-12-19): Claude's `lines-next` puts a chosen owed set on Chaster now (`put_next`); a sheet there with no photo yet steps
+aside through `yield_sheet` and comes back in its turn. Used when he has already written a later set by hand.

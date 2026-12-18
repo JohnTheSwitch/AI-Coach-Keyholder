@@ -195,3 +195,33 @@ class TestPlugInstead:
         assign(s, db, "penalty_warning.recorded")
         assert "isn't available" in text(s.press(user_id=U, row_id=only(db)["id"], action="plug", now=NOW))
         assert s.take(U, "plug instead", NOW) is None
+
+
+class TestLinesNext:
+    """D240 (live, 2026-12-19): Claude's `lines-next` puts a later set on Chaster; a sheet there with no photo steps aside."""
+
+    def _two(self, s, db):
+        from tests.lines.test_lines import event
+        from infrastructure.database import apply_transition
+        for inc in ("a", "b"):
+            apply_transition(db, write=lambda tx, _s, inc=inc: s.consumers()["penalty_warning.recorded"](tx, event("penalty_warning.recorded", incident=inc)))
+        return [r["id"] for r in rows(db, "SELECT id FROM line_assignments ORDER BY created_at, rowid")]
+
+    def test_the_later_set_goes_in_and_the_first_waits(self, tmp_path) -> None:
+        db, chaster = core(tmp_path), FakeChaster()
+        s = plug(db, chaster, None)
+        first, second = self._two(s, db)
+        s.paper_tick(NOW)
+        assert s.put_next(second, NOW) is None
+        assert chaster.unassigned == 1 and len(chaster.assigned) == 2
+        tasks = {r["id"]: r["task_id"] for r in rows(db, "SELECT id, task_id FROM line_assignments")}
+        assert tasks[first] is None and tasks[second] == "t2"
+        assert s.put_next(second, NOW) == "that set is already in Chaster"
+
+    def test_a_sheet_whose_photo_is_in_keeps_its_place(self, tmp_path) -> None:
+        db, chaster = core(tmp_path), FakeChaster()
+        s = plug(db, chaster, None)
+        first, second = self._two(s, db)
+        s.paper_tick(NOW)
+        chaster.entries["t1"] = {"createdAt": NOW.isoformat()}
+        assert "can't step aside" in s.put_next(second, NOW)

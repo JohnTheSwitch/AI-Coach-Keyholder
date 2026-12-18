@@ -674,7 +674,40 @@ class LineService:
         lock_id = port.lock_id(now)
         if lock_id is None or port.halted() or port.slot_taken() or port.chaster.current_task(lock_id) is not None:
             return
-        row = rows[0]
+        self._put_on_chaster(rows[0], lock_id, now)
+
+    def put_next(self, assignment_id: str, now: datetime) -> str | None:
+        """Claude's `lines-next` (D240, live 2026-12-19: he had already written the fifth set by hand): this owed set goes on Chaster now. A
+        sheet in Chaster with no photo yet steps aside (still owed, it comes back in its turn); one whose photo is in keeps its place. Returns
+        None when done, else why not."""
+        port = self.paper
+        if port is None:
+            return "lines on paper are not wired"
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT * FROM line_assignments WHERE id = ? AND user_id = ? AND status = 'open'", (assignment_id, self.user_id))
+            waiting = [dict(r) for r in tx.fetch_all("SELECT * FROM line_assignments WHERE user_id = ? AND status = 'open' AND task_id IS NOT NULL "
+                                                      "AND id != ?", (self.user_id, assignment_id))]
+        if row is None:
+            return "no open lines with that id"
+        row = dict(row)
+        if row["task_id"]:
+            return "that set is already in Chaster"
+        if row["mode"] in ("request", "plug"):
+            return "that set is paid another way (written request or plug)"
+        lock_id = port.lock_id(now)
+        if lock_id is None or port.halted() or port.slot_taken():
+            return "Chaster's task slot isn't free (no lock, halted, or a spot check or recovery task)"
+        for other in waiting:
+            if other["review_status"] is None and not self.yield_sheet(other["lock_id"], other["task_id"], now):
+                return "the sheet in Chaster can't step aside (its photo is in, or Chaster refused)"
+        if port.chaster.current_task(lock_id) is not None:
+            return "another task is in Chaster"
+        self._put_on_chaster(row, lock_id, now)
+        decision("lines", "Claude put a set of lines on Chaster next.", line_assignment_id=assignment_id)
+        return None
+
+    def _put_on_chaster(self, row: dict, lock_id: str, now: datetime) -> None:
+        port = self.paper
         left = row["required"] - row["done"]
         plug_minutes = plug_minutes_for(left)
         if row.get("mode") == "swats":
