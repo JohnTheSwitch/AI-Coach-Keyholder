@@ -5,7 +5,8 @@ G5 and "judge on long emergencies" (owner, 2026-11-15; philosophy v1.17, 3.9 and
 emergency unlock is always granted at once, and nothing here ever delays, refuses or conditions one. AFTERWARDS a claim is reviewed when a
 stored fact puts it in doubt:
 
-- it lasted longer than LONG_CLAIM (3 hours, the owner's limit): always reviewed, with or without any other fact;
+- it lasted longer than LONG_CLAIM (3 hours, the owner's limit): reviewed, with or without any other fact; except (D235, owner 2026-12-18) a
+  health exemption whose extra time the judge already approved on a stated reason (or Claude extended), ended or still running within that time;
 - a request for a break or an exemption had been declined within DECLINED_BEFORE (12 hours) before it ("an expressed wish for release just
   before").
 
@@ -60,19 +61,28 @@ def _hours(span: timedelta) -> str:
     return f"{minutes // 60} h {minutes % 60:02d} min"
 
 
-def review_reasons(*, started_at: datetime, ended_at: datetime | None, declined: list[str], now: datetime) -> list[str]:
-    """Why a claim is reviewed; empty: it is never questioned. Length counts up to its end, or up to now while it is still open."""
+def review_reasons(*, started_at: datetime, ended_at: datetime | None, declined: list[str], now: datetime, vetted: bool = False) -> list[str]:
+    """Why a claim is reviewed; empty: it is never questioned. Length counts up to its end, or up to now while it is still open. `vetted`
+    (D235): its length was already judged on a stated reason, so length alone is no reason."""
     reasons = []
     length = (ended_at or now) - started_at
-    if length > LONG_CLAIM:
+    if length > LONG_CLAIM and not vetted:
         reasons.append(f"it lasted {_hours(length)}{'' if ended_at else ' and is still open'}, longer than the 3-hour limit")
     if declined:
         reasons.append(f"a request was declined shortly before it ({'; '.join(declined[:3])})")
     return reasons
 
 
-def _wearer_text(what: str, reasons: list[str]) -> str:
-    return (f"Your {_WHAT[what]} was granted at once, as it always is. I review it now because {' and '.join(reasons)}. "
+def _when(started_at: datetime, ended_at: datetime | None, zone) -> str:
+    """D235: which one, in his own time: "from 15 Dec 06:49 to 17 Dec 15:19"."""
+    def at(dt: datetime) -> str:
+        local = dt.astimezone(zone) if zone is not None else dt
+        return f"{local.day} {local.strftime('%b %H:%M')}{'' if zone is not None else ' UTC'}"
+    return f"from {at(started_at)} to {at(ended_at)}" if ended_at else f"since {at(started_at)}"
+
+
+def _wearer_text(what: str, reasons: list[str], when: str) -> str:
+    return (f"Your {_WHAT[what]} ({when}) was granted at once, as it always is. I review it now because {' and '.join(reasons)}. "
             "If it was a real health or safety need, tell me what it was; that's all I need.")
 
 
@@ -81,7 +91,14 @@ def _facts(what: str, started_at: datetime, ended_at: datetime | None, reasons: 
     return (f"{_WHAT[what].capitalize()} started at {_iso(started_at)}, {end}. Reviewed because {'; '.join(reasons)}. {extra}").strip()
 
 
-def claim_review_signal(signals: InfractionSignals, *, trust_domain: str):
+def _vetted(row: dict, ended_at: datetime | None, now: datetime) -> bool:
+    """D235: more time was approved on a stated reason and it ended (or still runs) within the approved end."""
+    if not row.get("extension_vetted_at") or not row.get("expires_at"):
+        return False
+    return (ended_at or now) <= parse_iso(row["expires_at"])
+
+
+def claim_review_signal(signals: InfractionSignals, *, trust_domain: str, local_zone=None):
     """`raise_claim(tx, row, ended_at, declined, now) -> bool` for ExemptionService (in its transaction). `row` is the wear_exemptions row,
     `declined` the requests declined in DECLINED_BEFORE before it ("<category> at <time>")."""
 
@@ -90,11 +107,12 @@ def claim_review_signal(signals: InfractionSignals, *, trust_domain: str):
             return False
         what = "opening" if row.get("kind") == "hygiene_health" else "exemption"
         started = parse_iso(row["opened_at"])
-        reasons = review_reasons(started_at=started, ended_at=ended_at, declined=declined, now=now)
+        reasons = review_reasons(started_at=started, ended_at=ended_at, declined=declined, now=now, vetted=_vetted(row, ended_at, now))
         if not reasons:
             return False
+        when = _when(started, ended_at, local_zone)
         filed = signals.raise_in_transaction(tx, user_id=row["user_id"], kind=SignalKind.HEALTH_CLAIM, subject_id=row["id"], trust_domain=trust_domain, now=now,
-                                             detail=CLAIM_DETAIL[what], wearer_text=_wearer_text(what, reasons),
+                                             detail=f"{CLAIM_DETAIL[what]} It ran {when}.", wearer_text=_wearer_text(what, reasons, when),
                                              facts=_facts(what, started, ended_at, reasons, f"Stated reason: {(row.get('reason') or 'none').strip()[:300]}."),
                                              window=(started, ended_at or now))
         if filed:
@@ -107,7 +125,7 @@ def claim_review_signal(signals: InfractionSignals, *, trust_domain: str):
 class EmergencyWatch:
     def __init__(self, core: CoreDatabase, *, user_id: str, trust_domain: str, signals: InfractionSignals,
                  list_worn_locks: Callable[[datetime], tuple[tuple[ManagedLock, ...], list[str]]],
-                 declined_between: Callable[[str, str, str], list[str]]) -> None:
+                 declined_between: Callable[[str, str, str], list[str]], local_zone=None) -> None:
         """`declined_between(user_id, lo, hi)`: the requests declined in [lo, hi) (exemptions.service.get_declined_requests)."""
         self._core = core
         self._user = user_id
@@ -115,6 +133,7 @@ class EmergencyWatch:
         self._signals = signals
         self._worn = list_worn_locks
         self._declined = declined_between
+        self._zone = local_zone                                 # D235: the question names when, in his own time
 
     def poll(self, now: datetime) -> list[str]:
         locks, problems = self._worn(now)
@@ -161,7 +180,7 @@ class EmergencyWatch:
                 extra = "The relock time is when a locked lock was first seen afterwards (checked every few minutes)." if relocked_at else ""
                 self._signals.raise_in_transaction(tx, user_id=self._user, kind=SignalKind.HEALTH_CLAIM, subject_id=f"emergency:{row['lock_id']}",
                                                    trust_domain=self._domain, now=now, detail=CLAIM_DETAIL["emergency"],
-                                                   wearer_text=_wearer_text("emergency", reasons),
+                                                   wearer_text=_wearer_text("emergency", reasons, _when(unlocked, relocked_at, self._zone)),
                                                    facts=_facts("emergency", unlocked, relocked_at, reasons, extra), window=(unlocked, relocked_at or now))
             return bool(done)
 

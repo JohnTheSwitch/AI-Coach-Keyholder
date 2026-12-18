@@ -193,7 +193,7 @@ def build_detectors(config, core: CoreDatabase, *, token_manager, lock_client, c
     else:
         from exemptions.service import get_declined_requests
         out.emergencies = EmergencyWatch(core, user_id=account, trust_domain=honesty, signals=out.signals, list_worn_locks=worn,
-                                         declined_between=lambda user, lo, hi: get_declined_requests(core, user, lo, hi))
+                                         declined_between=lambda user, lo, hi: get_declined_requests(core, user, lo, hi), local_zone=_zone(config))
         out.notes.append("Emergency unlock review enabled: every emergency unlock is asked about afterwards (owner, 2026-11-16).")
     if single:
         if trust.get_domain_state(honesty) is None or lock_of is None or bot_actions is None:
@@ -245,3 +245,14 @@ async def detector_loop(wiring: DetectorWiring, clock: Clock, *, initial_delay_s
         except Exception:
             log_pass_failure(logger, "The detector loop failed; will retry next interval.")
         await asyncio.sleep(wiring.interval_seconds)
+
+
+def _zone(config):
+    """D235: the wearer's own time zone for naming when a reviewed claim ran; None (UTC) when it is not set or unknown."""
+    from zoneinfo import ZoneInfo
+    try:
+        return ZoneInfo(config.app_timezone) if getattr(config, "app_timezone", None) else None
+    except Exception:
+        from infrastructure.pass_errors import log_fallback
+        log_fallback(logger, "The time zone could not be read; claim times are named in UTC.")
+        return None

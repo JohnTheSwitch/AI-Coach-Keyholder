@@ -89,10 +89,13 @@ A health opening, a health exemption or a Chaster emergency unlock is granted at
 when a stored fact puts it in doubt, and only then (a Chaster emergency unlock: always, since 2026-11-16):
 
 - it lasted longer than **3 hours** (the owner's limit: always reviewed, with or without anything else), counted to Chaster's relock or, for an
-  emergency unlock, to the first pass that sees a lock locked again; still open after 24 hours is reviewed without waiting;
+  emergency unlock, to the first pass that sees a lock locked again; still open after 24 hours is reviewed without waiting. Except (D235, owner
+  2026-12-18): a health exemption whose extra time the judge already approved on a stated reason, or Claude extended (`extension_vetted_at`),
+  is not reviewed for its length while it ends within that approved time;
 - a request for a break or an exemption was **declined within 12 hours before** it (a request declined because the model failed does not count).
 
-The review is a `health_claim` question on the path above, with three differences: no health button and no health shortcut (the claim is the
+The question names which claim and when ("from 15 Dec 06:49 to 17 Dec 15:19", in the wearer's time), and so does the notice when
+it goes unanswered (every unanswered notice now starts with the finding's detail). The review is a `health_claim` question on the path above, with three differences: no health button and no health shortcut (the claim is the
 health need, so `judge.py` gets its claim instructions: a genuine need is the default, length alone is never proof, only an explanation that shows
 it was not a health or safety need, or gives none, is `not_explained`); nothing excuses it (its own opening would); and a confirmed one is
 `FALSE_HEALTH_CLAIM`, a full Incident in the Honesty domain (catalogue severity SEVERE, not warning-only). Still unclear after one follow-up

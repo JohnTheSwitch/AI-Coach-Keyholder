@@ -878,7 +878,7 @@ class InfractionSignals:
                 self._tell(signal.id, "silence", OutgoingMessage(text=f"{signal.detail}\n{_TAMPER_UNCONFIRMED}"), now)
             return
         if self._decide(signal.id, "silence", "No answer by the deadline.", group, now):
-            self._tell(signal.id, "silence", OutgoingMessage(text=_SILENCE, actions=_appeal_buttons(signal.id)), now)
+            self._tell(signal.id, "silence", OutgoingMessage(text=f"{signal.detail}\n{_SILENCE}", actions=_appeal_buttons(signal.id)), now)   # D235: say which
 
     def _count(self, row, now: datetime, window_of, *, quiet: bool = False) -> int:
         if row is None or row["status"] != "decided":

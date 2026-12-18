@@ -467,8 +467,9 @@ class TenantFactory:
             from trust_manager.repository import TrustManager
             honesty = getattr(cfg, "honesty_trust_domain", None) or "honesty"
             if TrustManager(path, core=core).get_domain_state(honesty) is not None:
+                from zoneinfo import ZoneInfo
                 from infractions.health_claims import claim_review_signal
-                exemptions.raise_claim = claim_review_signal(runtime.detectors.signals, trust_domain=honesty)
+                exemptions.raise_claim = claim_review_signal(runtime.detectors.signals, trust_domain=honesty, local_zone=ZoneInfo(cfg.app_timezone))
         if exemptions is not None:
             from system.dm_actions import ExemptionDm, discord_user_resolver
             runtime.exemptions = exemptions

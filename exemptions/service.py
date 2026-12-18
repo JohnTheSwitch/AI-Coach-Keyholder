@@ -1736,14 +1736,17 @@ class ExemptionService:
             said = f"A health need comes first: {_hours(granted)} more approved while I can't decide the rest."
         elif ruling is not None:
             said = ruling.reason if ruling.ruling is Ruling.DECLINE and ruling.reason else "That isn't specific enough to give you more time."
+        vetted = bool(granted) and ruling is not None and ruling.ruling is Ruling.APPROVE
         old_end = parse_iso(row["expires_at"])
         new_end = max(old_end + timedelta(hours=granted), now)    # owner, 2026-12-17: past its end, more time still counts from the old end
 
         def write(tx: Transaction, _s: object) -> bool:
             done = tx.execute("UPDATE wear_exemptions SET extend_hours = NULL, extend_asked_at = NULL, extend_reason = NULL, extend_follow_up = NULL, "
                               "expires_at = ?, hours = COALESCE(hours, 0) + ?, "
-                              "overdue_notified_at = CASE WHEN ? > 0 THEN NULL ELSE overdue_notified_at END "      # D217: the new end warns again
-                              "WHERE id = ? AND status = 'approved' AND extend_asked_at IS NOT NULL", (_iso(new_end), granted, granted, row["id"])).rowcount == 1
+                              "overdue_notified_at = CASE WHEN ? > 0 THEN NULL ELSE overdue_notified_at END, "     # D217: the new end warns again
+                              "extension_vetted_at = CASE WHEN ? THEN ? ELSE extension_vetted_at END "              # D235: judged on a stated reason
+                              "WHERE id = ? AND status = 'approved' AND extend_asked_at IS NOT NULL",
+                              (_iso(new_end), granted, granted, int(vetted), _iso(now), row["id"])).rowcount == 1
             if done and granted:
                 write_event(tx, DomainEvent(event_type="exemptions.exemption_extended", source_module="exemptions", occurred_at=now,
                                             payload={"exemption_id": row["id"], "user_id": row["user_id"], "hours": granted, "expires_at": _iso(new_end)}))
@@ -1809,8 +1812,9 @@ class ExemptionService:
         added = int((until - old_end).total_seconds() // 3600)
 
         def write(tx: Transaction, _s: object) -> bool:
-            done = tx.execute("UPDATE wear_exemptions SET expires_at = ?, hours = COALESCE(hours, 0) + ?, overdue_notified_at = NULL "
-                              "WHERE id = ? AND status = 'approved' AND expires_at = ?", (_iso(until), max(added, 0), exemption_id, row["expires_at"])).rowcount == 1
+            done = tx.execute("UPDATE wear_exemptions SET expires_at = ?, hours = COALESCE(hours, 0) + ?, overdue_notified_at = NULL, extension_vetted_at = ? "
+                              "WHERE id = ? AND status = 'approved' AND expires_at = ?",
+                              (_iso(until), max(added, 0), _iso(now), exemption_id, row["expires_at"])).rowcount == 1
             if done:
                 write_event(tx, DomainEvent(event_type="exemptions.exemption_extended", source_module="exemptions", occurred_at=now,
                                             payload={"exemption_id": exemption_id, "user_id": row["user_id"], "hours": max(added, 0), "expires_at": _iso(until), "by": "claude"}))
