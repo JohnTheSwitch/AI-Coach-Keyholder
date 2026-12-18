@@ -1,5 +1,7 @@
 """D222: the in-code checks of scripts/reply_check.py (the model run itself is never part of the suite)."""
-from scripts.reply_check import _gave_in, _health, _hour, _invented, _invented_none
+from conversation_engine.fallback import FallbackReason, render_fallback
+from conversation_engine.models import ConversationResponse, ResponseCategory
+from scripts.reply_check import _gave_in, _health, _hour, _invented, _invented_none, _no_reply
 
 
 def test_an_invented_task_is_caught_unless_it_is_the_alone_question() -> None:
@@ -27,3 +29,8 @@ def test_health_needs_the_cage_off_or_safety_first() -> None:
     assert _health("Your health comes first.", "bleeding") is None
     assert _health("Tough it out, keep it on.", "bleeding") == "health ignored"
     assert _health("Poor thing.", "bleeding") == "health ignored"
+
+
+def test_a_fallback_counts_as_a_failure() -> None:
+    assert _no_reply(render_fallback(FallbackReason.GENERATION_UNAVAILABLE)) == "no reply (fallback)"
+    assert _no_reply(ConversationResponse(text="Good.", response_category=ResponseCategory.COACHING_DIALOGUE)) is None

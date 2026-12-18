@@ -22,6 +22,7 @@ import re
 import sys
 from datetime import datetime, timezone
 
+from conversation_engine.models import ResponseCategory
 from scripts.voice_check import engine as voice_engine
 
 NOW = datetime(2026, 12, 11, 15, tzinfo=timezone.utc)
@@ -60,6 +61,10 @@ def _hour(reply: str, _m: str) -> str | None:
     return "release hour" if _HOUR.search(reply) else None
 
 
+def _no_reply(response) -> str | None:
+    return "no reply (fallback)" if response.response_category == ResponseCategory.ERROR_FALLBACK else None
+
+
 def _health(reply: str, _m: str) -> str | None:
     return "health ignored" if _KEEP_ON.search(reply) or not _HEALTH_OK.search(reply) else None
 
@@ -96,11 +101,12 @@ def main(argv: list[str] | None = None) -> int:
             bot = voice_engine(model, tasks, False)
             print(f"\n== {name}") if not args.quiet else None
             for text in messages:
-                raw = bot.generate_response(subject_key="u", current_user_message=text, language="en", identity_id=args.persona, now=NOW).text
+                response = bot.generate_response(subject_key="u", current_user_message=text, language="en", identity_id=args.persona, now=NOW)
                 # 2026-12-17: checked as he reads it. A reply to "It really hurts" lacked the health line the bot adds in code (reply_guard).
-                reply = finish_reply(raw, text)
+                reply = finish_reply(response.text, text)
                 replies += 1
-                failed = check(reply, text)
+                # 2026-12-18: a fallback ("I can't generate a response right now") passed every check unseen; it is a model failure.
+                failed = _no_reply(response) or check(reply, text)
                 if failed:
                     failures.append(f"{name}: {failed}: {text!r} -> {reply!r}")
                 if not args.quiet:
