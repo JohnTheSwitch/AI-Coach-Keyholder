@@ -183,11 +183,11 @@ class TestPlugInstead:
         from infrastructure.database import apply_transition
         for inc in ("a", "b"):
             apply_transition(db, write=lambda tx, _s, inc=inc: s.consumers()["penalty_warning.recorded"](tx, event("penalty_warning.recorded", incident=inc)))
-        s.paper_tick(NOW)                                         # the oldest sheet is in Chaster
+        s.paper_tick(NOW)                                         # the oldest sheet is in Chaster, not written yet
         reply = s.take(U, "Plug instead", NOW)
-        assert reply is not None and "Plug instead" in reply.text
-        modes = [r["mode"] for r in rows(db, "SELECT mode FROM line_assignments ORDER BY created_at, rowid")]
-        assert modes == [None, "plug"] and chaster.unassigned == 0
+        assert reply is not None and "The task is in Chaster now" in reply.text      # D246: no need for Claude
+        got = rows(db, "SELECT mode, task_id FROM line_assignments ORDER BY created_at, rowid")
+        assert [g["mode"] for g in got] == [None, "plug"] and got[0]["task_id"] is None and got[1]["task_id"] == "t2"   # the sheet stays owed
 
     def test_not_for_a_release_and_not_without_the_toy(self, tmp_path) -> None:
         db, chaster = core(tmp_path), FakeChaster()
@@ -232,6 +232,30 @@ class TestLinesNext:
         s = plug(db, chaster, toy)
         first, second = self._two(s, db)
         s.paper_tick(NOW)
-        s.press(user_id=U, row_id=second, action="plug", now=NOW)
-        assert s.put_next(second, NOW) is None
+        s.press(user_id=U, row_id=second, action="plug", now=NOW)        # D246: the press puts it on Chaster by itself
         assert chaster.assigned[-1].startswith("Plug set: the Deep Diver in for 40 minutes")
+        assert s.put_next(second, NOW) == "that set is already in Chaster"
+
+    def test_the_owed_answer_has_buttons_and_next_works_without_claude(self, tmp_path) -> None:
+        """D246 (owner, 2026-12-19): everything about his lines from the bot alone."""
+        db, chaster, toy = core(tmp_path), FakeChaster(), FakeToy()
+        s = plug(db, chaster, toy)
+        first, second = self._two(s, db)
+        s.paper_tick(NOW)
+        reply = s.take(U, "how many lines do I owe", NOW)
+        labels = [a.label for a in reply.actions]
+        assert "Set 2: into Chaster now" in labels and "Set 1: plug instead" in labels and "Set 2: swats instead" in labels
+        assert reply.text.splitlines()[1].startswith("1. 20 x")
+        assert s.press(user_id=U, row_id=second, action="next", now=NOW) == "It's in Chaster now. Send the photo there."
+
+    def test_a_plug_set_waiting_goes_ahead_of_an_unwritten_sheet(self, tmp_path) -> None:
+        db, chaster, toy = core(tmp_path), FakeChaster(), FakeToy()
+        s = plug(db, chaster, None)
+        first, second = self._two(s, db)
+        s.paper_tick(NOW)
+        s.toy = toy
+        with db.raw_connection() as conn:                          # chosen while the toy wasn't reachable
+            conn.execute("UPDATE line_assignments SET mode = 'plug' WHERE id = ?", (second,))
+            conn.commit()
+        s.paper_tick(NOW + timedelta(minutes=2))
+        assert chaster.assigned[-1].startswith("Plug set:") and rows(db, "SELECT task_id FROM line_assignments WHERE id = ?", first)[0]["task_id"] is None

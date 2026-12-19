@@ -401,6 +401,8 @@ class LineService:
             return "That button isn't for you."
         if action in ("plugrun", "plugstop", "plugpause", "pluggo"):
             return self._plug_button(row_id, action, now)
+        if action == "next":                                  # D246: "Into Chaster now" from the owed-lines answer
+            return self._next_by_wearer(row_id, now)
         if action not in ("swats", "request", "lines", "plug"):
             return "That button isn't for you."
         with self._core.transaction() as tx:
@@ -446,11 +448,73 @@ class LineService:
         if action == "plug":
             minutes = plug_minutes_for(left)
             more = "" if minutes * 60 >= left * PLUG_SECONDS_PER_LINE else " One session pays at most 45 lines; the rest come in the next one."
+            # D246 (owner, 2026-12-19: "Ensure that I can do the plug instead ... without having access to you"): the plug set goes on Chaster
+            # now when it can (an unwritten sheet there steps aside); otherwise as soon as the slot frees.
+            try:
+                now_in = self.put_next(row_id, now) is None
+            except Exception:
+                logger.exception("The plug set could not be put on Chaster now; the next pass tries again.")
+                now_in = False
+            if now_in:
+                return (f"Plug instead: the Deep Diver in for {minutes} minutes while I run it, 2 minutes for every line.{more} The task is in "
+                        "Chaster now: lube, put it in, send the photo of the plug base there, then press \"It's in: run it\". Stop whenever you "
+                        "need: you're paid for the time it ran. Only at home and alone, one plug session a day. Pain or a health need: Stop, "
+                        "nothing counts against you. If it makes you come, that's a caged orgasm like any other.")
             return (f"Plug instead: the Deep Diver in for {minutes} minutes while I run it, 2 minutes for every line.{more} Only at home and "
                     "alone, never instead of a workout, and one plug session a day. A Chaster task will ask for a photo of the plug base only; "
                     "then press \"It's in: run it\". Use lube. Pain or a health need: press Stop, nothing counts against you. If it makes you "
                     "come, that's a caged orgasm like any other.")
         return f"Lines it is: \"{row['sentence']}\" {left} times."
+
+    def _plug_ahead_of_sheet(self, now: datetime) -> None:
+        if self.toy is None:
+            return
+        with self._core.transaction() as tx:
+            if self._plug_day_taken(tx, now):
+                return
+            plug = tx.fetch_one("SELECT id FROM line_assignments WHERE user_id = ? AND status = 'open' AND mode = 'plug' AND task_id IS NULL "
+                                "ORDER BY created_at, rowid LIMIT 1", (self.user_id,))
+            held = tx.fetch_all("SELECT mode, review_status FROM line_assignments WHERE user_id = ? AND status = 'open' AND task_id IS NOT NULL",
+                                (self.user_id,))
+        if plug is None or any(h["mode"] is not None for h in held if h["review_status"] is None):
+            return
+        why = self.put_next(plug["id"], now)
+        if why is not None:
+            logger.info("A plug set could not go ahead of the sheet yet: %s", why)
+
+    def _next_by_wearer(self, row_id: str, now: datetime) -> str:
+        """D246: he puts a set he has written (or chosen to pay otherwise) on Chaster now, without Claude."""
+        why = self.put_next(row_id, now)
+        if why is None:
+            return "It's in Chaster now. Send the photo there."
+        if "already in Chaster" in why:
+            return "That set is already in Chaster."
+        if "written request" in why:
+            return "That set is paid by a written request, here in our chat."
+        if "photo is in" in why or "can't step aside" in why:
+            return "The sheet in Chaster already has its photo in, so it keeps its place. Yours goes in once that review ends."
+        if "no plug set today" in why:
+            return "Today's plug session already ran. That set goes in tomorrow."
+        return "Chaster's task slot is busy right now. It goes in as soon as it's free."
+
+    def owed_message(self, user_id: str) -> OutgoingMessage:
+        """D246: the owed-lines answer with a button per set: into Chaster now, plug or swats instead, so he needs nobody to arrange it."""
+        text = self.owed_text(user_id)
+        with self._core.transaction() as tx:
+            rows = [dict(r) for r in tx.fetch_all("SELECT * FROM line_assignments WHERE user_id = ? AND status = 'open' AND COALESCE(rule_group_id, '') != ? "
+                                                  "ORDER BY created_at, rowid", (user_id, RELEASE_GROUP))]
+        actions = []
+        for i, r in enumerate(rows[:6], start=1):
+            if self.paper is not None and not r["task_id"] and r["mode"] != "request":
+                actions.append(ActionSpec(action_id=f"lines:next:{r['id']}", label=f"Set {i}: into Chaster now"))
+            if self.toy is not None and self.paper is not None and r["mode"] != "plug":
+                actions.append(ActionSpec(action_id=f"lines:plug:{r['id']}", label=f"Set {i}: plug instead"))
+            if self.paper is not None and r["mode"] != "swats":
+                actions.append(ActionSpec(action_id=f"lines:swats:{r['id']}", label=f"Set {i}: swats instead"))
+        if rows and actions:
+            text = "\n".join(f"{i}. {line[2:]}" if line.startswith("- ") else line
+                             for i, line in zip([0] + list(range(1, len(rows) + 1)), text.split("\n")))
+        return OutgoingMessage(text=text, actions=tuple(actions))
 
     def owed_text(self, user_id: str) -> str:
         """D241: what he owes, set by set, from the records (read-only)."""
@@ -714,6 +778,7 @@ class LineService:
                                                        f"({','.join('?' * len(with_task))})", tuple(r["id"] for r in with_task))]
             # A sheet still waiting for its photo holds the slot; one that just came back (rejected, taken off) is asked for next pass.
             if any(a["status"] == "open" and (a["task_id"] is None or a["review_status"] is None) for a in after):
+                self._plug_ahead_of_sheet(now)               # D246: a plug set he chose doesn't wait behind a sheet he hasn't written
                 return
             with self._core.transaction() as tx:
                 rows = [dict(r) for r in tx.fetch_all("SELECT * FROM line_assignments WHERE user_id = ? AND status = 'open' AND task_id IS NULL "
@@ -757,6 +822,8 @@ class LineService:
         lock_id = port.lock_id(now)
         if lock_id is None or port.halted() or port.slot_taken():
             return "Chaster's task slot isn't free (no lock, halted, or a spot check or recovery task)"
+        if any(o["review_status"] is None and o["mode"] is not None for o in waiting):
+            return "another task is in Chaster (a plug or swats set waiting for its photo)"
         for other in waiting:
             if other["review_status"] is None and not self.yield_sheet(other["lock_id"], other["task_id"], now):
                 return "the sheet in Chaster can't step aside (its photo is in, or Chaster refused)"
@@ -980,7 +1047,7 @@ class LineService:
         if user_id != self.user_id or not text:
             return None
         if _OWED_ASK.fullmatch(_question(text)):
-            return OutgoingMessage(text=self.owed_text(user_id))
+            return self.owed_message(user_id)
         request = self._take_request(user_id, text, now)
         if request is not None:
             return request

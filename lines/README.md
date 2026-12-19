@@ -90,3 +90,7 @@ answered by `take` from the records, set by set with where each stands (`owed_te
 
 D243 (live, 2026-12-19): `get_lines_owed(core, user_id)` (read-only) feeds the conversation's `lines_owed` context, so the model knows
 what he owes and when lines last counted; it had said it kept no count.
+
+D246 (owner, 2026-12-19: "without having access to you"): the owed-lines answer (`owed_message`) numbers the sets and gives each the
+buttons "Set N: into Chaster now" (`lines:next`, `put_next`), "plug instead" and "swats instead". Choosing the plug puts the set on Chaster at
+once when it can; `paper_tick` also lets a waiting plug set go ahead of a sheet still waiting for its photo. A set he chose is never pushed aside.
