@@ -747,8 +747,13 @@ class LineService:
         row = dict(row)
         if row["task_id"]:
             return "that set is already in Chaster"
-        if row["mode"] in ("request", "plug"):
-            return "that set is paid another way (written request or plug)"
+        if row["mode"] == "request":
+            return "that set is paid by a written request"
+        if row["mode"] == "plug":                     # D245 (live, 2026-12-19): a plug set can go first too, once a day, with the toy wired
+            with self._core.transaction() as tx:
+                taken = self._plug_day_taken(tx, now)
+            if self.toy is None or taken:
+                return "no plug set today (the toy isn't wired, or today's plug session already ran)"
         lock_id = port.lock_id(now)
         if lock_id is None or port.halted() or port.slot_taken():
             return "Chaster's task slot isn't free (no lock, halted, or a spot check or recovery task)"

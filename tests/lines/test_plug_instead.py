@@ -225,3 +225,13 @@ class TestLinesNext:
         s.paper_tick(NOW)
         chaster.entries["t1"] = {"createdAt": NOW.isoformat()}
         assert "can't step aside" in s.put_next(second, NOW)
+
+    def test_a_plug_set_can_go_first(self, tmp_path) -> None:
+        """D245 (live, 2026-12-19): he chose the plug for a set while an unwritten sheet held Chaster."""
+        db, chaster, toy = core(tmp_path), FakeChaster(), FakeToy()
+        s = plug(db, chaster, toy)
+        first, second = self._two(s, db)
+        s.paper_tick(NOW)
+        s.press(user_id=U, row_id=second, action="plug", now=NOW)
+        assert s.put_next(second, NOW) is None
+        assert chaster.assigned[-1].startswith("Plug set: the Deep Diver in for 40 minutes")
