@@ -128,3 +128,32 @@ def test_the_fixed_cost_wins_over_the_penalty_window_rule() -> None:
     from pathlib import Path
     source = Path("system/startup.py").read_text(encoding="utf-8")
     assert "cost = get_token_cost_in_transaction(tx, p[\"incident_id\"]) or caged_cost(" in source
+
+
+def _release(core, *, decided_by: str) -> None:
+    with core.raw_connection() as conn:
+        conn.execute("INSERT INTO wear_exemptions (id, user_id, status, created_at, kind, hours, decided_at, decided_by, expires_at, opened_at) "
+                     "VALUES ('r', ?, 'approved', ?, 'exemption', 2, ?, ?, ?, ?)",
+                     (USER, NOW.isoformat(), NOW.isoformat(), decided_by, (NOW + timedelta(hours=2)).isoformat(), NOW.isoformat()))
+        conn.commit()
+
+
+def test_a_release_is_told_as_a_release_not_an_exemption(tmp_path) -> None:
+    """D242 (live, 2026-12-19): during an earned release the model heard "an approved exemption", where coming counts."""
+    for decided_by in ("release", "partner"):
+        core = make_core(tmp_path / decided_by)
+        _release(core, decided_by=decided_by)
+        opening = get_opening_for_context(core, USER, NOW, lambda at: at.strftime("%H:%M"))
+        assert opening["kind"] == "release"
+        text = _render_held_lock({"status": "locked", "frozen": True, "opening": opening})
+        assert "his earned release" in text and "never counts against him" in text and "counts like coming while locked" not in text
+        assert opening_allows_coming("release")
+
+
+def test_in_force_kind_names_a_release(tmp_path) -> None:
+    from exemptions.service import ExemptionService
+    core = make_core(tmp_path)
+    _release(core, decided_by="release")
+    service = ExemptionService.__new__(ExemptionService)
+    service._core = core
+    assert service.in_force_kind(USER) == "release"

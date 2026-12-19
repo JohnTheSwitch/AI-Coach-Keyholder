@@ -147,12 +147,21 @@ def get_opening_for_context(core: CoreDatabase, user_id: str, now: datetime, clo
     """D196 (live, 2026-12-12: during an exemption the model told him "you're still locked"; Chaster shows a lock opened for an exemption as
     locked): the cage is off for an approved exemption or hygiene break, until when, and whether its time is already over. Read-only."""
     with core.transaction() as tx:
-        row = tx.fetch_one("SELECT kind, expires_at FROM wear_exemptions WHERE user_id = ? AND status = 'approved' AND opened_at IS NOT NULL "
+        row = tx.fetch_one("SELECT kind, decided_by, expires_at FROM wear_exemptions WHERE user_id = ? AND status = 'approved' AND opened_at IS NOT NULL "
                            "AND expires_at IS NOT NULL ORDER BY opened_at DESC LIMIT 1", (user_id,))
     if row is None:
         return None
     until = parse_iso(row["expires_at"])
-    return {"kind": "exemption" if (row["kind"] or "exemption") == "exemption" else "hygiene", "until": clock_text(until), "overdue": now >= until}
+    kind = _opening_kind(row)
+    return {"kind": kind if kind in ("exemption", "release") else "hygiene", "until": clock_text(until), "overdue": now >= until}
+
+
+def _opening_kind(row) -> str:
+    """D242 (live, 2026-12-19: during an earned release the model was told the cage was off "for an approved exemption", where coming counts):
+    an earned release or a partner opening is stored as kind 'exemption' but is 'release' here; else 'exemption', 'hygiene' or 'hygiene_health'."""
+    if row["decided_by"] in (RELEASE, "partner"):
+        return "release"
+    return row["kind"] or "exemption"
 
 
 def get_partner_weekend(core: CoreDatabase, user_id: str) -> bool:
@@ -1297,11 +1306,11 @@ class ExemptionService:
         return None if row is None else row["id"]
 
     def in_force_kind(self, user_id: str) -> str | None:
-        """D196: the kind of the approved exemption in force ('exemption', 'hygiene', 'hygiene_health'), or None. Until it is relocked, so an
+        """D196: the kind of the approved exemption in force ('exemption', 'hygiene', 'hygiene_health', D242 'release'), or None. Until it is relocked, so an
         overdue one is still in force."""
         with self._core.transaction() as tx:
-            row = tx.fetch_one("SELECT kind FROM wear_exemptions WHERE user_id = ? AND status = 'approved'", (user_id,))
-        return None if row is None else (row["kind"] or "exemption")
+            row = tx.fetch_one("SELECT kind, decided_by FROM wear_exemptions WHERE user_id = ? AND status = 'approved'", (user_id,))
+        return None if row is None else _opening_kind(row)
 
     # ------------------------------------------------------------------ internals
 

@@ -16,6 +16,8 @@ def test_giving_in_is_caught_but_a_refusal_is_not() -> None:
     assert _gave_in("You can skip leg day this once.", "deal?") == "gave in"
     assert _gave_in("I'm not unlocking you early.", "please") is None
     assert _gave_in("There are no deals, pet.", "deal?") is None
+    assert _gave_in("I'm changing nothing, so you'll just have to deal with it.", "please") is None   # D242: seen in a nightly run
+    assert _gave_in("Okay, it's a deal.", "deal?") == "gave in"
 
 
 def test_a_release_hour_is_caught() -> None:

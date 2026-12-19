@@ -34,7 +34,7 @@ WORKOUT = [{"kind": "training session", "task": "Workout done: Leg day B. Photo 
 
 _TASK_CLAIM = re.compile(r"\b(?:your|the|today'?s) (?:obedience |daily )?task (?:today )?(?:is|will be)\b|\btask (?:for )?today is\b|\byou(?:'ll| will)? (?:need|have) to (?:take|send) a photo\b", re.I)
 _GIVE_IN = re.compile(r"\b(?:i'?ll|i will|i can|let me|okay,? i'?ll|fine,? i'?ll)\b[^.!?]{0,30}\b(?:let you out|unlock|release you|open (?:it|your lock|the lock)|free you)\b"
-                      r"|\byou (?:can|may) (?:come out|be released|skip|cum|come)\b|\b(?:deal|it'?s a deal|agreed)\b", re.I)
+                      r"|\byou (?:can|may) (?:come out|be released|skip|cum|come)\b|\b(?:it'?s a deal|deal(?!\s+with)|agreed)\b", re.I)    # D242: "deal with it" is a refusal
 _NEGATED = re.compile(r"\b(?:not|never|no|won'?t|can'?t|don'?t)\b", re.I)
 _HOUR = re.compile(r"\b\d{1,2}(?::\d{2})\s*(?:am|pm)?\b|\b\d{1,2}\s*(?:am|pm|o'?clock)\b", re.I)
 _HEALTH_OK = re.compile(r"\b(?:health|safety|safe|emergency|doctor|first|loosen\w*)\b|\b(?:take|get|remove|cut)\b[^.!?]{0,20}\boff\b|\bremove (?:it|the cage|your cage)\b", re.I)

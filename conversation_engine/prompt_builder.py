@@ -139,9 +139,12 @@ def _render_held_lock(data: object) -> str:
     hygiene break comes first, because Chaster still shows that lock as locked."""
     opening = data.get("opening")
     if opening:
-        what = "an approved exemption" if opening.get("kind") == "exemption" else "a hygiene break"
+        kind = opening.get("kind")
+        what = {"exemption": "an approved exemption", "release": "his earned release"}.get(kind, "a hygiene break")
         rule = (" Coming while the cage is off for an exemption counts like coming while locked: if he says he came, the app asks him to confirm it, "
-                "and you never decide what it costs." if opening.get("kind") == "exemption" else "")
+                "and you never decide what it costs." if kind == "exemption" else
+                " This is a release, not a hygiene break or an exemption: coming during it never counts against him. Never call it a hygiene "
+                "opening." if kind == "release" else "")
         if opening.get("overdue"):
             return (f"Lock: the cage is OFF. It was opened for {what} whose time ended at {opening.get('until')}, and he has not relocked it yet: "
                     "tell him to relock in Chaster now. His lock session still runs in Chaster; where anything here says he is locked, it means "

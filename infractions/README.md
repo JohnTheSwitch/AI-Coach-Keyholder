@@ -59,6 +59,8 @@ answer; the user still answers under the system's message.
 Live, the wearer wrote that they had edged during a hygiene opening, and no rule saw it. Now `self_report.is_hygiene_confession` (deterministic, English
 and Czech, deliberately broad) puts a card under the bot's reply: "Did you just tell me you used a hygiene opening for something other than hygiene?".
 `InfractionSignals.offer_self_report` stores it as `offered` (kind `self_report_hygiene`, the wearer's words in `explanation`, erased by `forget all`).
+D242 (live, 2026-12-19): the act has to be told in a sentence that is neither a question ("Do I have permission to ...?", "Could you tell me
+whether ...") nor a denial ("No, I didn't ...", "I won't ..."); a question about permission and repeated "No" answers each got the card before.
 
 - **Yes, I did** -> `decided`, verdict `self_reported`, `admitted` = 1, rule group HYGIENE_MISUSE; after the appeal window it is confirmed with
   `self_disclosed` cooperation, so it weighs less than a detected one. One appeal is possible, as everywhere.
@@ -142,6 +144,8 @@ relocks) counts the same; the card says so (`EXEMPTION_ORGASM_QUESTION`). A hygi
 (`opening_allows_coming`). The model gets `CAGED_CONFESSION_NOTE` only when coming counts at that moment, and each of several quick messages is
 read on its own. A card may carry a fixed cost (`token_cost`, migration 128): Claude's `caged-offer` offers one for an earlier message, with the
 cost the owner agreed to.
+D242 (live, 2026-12-19): an earned release and a partner opening are stored as exemptions; `in_force_kind` and the model's lock facts now name
+them `release`, so coming during one gets no exemption card and the model is no longer told it counts.
 D197 (owner, 2026-12-13): of a two-token slip (during a Penalty Window) one token comes back after 7 clean, earning days without another
 slip (`release_engine/caged.earn_back_in_transaction`, asked by the daily evaluation).
 

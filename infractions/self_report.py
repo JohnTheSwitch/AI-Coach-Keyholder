@@ -27,11 +27,30 @@ _ACT = re.compile(
     r"honil|vyhonil|zahonil|udelal jsem se|vystrikl|semenil|hral jsem si|dotykal jsem se)\b", re.IGNORECASE)
 
 
+# D242 (live, 2026-12-19: a question asking for permission and a plain denial each got the card, five times in twenty minutes): a sentence
+# that asks, or that says he did not / will not, owns up to nothing.
+_LEAD = r"^(?:(?:but|and|so|well|ok|okay|just|also|then|now)\b[\s,]*)*"
+_QUESTION_START = re.compile(_LEAD + r"(?:do|does|did|can|could|may|might|am|is|are|should|shall|will|would|muzu|smim|mohl bych)\b", re.IGNORECASE)
+_WH_QUESTION = re.compile(_LEAD + r"(?:how|what|why|when|where|which|who|have|has|was|were)\b.*\?$", re.IGNORECASE)
+_DENIAL = re.compile(r"^\s*(?:no|nope|ne)\b|\b(?:i|i've|i'll|i'm)\s+(?:have not|haven't|did not|didn't|do not|don't|will not|won't|am not|"
+                     r"was not|wasn't|never)\b|\bnot (?:be )?(?:going to|gonna)\b|\basking\b.*\b(?:if|whether)\b|\bif i (?:have|get|may|can)\b",
+                     re.IGNORECASE)
+
+
+def _owning_sentences(text: str) -> str:
+    """The sentences that could own up to something: not a question ("Do I have permission to ...?") and not a denial ("No, I didn't ...")."""
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", text) if s.strip()]
+    return " ".join(s for s in sentences if _QUESTION_START.search(s) is None and _WH_QUESTION.search(s) is None
+                    and _DENIAL.search(s) is None)
+
+
 def is_hygiene_confession(message: str) -> bool:
+    """D242: the act must be told in a sentence that is neither a question nor a denial (the opening may be named anywhere)."""
     if not isinstance(message, str) or not message.strip() or len(message) > 1000:
         return False
-    text = plain_text(message)
-    return _OPENING.search(text) is not None and _ACT.search(text) is not None
+    text = plain_text(message).replace("\u2019", "'")
+    owned = _owning_sentences(text)
+    return _OPENING.search(text) is not None and _ACT.search(owned) is not None
 
 
 # Owner, 2026-11-29: "I just made myself cum in the cage." Said as something done (first person, past), not a wish or a question.

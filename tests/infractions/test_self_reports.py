@@ -111,3 +111,20 @@ class TestTakenAnyway:
         w.advance(NOW + timedelta(minutes=1))
         assert w.status() == [("exemption_override", "confirmed")] and w.confirmed[-1][1] is True
         assert "EXEMPTION_OVERRIDE" in WARNING_ONLY_RULE_GROUPS
+
+
+class TestAQuestionOrADenialOwnsUpToNothing:
+    """D242 (live, 2026-12-19): a question about permission and a plain "No, I didn't" each got the hygiene card. Invented sentences."""
+
+    @pytest.mark.parametrize("text", [
+        "The shower is done. So may I stroke it before the opening ends?",
+        "Nope, the opening was only for washing, I never edged.", "I'll not be going to edge in the bath, promise. I won't wank tonight.",
+        "Would you say orgasms are fine during a hygiene break?", "I'm asking whether coming is okay while opened.",
+        "No, I washed and that's all. Do you believe I touched myself in the shower?"])
+    def test_no_card(self, text) -> None:
+        assert not is_hygiene_confession(text)
+
+    @pytest.mark.parametrize("text", ["I edged during my shower, is that bad?", "Have I been bad? I edged in the shower.",
+                                      "I couldn't resist and edged in the shower"])
+    def test_a_confession_next_to_a_question_still_is(self, text) -> None:
+        assert is_hygiene_confession(text)
