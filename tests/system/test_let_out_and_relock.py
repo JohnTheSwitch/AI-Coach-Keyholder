@@ -137,6 +137,7 @@ class TestAnEarnedRelease:
         assert life.releases() == [ProviderState.PROVIDER_CONFIRMED.value] and life.tokens() == 0
         [text] = life.notices("release_opening")
         assert "released for 2 hours" in text and "hygiene opening" in text and "Relock in Chaster by " in text
+        assert "you may come if you want" in text and "not one of your hygiene breaks" in text        # D244
 
     def test_relocked_in_time_it_ends_quietly_and_the_settings_go_back(self, life) -> None:
         life.earn()

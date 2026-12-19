@@ -1500,7 +1500,11 @@ class ExemptionService:
         if outcome == "opened":
             until = parse_iso(row["expires_at"]).astimezone(self.local_zone).strftime("%H:%M") if self.local_zone is not None else None
             by = f" by {until}" if until else ""
-            text = (f"You're released for {_hours(row['hours'])}. Your lock is open now: the combination appears in Chaster, under the hygiene opening. "
+            # D244 (live, 2026-12-19: another wearer asked three times whether he could come, and read "under the hygiene opening" as a hygiene
+            # break): a release says plainly that coming is allowed and that Chaster's label is only how the lock opens.
+            text = (f"You're released for {_hours(row['hours'])}, and you may come if you want: during a release it never counts against you. "
+                    "Your lock is open now: the combination appears in Chaster, which calls it a hygiene opening; it is your release, not one of "
+                    "your hygiene breaks. "
                     f"It doesn't end your lock: that simply goes on once you relock. Relock in Chaster{by} and press the button when you're back. "
                     "If you'd rather stay in, just relock right away.")
             enqueue_in_transaction(tx, user_id=row["user_id"], kind="release_opening", dedupe_key=f"release:opening:{row['id']}", now=now, immediate=True,
