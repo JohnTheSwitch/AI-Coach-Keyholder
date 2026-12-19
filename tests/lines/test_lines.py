@@ -243,3 +243,22 @@ class TestOneSetEarnsAnOpening:
             conn.execute("UPDATE line_assignments SET status = 'done', completed_at = '2026-12-18T10:00:00Z', withdrawn_at = '2026-12-18T10:00:00Z'")
             conn.commit()
         assert not s.get_set_finished_since(U, "2026-12-18T09:00:00Z")
+
+
+class TestOwedLinesQuestion:
+    """D241 (live, 2026-12-19): "Hiw many lines do I owe?" reached the model, which said there were none."""
+
+    def test_the_question_is_answered_from_the_records(self, tmp_path) -> None:
+        db = core(tmp_path)
+        s = LineService(db, user_id=U)
+        assign(s, db, "penalty_warning.recorded")
+        for text in ("Hiw many lines do I owe?", "how many lines do I still owe", "What lines do I owe?", "my lines", "Kolik dlužím řádků?"):
+            reply = s.take(U, text, NOW)
+            assert reply is not None and reply.text.startswith("You owe 20 lines:"), text
+        assert '20 x "My keyholder trusts me' in s.take(U, "how many lines do i owe", NOW).text
+
+    def test_nothing_owed_says_so_and_a_sentence_about_lines_is_conversation(self, tmp_path) -> None:
+        db = core(tmp_path)
+        s = LineService(db, user_id=U)
+        assert s.take(U, "How many lines do I owe?", NOW).text == "You owe no lines right now."
+        assert s.take(U, "I wrote my lines on the bus and it was fun", NOW) is None

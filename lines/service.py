@@ -101,6 +101,13 @@ SENTENCES = {
     "HYGIENE_LATE_SHORT": "I relock on time, every time.",
     "RESPECT": "I speak to my Mistress with respect.",                  # D186 (owner, 2026-12-12): a second insult within 7 days
 }
+# D241 (live, 2026-12-19: "Hiw many lines do I owe?" reached the model, which said he owed none): a question about owed lines is answered here,
+# from the records, before any model. Whole messages only; "hiw"/"hpw" are the typos seen live.
+_OWED_ASK = re.compile(r"(?:(?:sir|miss|mistress|ok|okay|so|and|hey)[\s,]+)*"
+                       r"(?:(?:how|hiw|hpw|hw) (?:many|much) lines(?: do| have)? i(?: still)? (?:owe|have(?: left| to write| to do)?|got left|need to write)(?: you)?(?: now| still| left)?"
+                       r"|what lines (?:do i (?:still )?owe|are (?:left|owed|open)|do i have(?: left)?)"
+                       r"|(?:my|owed|open) lines|lines (?:owed|left)|do i (?:still )?owe (?:you )?(?:any )?lines"
+                       r"|kolik (?:mam |dluzim )?(?:jeste )?radku(?: dluzim| mam)?)")
 _PLUG_ASK = re.compile(r"(the )?plug( instead)?[.!]?")      # D238: "plug instead" in the DM
 _NUMBER = re.compile(r"^\s*\d{1,3}\s*[.):-]\s*")
 _QUOTES = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"'})
@@ -115,6 +122,25 @@ def plug_minutes_for(lines: int) -> int:
     """D238: the minutes one plug session pays for `lines` (2 a line, at most one session's MAX_MINUTES)."""
     from toy_control.session import MAX_MINUTES
     return max(1, min(MAX_MINUTES, lines * PLUG_SECONDS_PER_LINE // 60))
+
+
+def _question(text: str) -> str:
+    from infrastructure.text import plain_text
+    t = plain_text(text).replace("'", "").replace("?", " ").replace("!", " ").replace(".", " ")
+    return re.sub(r"\s+", " ", t).strip().lower()
+
+
+def _where(row: dict) -> str:
+    """D241: where a set stands, for the owed-lines answer."""
+    if row.get("mode") == "swats":
+        return " (as swats)"
+    if row.get("mode") == "plug":
+        return " (with the plug)"
+    if row.get("mode") == "request":
+        return " (as a written request)"
+    if row.get("task_id"):
+        return " (photo in, being reviewed)" if row.get("review_status") else " (in Chaster now)"
+    return ""
 
 
 def swats_for(lines: int) -> int:
@@ -413,6 +439,23 @@ class LineService:
                     "then press \"It's in: run it\". Use lube. Pain or a health need: press Stop, nothing counts against you. If it makes you "
                     "come, that's a caged orgasm like any other.")
         return f"Lines it is: \"{row['sentence']}\" {left} times."
+
+    def owed_text(self, user_id: str) -> str:
+        """D241: what he owes, set by set, from the records (read-only)."""
+        with self._core.transaction() as tx:
+            rows = [dict(r) for r in tx.fetch_all("SELECT * FROM line_assignments WHERE user_id = ? AND status = 'open' ORDER BY created_at, rowid",
+                                                  (user_id,))]
+        owed = [r for r in rows if (r["rule_group_id"] or "") != RELEASE_GROUP]
+        release = [r for r in rows if (r["rule_group_id"] or "") == RELEASE_GROUP]
+        if not rows:
+            return "You owe no lines right now."
+        out = []
+        if owed:
+            out.append(f"You owe {sum(int(r['required']) - int(r['done']) for r in owed)} lines:")
+            out += [f"- {int(r['required']) - int(r['done'])} x \"{r['sentence']}\"{_where(r)}" for r in owed]
+        for r in release:
+            out.append(f"Release lines: {int(r['required']) - int(r['done'])} x \"{r['sentence']}\"{_where(r)}")
+        return "\n".join(out)
 
     # ------------------------------------------------------------------ D238: plug instead
 
@@ -919,6 +962,8 @@ class LineService:
         """Counts the lines in a DM. None when nothing is owed or the message holds no line at all (then it is an ordinary message)."""
         if user_id != self.user_id or not text:
             return None
+        if _OWED_ASK.fullmatch(_question(text)):
+            return OutgoingMessage(text=self.owed_text(user_id))
         request = self._take_request(user_id, text, now)
         if request is not None:
             return request

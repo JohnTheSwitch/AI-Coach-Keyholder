@@ -84,3 +84,6 @@ at most `MAX_MINUTES` (90) a session (`plug_minutes_for`), so a set over 45 line
 
 D240 (live, 2026-12-19): Claude's `lines-next` puts a chosen owed set on Chaster now (`put_next`); a sheet there with no photo yet steps
 aside through `yield_sheet` and comes back in its turn. Used when he has already written a later set by hand.
+
+D241 (live, 2026-12-19): "How many lines do I owe?" (and "what lines do I owe", "my lines", the live typo "hiw", Czech "kolik dlužím řádků") is
+answered by `take` from the records, set by set with where each stands (`owed_text`), before any model; the model had said he owed none.
