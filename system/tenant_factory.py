@@ -372,6 +372,9 @@ class TenantFactory:
         from system.self_report_wiring import opening_reader
         providers = providers + (HeldLockContextProvider(get_latest=source.get_latest, opening=opening_reader(cfg, core)),
                                  ObedienceTodayContextProvider(read=todays_tasks))
+        from conversation_engine.context_providers.lines_owed_provider import LinesOwedContextProvider       # D243: owed lines, read-only
+        from lines.service import get_lines_owed
+        providers = providers + (LinesOwedContextProvider(read=lambda user_id, c=core: get_lines_owed(c, user_id)),)
         # D160: what they told the system about themselves and who gives the tasks (filled once the runtime below exists).
         from conversation_engine.context_providers.wearer_profile_provider import WearerProfileContextProvider
         about: dict = {}

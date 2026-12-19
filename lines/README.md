@@ -87,3 +87,6 @@ aside through `yield_sheet` and comes back in its turn. Used when he has already
 
 D241 (live, 2026-12-19): "How many lines do I owe?" (and "what lines do I owe", "my lines", the live typo "hiw", Czech "kolik dlužím řádků") is
 answered by `take` from the records, set by set with where each stands (`owed_text`), before any model; the model had said he owed none.
+
+D243 (live, 2026-12-19): `get_lines_owed(core, user_id)` (read-only) feeds the conversation's `lines_owed` context, so the model knows
+what he owes and when lines last counted; it had said it kept no count.

@@ -134,6 +134,19 @@ def _render_lock_state(data: object) -> str:
     return f"Lock: {_LOCK_STATUS_PHRASES.get(status, status)}. {data['note']}"
 
 
+def _render_lines_owed(data: object) -> str:
+    """D243: the lines he owes, from the records. The model never says he owes none or that nobody counts them; owed lines and swats are
+    the app's, so it never changes, forgives or adds any."""
+    owed = int(data.get("owed") or 0)
+    last = data.get("last_counted_at")
+    when = f" Lines last counted (typed, a sheet photo sent or verified, a plug or swats set) at {last} UTC." if last else ""
+    if owed <= 0:
+        return f"Lines (from the records): he owes none right now.{when}"
+    sets = "; ".join(f"{s['lines']} x \"{s['sentence']}\"" + (f" ({s['where']})" if s.get("where") else "") for s in data.get("sets") or ())
+    return (f"Lines (from the records): he owes {owed} lines: {sets}.{when} The app counts them: never say he owes none, that you don't "
+            "know or don't keep count; never forgive, change or add lines yourself.")
+
+
 def _render_held_lock(data: object) -> str:
     """Bug fix 2026-11-16: the keyholder's view of the user's own lock (provider-reported by Chaster). D196: an opening for an exemption or a
     hygiene break comes first, because Chaster still shows that lock as locked."""
@@ -394,8 +407,9 @@ _FRAGMENT_RENDERERS = {
     "todays_tasks": _render_todays_tasks,
     "address": _render_address,
     "wearer_profile": _render_wearer_profile,
+    "lines_owed": _render_lines_owed,
 }
-_FRAGMENT_ORDER = ("contract", "lock_state", "held_lock", "wearer_profile", "active_task", "todays_tasks", "release", "detector_questions", "coach", "address")
+_FRAGMENT_ORDER = ("contract", "lock_state", "held_lock", "wearer_profile", "active_task", "todays_tasks", "lines_owed", "release", "detector_questions", "coach", "address")
 
 
 def _build_domain_context_section(snapshot: ResponseContextSnapshot) -> str:

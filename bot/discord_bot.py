@@ -1029,6 +1029,10 @@ def main() -> None:
         from conversation_engine.context_providers.held_lock_provider import HeldLockContextProvider
         from system.self_report_wiring import opening_reader
         context_providers = context_providers + (HeldLockContextProvider(get_latest=wiring.held_lock, opening=opening_reader(config, core)),)
+    # D243 (live, 2026-12-19: "I don't keep a count of your lines here"): the lines he owes, read-only, so the model never denies them.
+    from conversation_engine.context_providers.lines_owed_provider import LinesOwedContextProvider
+    from lines.service import get_lines_owed
+    context_providers = context_providers + (LinesOwedContextProvider(read=lambda user_id, c=core: get_lines_owed(c, user_id)),)
     coaching, conditioning, memory_provider, memory_sink = coaching_memory_parts(config, config.db_path, core, coach=config.enable_coach)
     if memory_provider is not None:
         context_providers = context_providers + (memory_provider,)

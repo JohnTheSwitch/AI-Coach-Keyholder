@@ -42,7 +42,7 @@ from infrastructure.pass_errors import log_pass_failure
 
 logger = logging.getLogger("ai_coach_keyholder.lines")
 
-__all__ = ["LineService", "PaperPort", "RELEASE_GROUP", "RELEASE_SENTENCE", "RELEASE_LINES", "LINES_WARNING", "LINES_WINDOW", "SENTENCES", "sentence_for", "normalize", "FALLBACK_AFTER"]
+__all__ = ["LineService", "PaperPort", "get_lines_owed", "RELEASE_GROUP", "RELEASE_SENTENCE", "RELEASE_LINES", "LINES_WARNING", "LINES_WINDOW", "SENTENCES", "sentence_for", "normalize", "FALLBACK_AFTER"]
 
 LINES_WARNING = 20              # owner, 2026-11-14
 LINES_WINDOW = 40               # owner, 2026-11-14
@@ -141,6 +141,18 @@ def _where(row: dict) -> str:
     if row.get("task_id"):
         return " (photo in, being reviewed)" if row.get("review_status") else " (in Chaster now)"
     return ""
+
+
+def get_lines_owed(core: CoreDatabase, user_id: str) -> dict | None:
+    """Read-only (D243, for the conversation's context): his open sets, where each stands, and when lines last counted. None: no lines ever."""
+    with core.transaction() as tx:
+        rows = [dict(r) for r in tx.fetch_all("SELECT * FROM line_assignments WHERE user_id = ? AND status = 'open' ORDER BY created_at, rowid",
+                                              (user_id,))]
+        last = tx.fetch_one("SELECT MAX(progress_at) AS at FROM line_assignments WHERE user_id = ?", (user_id,))
+    owed = [r for r in rows if (r["rule_group_id"] or "") != RELEASE_GROUP]
+    return {"owed": sum(int(r["required"]) - int(r["done"]) for r in owed),
+            "sets": [{"lines": int(r["required"]) - int(r["done"]), "sentence": r["sentence"], "where": _where(r).strip(" ()")} for r in owed],
+            "last_counted_at": last["at"] if last is not None else None}
 
 
 def swats_for(lines: int) -> int:
