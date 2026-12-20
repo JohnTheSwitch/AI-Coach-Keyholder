@@ -242,7 +242,9 @@ class EffectsRecord:
                 tx.execute("UPDATE effect_lines SET told_at = ? WHERE cause_key = ? AND told_at IS NULL", (_iso(now), c["cause_key"]))
                 if cause is None or not new:
                     continue
-                enqueue_in_transaction(tx, user_id=self.user_id, kind="effects", dedupe_key=f"effects:{c['cause_key']}:{c['last']}",
+                small = c["cause_key"].startswith("trust:")          # D250: a Trust area rising for a reason waits for the evening summary
+                enqueue_in_transaction(tx, user_id=self.user_id, kind="effects_small" if small else "effects",
+                                       dedupe_key=f"effects:{c['cause_key']}:{c['last']}",
                                        text=self._line(cause, new), now=now)
                 write_event(tx, DomainEvent(event_type="effects.told", source_module="effects", occurred_at=now,
                                             payload={"cause_key": c["cause_key"], "effects": len(new)}))

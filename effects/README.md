@@ -11,6 +11,7 @@ rewards -> chosen punishments -> ratchet -> training-only mode).
 - One DM per cause once its effects have settled (2 minutes): `**Orgasm while caged confirmed** -> Warning . +20 lines . Routine Trust
   falling`. Kind `effects` ("What it led to").
 - Trust only as a direction, never a number; token changes named unasked (owner's "yes to all 4", 2026-12-20). Never the release hour.
+- Small effect lines (a Trust area rising for a reason, kind `effects_small`) wait for the evening summary (D250).
 - Read API `get_effects_between(core, user_id, start, end)` for the evening summary and the weekly chart (next steps).
 - Owner only: other wearers didn't approve Trust directions or token lines.
 - 30-day replay before going live (20 Nov - 19 Dec): 64 lines, about 2 a day.

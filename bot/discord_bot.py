@@ -229,6 +229,7 @@ class CoachKeyholderBot(discord.Client):
         self.sleep_photo_loop = None             # health_data.sleep_photo.SleepPhoto.loop: the morning Sleep Score question (owner, 2026-12-03)
         self.duolingo_loop = None                # learning.duolingo.DuolingoStreak.loop: the 20:00 reminder (D148)
         self.milestones_loop = None              # milestones.service.Milestones.loop: milestone cards (D116, owner 2026-12-05)
+        self.evening_summary_loop = None         # D250: evening_summary.service.EveningSummary.loop: the 21:00 summary
         self.effects_loop = None                 # D249: effects.service.EffectsRecord.loop: one effect line per cause
         self.gaming_loop = None                  # D248: gaming.service.GamingMode.loop: gaming mode's question and its end
         self.keyholder_activity_loop = None      # system.keyholder_activity.KeyholderActivityWatch.loop (D120, owner 2026-12-05)
@@ -324,6 +325,8 @@ class CoachKeyholderBot(discord.Client):
             self._duolingo_task = asyncio.create_task(self.duolingo_loop, name="duolingo")
         if self.milestones_loop is not None:
             self._milestones_task = asyncio.create_task(self.milestones_loop, name="milestones")
+        if self.evening_summary_loop is not None:
+            self._evening_summary_task = asyncio.create_task(self.evening_summary_loop, name="evening-summary")
         if self.effects_loop is not None:
             self._effects_task = asyncio.create_task(self.effects_loop, name="effects")
         if self.gaming_loop is not None:
@@ -1865,6 +1868,28 @@ def main() -> None:
             bot.extra_consumers["effects"] = effects_record.consumers()
             bot.effects_loop = effects_record.loop(now=clock.now)
             logger.info("Effect lines are active (one line per cause: what a choice led to).")
+            # D250 (owner, 2026-12-20, idea 15): one summary at 21:00; routine notices without a deadline or button wait for it.
+            try:
+                from effects.service import get_effects_between
+                from evening_summary.service import EveningSummary, fold_until
+                from exemptions.service import get_opening_for_context
+                from notifications.queue import set_deferral
+                from obedience.service import get_obedience_today
+                from training.service import get_planned_sessions
+                _ez = ZoneInfo(config.app_timezone)
+                _hhmm = lambda dt, z=_ez: dt.astimezone(z).strftime("%H:%M")
+                summary = EveningSummary(
+                    core, user_id=notice_user, zone=_ez, clock_text=_hhmm,
+                    effects=lambda a, b: get_effects_between(core, notice_user, a, b),
+                    lines_owed=lambda: get_lines_owed(core, notice_user),
+                    today_tasks=lambda d: get_obedience_today(core, notice_user, d, clock=_hhmm),
+                    opening=lambda now: get_opening_for_context(core, notice_user, now, _hhmm),
+                    planned=lambda d: get_planned_sessions(core, notice_user, d, d).get(d))
+                set_deferral(fold_until(_ez, user_id=notice_user))
+                bot.evening_summary_loop = summary.loop(now=clock.now)
+                logger.info("The evening summary is active (21:00; routine notices without a deadline wait for it).")
+            except Exception:
+                logger.exception("The evening summary could not be set up; NOT active.")
         if notice_user == config.owner_user_id:
             line_service.grow_on = True          # D221 (Claude, 2026-12-17 mandate): his owed lines grow on a day with none written
             # D238 (owner, 2026-12-18): "Plug instead" runs his Deep Diver through the obedience module's one toy session slot.

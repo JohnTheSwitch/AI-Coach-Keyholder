@@ -23,7 +23,7 @@ from infrastructure.database import Database as CoreDatabase
 from infrastructure.database import Transaction, apply_transition
 from infrastructure.time_format import iso as _iso
 
-__all__ = ["drop_lead_while_waiting", "Notification", "NotificationQueue", "DeliveryResult", "enqueue_in_transaction", "get_waiting_keys", "get_held_keys", "RETRY_DELAYS", "MAX_ATTEMPTS", "STALE_CLAIM"]
+__all__ = ["drop_lead_while_waiting", "Notification", "NotificationQueue", "DeliveryResult", "enqueue_in_transaction", "get_waiting_keys", "get_held_keys", "set_deferral", "take_folded_in_transaction", "RETRY_DELAYS", "MAX_ATTEMPTS", "STALE_CLAIM"]
 
 # Rising delays, then once an hour: a long outage is ridden out, and a dead channel stops after about a day.
 RETRY_DELAYS = (timedelta(minutes=1), timedelta(minutes=2), timedelta(minutes=5), timedelta(minutes=15), timedelta(minutes=30))
@@ -83,14 +83,43 @@ def get_held_keys(tx: Transaction, prefix: str) -> set[str]:
                                                   "AND held_since IS NOT NULL AND dedupe_key LIKE ?", (prefix.replace("%", "") + "%",))}
 
 
+# D250 (owner, 2026-12-20, idea 15: one evening summary instead of many DMs): `(user_id, kind, now) -> datetime | None`, when a routine notice
+# (no buttons, not immediate) of a kind the evening summary gathers may go out; set once by the wiring. The summary takes it in first
+# (`take_folded_in_transaction`); if the summary did not run, it simply goes out then.
+_DEFERRAL: list = []
+
+
+def set_deferral(defer) -> None:
+    _DEFERRAL[:] = [defer] if defer is not None else []
+
+
+def _deferred(user_id: str, kind: str, now: datetime) -> datetime | None:
+    try:
+        return _DEFERRAL[0](user_id, kind, now) if _DEFERRAL else None
+    except Exception:
+        return None                                   # a failing rule never holds a notice back
+
+
+def take_folded_in_transaction(tx: Transaction, *, user_id: str, kinds: frozenset[str], now: datetime) -> list[str]:
+    """D250: the texts of this user's routine notices of `kinds` still waiting (never tried), oldest first; they are taken off the queue
+    because the evening summary carries them."""
+    marks = ",".join("?" * len(kinds))
+    rows = tx.fetch_all(f"SELECT id, text FROM notifications WHERE user_id = ? AND status = 'pending' AND attempts = 0 AND immediate = 0 "
+                        f"AND actions_json IS NULL AND kind IN ({marks}) ORDER BY created_at, rowid", (user_id, *sorted(kinds)))
+    for r in rows:
+        tx.execute("DELETE FROM notifications WHERE id = ?", (r["id"],))
+    return [r["text"] for r in rows]
+
+
 def enqueue_in_transaction(tx: Transaction, *, user_id: str, kind: str, dedupe_key: str, text: str, now: datetime, embed: EmbedSpec | None = None,
                            actions: tuple[ActionSpec, ...] = (), immediate: bool = False) -> bool:
     """True when a new row was written, False when `dedupe_key` was already queued. `immediate` skips quiet hours: only for what the user is waiting for."""
+    due = (_deferred(user_id, kind, now) if not immediate and not actions and embed is None else None) or now
     cursor = tx.execute(
         "INSERT OR IGNORE INTO notifications (id, user_id, kind, dedupe_key, text, embed_json, actions_json, immediate, status, next_attempt_at, created_at) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
         (str(uuid4()), user_id, kind, dedupe_key, text[:MAX_TEXT], _encode_embed(embed),
-         json.dumps([asdict(a) for a in actions]) if actions else None, 1 if immediate else 0, _iso(now), _iso(now)))
+         json.dumps([asdict(a) for a in actions]) if actions else None, 1 if immediate else 0, _iso(max(due, now)), _iso(now)))
     return cursor.rowcount == 1
 
 

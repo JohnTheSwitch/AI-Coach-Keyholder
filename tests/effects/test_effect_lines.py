@@ -30,7 +30,7 @@ def feed(core, rec, event_type, payload, at=T0, eid=None):
 
 def told(core) -> list[str]:
     with core.transaction() as tx:
-        return [r["text"] for r in tx.fetch_all("SELECT text FROM notifications WHERE kind = 'effects' ORDER BY created_at, text")]
+        return [r["text"] for r in tx.fetch_all("SELECT text FROM notifications WHERE kind IN ('effects', 'effects_small') ORDER BY created_at, text")]
 
 
 def test_an_incident_and_everything_it_led_to_come_in_one_line(fx) -> None:

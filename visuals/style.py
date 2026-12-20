@@ -82,7 +82,9 @@ KIND_STYLE: dict[str, Style] = {
     "proof_check": Style("lilac", "\U0001F4F7", "Spot check"),
     "sleep_photo": Style("lilac", "\U0001F634", "Sleep Score"),
     "milestone": Style("gold", "\U0001F3C5", "Milestone"),          # D116 (owner, 2026-12-05)
-    "effects": Style("lilac", "\u2696\ufe0f", "What it led to"),      # D249 (owner, 2026-12-20, policy 2): a choice and its effects
+    "effects": Style("lilac", "\u2696\ufe0f", "What it led to"),
+    "effects_small": Style("lilac", "\u2696\ufe0f", "What it led to"),
+    "evening_summary": Style("lilac", "\U0001F319", "Your day"),      # D250 (owner, 2026-12-20, idea 15)      # D249 (owner, 2026-12-20, policy 2): a choice and its effects
     "peer_review": Style("lilac", "\U0001F465", "Photo review"),
 }
 
