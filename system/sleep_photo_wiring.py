@@ -8,6 +8,7 @@ from typing import Callable
 
 import requests
 
+from conversation_engine.ollama_adapter import model_paused
 from health_data.sleep_photo import READ_PROMPT, READ_SCHEMA
 
 __all__ = ["SLEEP_PHOTO_MODEL", "ollama_reader"]
@@ -20,6 +21,8 @@ READ_TIMEOUT_SECONDS = 180
 def ollama_reader(host: str, model: str, *, prompt: str = READ_PROMPT, schema: dict = READ_SCHEMA) -> Callable[[bytes], str]:
     """Also the Duolingo streak reader (D148) with its own prompt and schema."""
     def read(image: bytes) -> str:
+        if model_paused():
+            raise RuntimeError("gaming mode: the model is off")           # D248: the reader's own "couldn't read it" applies
         body = {
             "model": model, "stream": False, "think": False, "keep_alive": "2m", "format": schema,
             "options": {"temperature": 0, "seed": 42},

@@ -229,6 +229,7 @@ class CoachKeyholderBot(discord.Client):
         self.sleep_photo_loop = None             # health_data.sleep_photo.SleepPhoto.loop: the morning Sleep Score question (owner, 2026-12-03)
         self.duolingo_loop = None                # learning.duolingo.DuolingoStreak.loop: the 20:00 reminder (D148)
         self.milestones_loop = None              # milestones.service.Milestones.loop: milestone cards (D116, owner 2026-12-05)
+        self.gaming_loop = None                  # D248: gaming.service.GamingMode.loop: gaming mode's question and its end
         self.keyholder_activity_loop = None      # system.keyholder_activity.KeyholderActivityWatch.loop (D120, owner 2026-12-05)
         self._extension_guard_task: asyncio.Task | None = None
         self.dm_actions: dict = {}               # scope -> facade behind bot.action_buttons.DmActionButton
@@ -322,6 +323,8 @@ class CoachKeyholderBot(discord.Client):
             self._duolingo_task = asyncio.create_task(self.duolingo_loop, name="duolingo")
         if self.milestones_loop is not None:
             self._milestones_task = asyncio.create_task(self.milestones_loop, name="milestones")
+        if self.gaming_loop is not None:
+            self._gaming_task = asyncio.create_task(self.gaming_loop, name="gaming")
         if self.keyholder_activity_loop is not None:
             self._keyholder_activity_task = asyncio.create_task(self.keyholder_activity_loop, name="keyholder-activity")
         if self.dm_actions:
@@ -2013,6 +2016,29 @@ def main() -> None:
             logger.info("Keyholder activity watch is active (warns from day 5 without a sign-in to the keyholder account).")
         except Exception:
             logger.exception("The keyholder activity watch could not be set up; NOT active.")
+    # D248 (owner, 2026-12-20): gaming mode. While it runs no request reaches Ollama (the model stays off the GPU); it ends after 2 hours
+    # unless he answers "Still playing?" at 1 h 45, and always at a restart.
+    if config.owner_user_id or notice_user:
+        try:
+            from conversation_engine.ollama_adapter import set_model_paused
+            from gaming.service import GamingMode, recover_gaming_state
+            from system.dm_actions import ObedienceDm as _GamingDm
+            _zone = ZoneInfo(config.app_timezone)
+            recover_gaming_state(core, clock.now())
+
+            def _unload(host=config.ollama_host, model=config.ollama_model) -> None:
+                import requests
+                requests.post(f"{host.rstrip('/')}/api/generate", json={"model": model, "keep_alive": 0}, timeout=(5, 30), allow_redirects=False)
+
+            gaming = GamingMode(core, user_id=notice_user, local_clock=lambda dt, z=_zone: dt.astimezone(z).strftime("%H:%M"), unload=_unload,
+                                on_end=lambda now, a=application_service: a.answer_later_now(now))
+            set_model_paused(lambda g=gaming: g.is_on(clock.now()))
+            application_service.gaming = gaming
+            bot.dm_actions["gaming"] = _GamingDm(gaming, resolve_user=resolve_user, now=clock.now)
+            bot.gaming_loop = gaming.loop(now=clock.now)
+            logger.info("Gaming mode is available (say `gaming`; it ends by itself after 2 hours).")
+        except Exception:
+            logger.exception("Gaming mode could not be set up; NOT active.")
     # Owner, 2026-12-01 ("Make yourself tools to control and correct things ... something like an api"): Claude's queued commands.
     try:
         from system.claude_ops_wiring import build_claude_ops

@@ -30,6 +30,7 @@ from infrastructure.decision_log import model_call
 from conversation_engine.tools import ToolDefinition
 
 __all__ = [
+    "set_model_paused", "model_paused",
     "OllamaConversationModel",
     "DEFAULT_CONNECT_TIMEOUT_SECONDS",
     "DEFAULT_READ_TIMEOUT_SECONDS",
@@ -45,6 +46,21 @@ logger = logging.getLogger("ai_coach_keyholder.conversation_engine")
 DEFAULT_READ_TIMEOUT_SECONDS = 30.0
 # D184 (owner, 2026-12-11: gemma4:26b): Ollama unloads a model after 5 quiet minutes and loading this one takes about 15 seconds, 40 when something else uses the GPU.
 LOADING_READ_TIMEOUT_SECONDS = 120.0
+# D248 (owner, 2026-12-20: gaming mode): while this says so, no request reaches Ollama, so the model is never loaded; the call fails like an
+# unreachable model and the callers' own fallbacks apply (a conversation reply waits in the answer-later queue). Set once by the wiring.
+_MODEL_PAUSED: list = []
+
+
+def set_model_paused(paused) -> None:
+    """`paused() -> bool`, read before every model call. A failing check never pauses the model."""
+    _MODEL_PAUSED[:] = [paused]
+
+
+def model_paused() -> bool:
+    try:
+        return bool(_MODEL_PAUSED and _MODEL_PAUSED[0]())
+    except Exception:
+        return False
 STAYS_LOADED_SECONDS = 240.0
 DEFAULT_MAX_RESPONSE_BODY_BYTES = 1_000_000
 STRUCTURED_OVERHEAD_CHARACTERS = 2000   # JSON keys + the two side notes (300 + 500) + escaping
@@ -262,6 +278,8 @@ class OllamaConversationModel:
     def _post_chat(self, *, request: ModelGenerationRequest, tools: tuple[ToolDefinition, ...],
                    response_format: dict | None = None) -> dict:
         """Every exchange goes to logs/model.log (owner, 2026-11-10): what the model was given and what it answered, so anyone can see why."""
+        if model_paused():
+            raise LLMGenerationError("model_paused")                  # D248: gaming mode; nothing is sent, nothing is logged as a model call
         started, payload, error = time.monotonic(), None, None
         try:
             payload = self._post_chat_once(request=request, tools=tools, response_format=response_format)

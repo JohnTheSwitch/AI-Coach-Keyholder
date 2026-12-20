@@ -43,6 +43,7 @@ from advanced_mode.repository import AdvancedMode, AdvancedModeAdministration
 from application.models import ActionSpec, EmbedField, EmbedSpec, IncomingMessage, OutgoingMessage, more_follows
 from application.onboarding_service import OnboardingService
 from application.router import CommandRouter, RequestContext
+from conversation_engine.ollama_adapter import model_paused
 from conversation_engine.engine import ConversationEngine
 from conversation_engine.fallback import FallbackReason, render_fallback
 from conversation_engine.models import ResponseCategory, UnknownIdentityError
@@ -239,6 +240,7 @@ class ApplicationService:
         self.weekly_review = None
         # Brat taming B2 (owner, 2026-11-14): lines.service.LineService; a DM holding the owed sentence is counted before any model.
         self.lines = None
+        self.gaming = None                       # D248: gaming.service.GamingMode, the owner's "gaming" / "gaming off"
         self.respect = None             # D186: protocol.respect.RespectRule.before_model, right before the conversation (owner only)
         self.sleep_photo = None         # health_data.sleep_photo.SleepPhoto (owner, 2026-12-03): a Sleep Score screenshot in a DM
         self.duolingo = None            # learning.duolingo.DuolingoStreak (D148, owner 2026-12-08): a Duolingo streak screenshot
@@ -621,6 +623,15 @@ class ApplicationService:
                 if logged is not None:
                     return logged
 
+            if self.gaming is not None:
+                try:
+                    gaming_reply = self.gaming.command(user.id, incoming.text, incoming.received_at)
+                except Exception:
+                    logger.exception("A gaming-mode command failed; the message is handled normally.")
+                    gaming_reply = None
+                if gaming_reply is not None:
+                    return gaming_reply
+
             if self.lines is not None:
                 try:
                     lines_reply = self.lines.take(user.id, incoming.text, incoming.received_at)
@@ -779,8 +790,9 @@ class ApplicationService:
                 # "missing required context" situation, not a bug crash.
                 return OutgoingMessage(text=render_fallback(FallbackReason.MISSING_REQUIRED_CONTEXT).text)
             unavailable = render_fallback(FallbackReason.GENERATION_UNAVAILABLE).text
-            if getattr(self, "answer_later", False) and response.text == unavailable:
-                response = self._conversation_engine.generate_response(                 # D205: once more; a model that was loading may be there now
+            paused = model_paused()                                      # D248: gaming mode; the owner's replies wait too
+            if (paused or getattr(self, "answer_later", False)) and response.text == unavailable:
+                response = response if paused else self._conversation_engine.generate_response(                 # D205: once more; a model that was loading may be there now
                     subject_key=user.id, current_user_message=incoming.text, language="en", identity_id=preferences.identity_id,
                     now=incoming.received_at, **context_kwargs)
                 if response.text == unavailable:
