@@ -193,6 +193,9 @@ lock that isn't his: an invited person needs to accept, a wearer needs the pairi
   of a line, a zone or a country only when it is understood for certain. The rest of the message goes on to be answered: it may hold a health need.
 - **Settings dropped before** (`system/wearer_settings.py`): while nothing of theirs is set yet, the build of their runtime looks for settings in
   their own stored messages of the last 7 days, saves them once and tells them what was saved and what was not understood.
+  Hard limits are recovered on their own (D259, live 2026-12-20): while no hard limit is saved, every `limits hard` line of theirs from those
+  7 days is added, none replacing another, even when other settings were saved. A numbered answer (`1. Limits hard ...` then `2. ...`) is read
+  too, and the next numbered line ends the limit.
 - **The next step** (`system/wearer_next_steps.py`): what is still open (time zone, holidays, hard limits, kinks, gear, the lock) is listed at the
   end of onboarding and when they ask what is next. With nothing open the conversation answers.
 - **A stop asked for by their own message** (`tenant_loops.stop_tenant`): a new time zone or `leave confirm` over Chaster stops the runtime from

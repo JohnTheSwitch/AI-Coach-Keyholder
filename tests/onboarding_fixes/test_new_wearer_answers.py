@@ -76,3 +76,32 @@ def test_an_earlier_kinks_line_fills_a_new_area(tmp_path) -> None:
     with core.transaction() as tx:
         [text] = [r["text"] for r in tx.fetch_all("SELECT text FROM notifications")]
     assert "gagging (love)" in text
+
+
+def test_a_numbered_answer_saves_the_limit_and_leaves_the_next_item() -> None:
+    found, rest = split_settings("1. Limits hard rooftops\n2. Rope, cuffs, a blindfold")
+    assert [(f.kind, f.value) for f in found] == [("limits", "limits hard rooftops")] and rest == "Rope, cuffs, a blindfold"
+    found, _ = split_settings("limits hard no marks\nnothing in public")
+    assert found[0].value == "limits hard no marks\nnothing in public"
+
+
+def test_dropped_hard_limits_are_recovered_even_when_kinks_were_saved(tmp_path) -> None:
+    from datetime import datetime, timedelta, timezone
+    from custom_tasks.service import CustomTasks
+    from infrastructure.database import Database as CoreDatabase
+    from system.wearer_locale import WearerLocaleStore
+    from system.wearer_settings import recover_dropped
+    from tests.migrated import apply_all_migrations
+    core = CoreDatabase(tmp_path / "h.db")
+    apply_all_migrations(core)
+    now = datetime(2026, 12, 20, 19, tzinfo=timezone.utc)
+    WearerLocaleStore(core).set_timezone("Europe/Berlin", now=now - timedelta(hours=5))
+    with core.transaction() as tx:
+        for n, text in enumerate(("Limitz hard are rooftops", "how are you", "1. Limits hard the office\n2. Rope, cuffs")):
+            tx.execute("INSERT INTO conversation_messages (id, created_at, role, content) VALUES (?, ?, 'user', ?)",
+                       (f"m{n}", (now - timedelta(hours=3 - n)).isoformat(), text))
+    said = recover_dropped(core, "w1", now)
+    hard = CustomTasks(core, user_id="w1").limits()["hard"]
+    assert "rooftops" in hard and "the office" in hard and "Rope" not in hard
+    assert "rooftops" in said and "the office" in said
+    assert recover_dropped(core, "w1", now + timedelta(minutes=1)) is None

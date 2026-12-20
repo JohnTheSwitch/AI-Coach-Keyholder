@@ -33,7 +33,9 @@ _NOT_PLACES = frozenset({"victoria", "sophia", "luna", "iris", "scarlett"})
 _CONTINENT = re.compile(r"^(?:in\s+)?(?:europe|eu|central\s+europe|european\s+time)$", re.IGNORECASE)
 
 _KIND = r"(?:my\s+)?time\s*zone|(?:my\s+)?(?:public\s+|bank\s+)?holidays?|kinks?\s+(?:loves?|likes?|maybe|limits?|no)\b|limit(?:s|is|z|ts)?\s+(?:hard|soft|likes?)\b"
-_START = re.compile(rf"(?im)(?:^|(?<=[.!?])[ \t]+)[ \t`'\"*-]*(?P<kind>{_KIND})[ \t]*(?:is\b|are\b|:|=)?[ \t]*")
+_START = re.compile(rf"(?im)(?:^|(?<=[.!?])[ \t]+)[ \t`'\"*-]*(?:\d{{1,2}}[.)][ \t]*)?(?P<kind>{_KIND})[ \t]*(?:is\b|are\b|:|=)?[ \t]*")
+# Live, 2026-12-20: a wearer answered the numbered next steps as "1. Limits hard <a place>\n2. <their gear>". A new numbered line ends a limit.
+_NUMBERED_LINE = re.compile(r"\n[ \t]*\d{1,2}[.)][ \t]")
 _VALUE_END = re.compile(r"[.!?]*(?:\n|$)|[.!?]+(?=[ \t])")
 
 # Plain words for a zone, checked in this order; only names that keep daylight saving (or places that have none).
@@ -117,7 +119,9 @@ def split_settings(text: str) -> tuple[list[Setting], str]:
             if not at_line_start or not value:
                 continue
             if word.startswith("limit"):                          # free text: everything up to the next setting, as `limits hard` always did
-                end, value = limit, text[m.end():limit].strip()
+                item = _NUMBERED_LINE.search(text, m.end(), limit)
+                end = item.start() if item is not None else limit
+                value = text[m.end():end].strip()
             if word.startswith("limit"):                          # live, 2026-12-20: "Limitis hard are Public"
                 word = "limits " + word.split(" ", 1)[1]
             found.append(Setting("kinks" if word.startswith("kink") else "limits", f"{word} {value}".strip("`")))
@@ -137,7 +141,7 @@ def split_settings(text: str) -> tuple[list[Setting], str]:
         rest.append(text[at:a])
         at = b
     rest.append(text[at:])
-    left = "\n".join(line for line in (p.strip(" \t`\n") for p in rest) if re.search(r"\w", line))
+    left = "\n".join(re.sub(r"^\d{1,2}[.)][ \t]+", "", line) for line in (p.strip(" \t`\n") for p in rest) if re.search(r"\w", line))
     return found, left
 
 

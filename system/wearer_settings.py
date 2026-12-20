@@ -59,7 +59,8 @@ def recover_dropped(core: CoreDatabase, user_id: str, now: datetime) -> str | No
         kinks.keep_limit = custom.add_hard_limit
         locale = WearerLocaleStore(core).get()
         if locale != WearerLocale() or kinks.levels() or any(custom.limits().values()):
-            return _recover_bare_timezone(core, user_id, locale, now)
+            said = [t for t in (_recover_hard_limits(core, user_id, custom, now), _recover_bare_timezone(core, user_id, locale, now)) if t]
+            return "\n\n".join(said) or None
         found = [s for _at, text in Database(core.db_path, core=core).get_user_messages_between(now - LOOK_BACK, now) for s in split_settings(text)[0]]
         if not found:
             return None
@@ -71,6 +72,22 @@ def recover_dropped(core: CoreDatabase, user_id: str, now: datetime) -> str | No
     except Exception:
         logger.exception("The wearer's earlier settings could not be recovered; they can send them again.")
         return None
+
+
+def _recover_hard_limits(core: CoreDatabase, user_id: str, custom, now: datetime) -> str | None:
+    """Live, 2026-12-20: a new wearer's hard limits (a typo'd `limits hard` line, then a numbered "1. Limits hard ...") were dropped, and their kinks were
+    saved, so the recovery above didn't run. With no hard limit saved yet, every hard limit they wrote in LOOK_BACK is added, none replacing
+    another. A limit someone believes is known must be known."""
+    if custom.limits().get("hard"):
+        return None
+    from database.database import Database
+    found = [s.value.split(" ", 2)[2] for _at, text in Database(core.db_path, core=core).get_user_messages_between(now - LOOK_BACK, now)
+             for s in split_settings(text)[0] if s.kind == "limits" and s.value.lower().startswith("limits hard ") and len(s.value.split(" ", 2)) == 3]
+    saved = [words for words in found if custom.add_hard_limit(words, now)]
+    if not saved:
+        return None
+    decision("settings", "Hard limits the wearer had sent before were recovered from their own messages.", limits=len(saved))
+    return "Your hard limits are saved now, you don't have to send them again: " + "; ".join(" ".join(w.split()) for w in saved) + ". `limits` shows them."
 
 
 def _recover_bare_timezone(core: CoreDatabase, user_id: str, locale: WearerLocale, now: datetime) -> str | None:
