@@ -120,8 +120,19 @@ class EffectsRecord:
             "daily_evaluation.completed": self._day,
             "punishments.chosen": self._chosen,                                   # D253
             "ratchet.week_decided": self._ratchet,                                # D254
+            "training_only.ended": self._training_only,                           # D255
             "punishments.toy_free_day": lambda tx, e: self._on_incident(tx, e, f"no toy sessions on {_short_day(e.payload.get('local_date'))}"),
         }
+
+    def _training_only(self, tx: Transaction, event) -> None:
+        """D255: what the unlocked stretch did."""
+        p = event.payload
+        key = f"training_only:{p.get('period_id')}"
+        given, verified = int(p.get("sessions") or 0), int(p.get("verified") or 0)
+        self._add(tx, event, cause_key=key, cause="Training only (unlocked)")
+        self._add(tx, event, cause_key=key, effect=f"{verified} of {given} sessions done" if given else "no session was due")
+        if p.get("window_frozen"):
+            self._add(tx, _Sub(event, "window"), cause_key=key, effect="the penalty window waited and runs again now")
 
     def _ratchet(self, tx: Transaction, event) -> None:
         """D254: the week and what it did to the ratchet."""

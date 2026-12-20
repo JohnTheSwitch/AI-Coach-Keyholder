@@ -132,8 +132,8 @@ class Ratchet:
         for day, o in found.items():
             if str(o["catalog_key"]).startswith("training:short:") or o["status"] == "passed":
                 continue
-            if o["status"] == "cancelled" and o.get("outcome") in _EXCUSED:
-                continue
+            if (o["status"] == "cancelled" and o.get("outcome") in _EXCUSED) or o.get("outcome") == "missed_unlocked":
+                continue                                              # D255: missed while unlocked costs nothing
             made = makeups.get(day)
             if made is not None and lo.isoformat() <= made <= hi.isoformat():
                 ok = ok and (found.get(made) or {}).get("status") == "passed"      # made up the same week: the make-up decides

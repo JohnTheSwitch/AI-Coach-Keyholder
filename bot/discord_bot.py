@@ -229,6 +229,7 @@ class CoachKeyholderBot(discord.Client):
         self.sleep_photo_loop = None             # health_data.sleep_photo.SleepPhoto.loop: the morning Sleep Score question (owner, 2026-12-03)
         self.duolingo_loop = None                # learning.duolingo.DuolingoStreak.loop: the 20:00 reminder (D148)
         self.milestones_loop = None              # milestones.service.Milestones.loop: milestone cards (D116, owner 2026-12-05)
+        self.training_only_loop = None           # D255: training_only.service.TrainingOnly.loop
         self.ratchet_loop = None                 # D254: ratchet.service.Ratchet.loop: decides each week
         self.punishments_loop = None             # D253: punishments.service.Punishments.loop: plans a chosen posture
         self.tease_rewards_loop = None           # D252: tease_rewards.service.TeaseRewards.loop: workouts earn tease sessions
@@ -328,6 +329,8 @@ class CoachKeyholderBot(discord.Client):
             self._duolingo_task = asyncio.create_task(self.duolingo_loop, name="duolingo")
         if self.milestones_loop is not None:
             self._milestones_task = asyncio.create_task(self.milestones_loop, name="milestones")
+        if self.training_only_loop is not None:
+            self._training_only_task = asyncio.create_task(self.training_only_loop, name="training_only")
         if self.ratchet_loop is not None:
             self._ratchet_task = asyncio.create_task(self.ratchet_loop, name="ratchet")
         if self.punishments_loop is not None:
@@ -1962,6 +1965,41 @@ def main() -> None:
                 logger.info("The ratchet is active (weeks from Monday 21 Dec; step %s of 8 now).", _level())
             except Exception:
                 logger.exception("The ratchet could not be set up; NOT active.")
+            # D255 (owner, 2026-12-20, idea 11): while he is unlocked only the training keeps going.
+            training_only = None
+            if obedience is not None:
+                try:
+                    from datetime import datetime as _dt5
+                    from features.service import get_feature_on as _fon5
+                    from obedience.service import get_training_outcomes as _out5
+                    from penalty_engine.models import FreezeReason as _FR
+                    from training_only.service import TrainingOnly
+                    _pen5, _z5 = make_penalty_engine(core), ZoneInfo(config.app_timezone)
+
+                    def _freeze5(now, pen=_pen5):
+                        window = pen.get_active_or_frozen_penalty_window()
+                        if window is None:
+                            return None
+                        pen.freeze(window.id, _FR.TRAINING_ONLY, now=now)
+                        return window.id
+
+                    def _sessions5(start, end, z=_z5):
+                        lo = _dt5.fromisoformat(start).astimezone(z).date().isoformat()
+                        hi = _dt5.fromisoformat(end).astimezone(z).date().isoformat()
+                        got = [o for o in _out5(core, notice_user, lo, hi).values() if not str(o["catalog_key"]).startswith("training:short:")
+                               and o["status"] in ("passed", "skipped", "failed")]
+                        return len(got), sum(1 for o in got if o["status"] == "passed")
+
+                    training_only = TrainingOnly(core, user_id=notice_user, unlocked=lambda now: wiring.known_unlocked(now),
+                                                 enabled=lambda: _fon5(core, notice_user, "training_only"), freeze=_freeze5,
+                                                 resume=lambda wid, now, pen=_pen5: pen.resume(wid, _FR.TRAINING_ONLY, now=now),
+                                                 sessions_between=_sessions5)
+                    obedience.unlocked_training = training_only.running
+                    bot.training_only_loop = training_only.loop(now=clock.now)
+                    logger.info("Training-only mode is active (it starts by itself while he is unlocked).")
+                except Exception:
+                    training_only = None
+                    logger.exception("Training-only mode could not be set up; NOT active.")
             # D252 (owner, 2026-12-20, idea 4 as a trial he can switch off): a verified workout earns a tease session (20 min, short 10).
             if obedience is not None and getattr(obedience, "toy", None) is not None:
                 try:
@@ -1975,7 +2013,8 @@ def main() -> None:
                         today=obedience._ports.today, toy=obedience.toy,
                         level=(obedience.toy_levels.level if getattr(obedience, "toy_levels", None) is not None else (lambda: 0.5)),
                         on=lambda: get_feature_on(core, notice_user, _TEASE), clock=clock.now,
-                        blocked=(punish.blocked if punish is not None else (lambda now: False)),
+                        blocked=lambda now, p=punish, t=training_only: ((p is not None and p.blocked(now))
+                                                                         or (t is not None and t.running(now))),   # D255: no tease while unlocked
                         local_clock=lambda dt, z=_tz: dt.astimezone(z).strftime("%a %H:%M"))
                     tease.recover(clock.now())
                     bot.tease_rewards = tease

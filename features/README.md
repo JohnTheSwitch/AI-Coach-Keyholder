@@ -20,6 +20,7 @@ Everything is on unless the wearer switched it off (no row = on, so nothing chan
 | `duolingo` | duolingo | no Duolingo screenshots counted, no 20:00 reminder (D148, D150); off at the start for another wearer |
 | `sleep_score` | sleep score | no morning Sleep Score question, screenshots not read (D141, D151); off at the start for another wearer |
 | `tease_rewards` | tease rewards | no tease sessions earned by workouts (D252 trial) |
+| `training_only` | training only | no training-only mode while unlocked (D255) |
 | `chosen_punishments` | chosen punishments | plain lines for every Warning again (D253 trial) |
 | `release_relock` | release relock | no 2-hour release window, so no consequence for relocking later after a token release |
 

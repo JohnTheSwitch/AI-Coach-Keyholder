@@ -42,6 +42,7 @@ class FreezeReason(StrEnum):
     TEMPORARY_WEAR_EXEMPTION = "temporary_wear_exemption"
     EMERGENCY_OVERRIDE = "emergency_override"
     PARTNERED_INTIMACY_AUTHORIZATION = "partnered_intimacy_authorization"
+    TRAINING_ONLY = "training_only"          # D255 (owner, 2026-12-20, idea 11): the window waits while he is unlocked
 
 
 class FreezeEndReason(StrEnum):

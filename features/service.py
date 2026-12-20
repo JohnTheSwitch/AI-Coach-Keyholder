@@ -46,6 +46,7 @@ FEATURES: dict[str, tuple[str, str]] = {
     "duolingo": ("duolingo", "a Duolingo streak screenshot each day: +0.05 toward the next token, a reminder at 20:00"),
     "chats": ("chats", "a short message from me once a day in your free time, about something you told me"),
     "tease_rewards": ("tease rewards", "a tease session for each verified workout (trial)"),
+    "training_only": ("training only", "while you're unlocked, only the training plan keeps going"),
     "chosen_punishments": ("chosen punishments", "the bot picks lines, kneeling or corner time (trial)"),
     "release_relock": ("release relock", "the 2-hour window to relock after a token release"),
 }

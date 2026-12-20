@@ -963,6 +963,9 @@ class ObedienceTasks:
         # and is mandatory. Set by the wiring.
         self.ratchet_level = lambda: 0
         self.screenshots = False          # D199: a screenshot of his workout app counts for a training session (set by the wiring for the owner)
+        # D255 (owner, 2026-12-20, idea 11): `(now) -> bool`, training-only mode is running (he is unlocked). Sessions then come here in a DM,
+        # a screenshot of his workout app verifies them, and a missed one costs nothing. Set by the wiring.
+        self.unlocked_training: Callable[[datetime], bool] = lambda now: False
 
     # ------------------------------------------------------------------ plan and start
 
@@ -975,6 +978,16 @@ class ObedienceTasks:
             self._plan(now, training_only=True)
             self._start_due(now, training_only=True)
             self.poll(now)                         # owner, 2026-11-15: a training session needs no cage, so its proof is still read
+            return
+        if self._unlocked_training(now):
+            if self._ports.training_tick is not None and self._ports.feature_on("workouts"):
+                try:
+                    self._ports.training_tick(now)
+                except Exception:
+                    log_pass_failure(logger, "The training plan's pass failed; tasks go on.")
+            self._plan(now, training_only=True)
+            self._start_due(now, training_only=True)
+            self.poll(now)
             return
         if self._ports.training_tick is not None and self._ports.feature_on("workouts"):
             try:
@@ -1553,6 +1566,8 @@ class ObedienceTasks:
             # daily task (a training make-up) waited behind an unwritten sheet until it would have been skipped, so undone lines quietly
             # cancelled a mandatory task. Every daily task goes ahead of a sheet with no photo yet.
             current = None
+        if lock_id is None and row.get("details") and str(row["catalog_key"]).startswith("training:") and self._unlocked_training(now):
+            return self._give_unlocked(row, now)
         if lock_id is None or self._ports.halted() or self._ports.slot_taken() or current is not None:
             if lock_id is not None and not self._ports.halted():
                 # Live, 2026-11-30: a board task he started waited silently (2026-12-01: any daily task). Chaster holds one task at a time.
@@ -1651,6 +1666,37 @@ class ObedienceTasks:
 
         if apply_transition(self._core, write=write):
             decision("obedience", "Today's obedience task was assigned in Chaster.", task=key, mode=mode, deadline=_iso(deadline))
+            return True
+        return False
+
+    def _unlocked_training(self, now: datetime) -> bool:
+        try:
+            return bool(self.unlocked_training(now))
+        except Exception:
+            log_fallback(logger, "Whether training-only mode runs could not be read; it is taken as not running.")
+            return False
+
+    def _give_unlocked(self, row: dict, now: datetime) -> bool:
+        """D255: today's session in a DM while he is unlocked (no lock, so no Chaster task); a screenshot of his workout app verifies it."""
+        at, fits = now + PHOTO_DEADLINE, self._fits(row)
+        while self._ports.today(at + PLAN_STEP).isoformat() == row["local_date"] and fits(at + PLAN_STEP):
+            at += PLAN_STEP
+        message = (f"Today's training (training-only mode, you're unlocked):\n{row['details']}\nWhen you're done, send me a screenshot of the "
+                   f"finished workout in your app, by {self._ports.local_clock(at)}. Missing it costs nothing while you're unlocked; it just "
+                   f"doesn't count. {STOP_LINE}")
+
+        def write(tx: Transaction, _s: object) -> bool:
+            done = tx.execute("UPDATE obedience_tasks SET status = 'assigned', lock_id = NULL, task_id = NULL, deadline = ? WHERE id = ? "
+                              "AND status IN ('planned', 'asking')", (_iso(at), row["id"])).rowcount
+            if done:
+                write_event(tx, DomainEvent(event_type="obedience.task_assigned", source_module="obedience", occurred_at=now,
+                                            payload={"obedience_task_id": row["id"], "catalog_key": row["catalog_key"], "mode": None, "unlocked": True}))
+                enqueue_in_transaction(tx, user_id=self.user_id, kind="obedience_task", dedupe_key=f"obedience:task:{row['id']}", now=now,
+                                       immediate=True, text=message)
+            return bool(done)
+
+        if apply_transition(self._core, write=write):
+            decision("obedience", "Today's training was given in a DM (training-only mode).", task=row["catalog_key"], deadline=_iso(at))
             return True
         return False
 
@@ -2088,6 +2134,12 @@ class ObedienceTasks:
 
     def _poll_one(self, row: dict, now: datetime) -> int:
         deadline = _parse_iso(row["deadline"])
+        if row.get("lock_id") is None and row.get("task_id") is None and str(row["catalog_key"]).startswith("training:"):
+            # D255: given in a DM in training-only mode; only a screenshot decides it. Past its deadline it comes off with no consequence.
+            if now <= deadline + CLOCK_SKEW:
+                return 0
+            return int(self._close(row, "skipped", "missed_unlocked", now,
+                                   text="No screenshot came for today's workout. While you're unlocked that costs nothing; it just doesn't count."))
         entry = self._chaster.task_entry(row["lock_id"], row["task_id"])
         if entry is None or entry.get("status") == "removed":
             if now <= deadline + CLOCK_SKEW:
