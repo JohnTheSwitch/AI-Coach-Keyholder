@@ -229,6 +229,7 @@ class CoachKeyholderBot(discord.Client):
         self.sleep_photo_loop = None             # health_data.sleep_photo.SleepPhoto.loop: the morning Sleep Score question (owner, 2026-12-03)
         self.duolingo_loop = None                # learning.duolingo.DuolingoStreak.loop: the 20:00 reminder (D148)
         self.milestones_loop = None              # milestones.service.Milestones.loop: milestone cards (D116, owner 2026-12-05)
+        self.effects_loop = None                 # D249: effects.service.EffectsRecord.loop: one effect line per cause
         self.gaming_loop = None                  # D248: gaming.service.GamingMode.loop: gaming mode's question and its end
         self.keyholder_activity_loop = None      # system.keyholder_activity.KeyholderActivityWatch.loop (D120, owner 2026-12-05)
         self._extension_guard_task: asyncio.Task | None = None
@@ -323,6 +324,8 @@ class CoachKeyholderBot(discord.Client):
             self._duolingo_task = asyncio.create_task(self.duolingo_loop, name="duolingo")
         if self.milestones_loop is not None:
             self._milestones_task = asyncio.create_task(self.milestones_loop, name="milestones")
+        if self.effects_loop is not None:
+            self._effects_task = asyncio.create_task(self.effects_loop, name="effects")
         if self.gaming_loop is not None:
             self._gaming_task = asyncio.create_task(self.gaming_loop, name="gaming")
         if self.keyholder_activity_loop is not None:
@@ -1854,6 +1857,14 @@ def main() -> None:
         bot.extra_consumers = {"lines": line_service.consumers(),
                                "supervision_notice": supervision_notice_consumers(notice_user, config.check_in_trust_domain)}
         application_service.lines = line_service
+        if notice_user == config.owner_user_id:
+            # D249 (owner, 2026-12-20, policy 2: "seeing directly how my decisions effect things"): each choice and what it led to, in one line.
+            from effects.service import EffectsRecord
+            from lines.service import get_lines_owed
+            effects_record = EffectsRecord(core, user_id=notice_user, owed_lines=lambda: (get_lines_owed(core, notice_user) or {}).get("owed"))
+            bot.extra_consumers["effects"] = effects_record.consumers()
+            bot.effects_loop = effects_record.loop(now=clock.now)
+            logger.info("Effect lines are active (one line per cause: what a choice led to).")
         if notice_user == config.owner_user_id:
             line_service.grow_on = True          # D221 (Claude, 2026-12-17 mandate): his owed lines grow on a day with none written
             # D238 (owner, 2026-12-18): "Plug instead" runs his Deep Diver through the obedience module's one toy session slot.
