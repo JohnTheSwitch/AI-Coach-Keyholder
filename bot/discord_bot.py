@@ -229,6 +229,7 @@ class CoachKeyholderBot(discord.Client):
         self.sleep_photo_loop = None             # health_data.sleep_photo.SleepPhoto.loop: the morning Sleep Score question (owner, 2026-12-03)
         self.duolingo_loop = None                # learning.duolingo.DuolingoStreak.loop: the 20:00 reminder (D148)
         self.milestones_loop = None              # milestones.service.Milestones.loop: milestone cards (D116, owner 2026-12-05)
+        self.tease_rewards_loop = None           # D252: tease_rewards.service.TeaseRewards.loop: workouts earn tease sessions
         self.evening_summary_loop = None         # D250: evening_summary.service.EveningSummary.loop: the 21:00 summary
         self.effects_loop = None                 # D249: effects.service.EffectsRecord.loop: one effect line per cause
         self.gaming_loop = None                  # D248: gaming.service.GamingMode.loop: gaming mode's question and its end
@@ -325,6 +326,8 @@ class CoachKeyholderBot(discord.Client):
             self._duolingo_task = asyncio.create_task(self.duolingo_loop, name="duolingo")
         if self.milestones_loop is not None:
             self._milestones_task = asyncio.create_task(self.milestones_loop, name="milestones")
+        if self.tease_rewards_loop is not None:
+            self._tease_rewards_task = asyncio.create_task(self.tease_rewards_loop, name="tease-rewards")
         if self.evening_summary_loop is not None:
             self._evening_summary_task = asyncio.create_task(self.evening_summary_loop, name="evening-summary")
         if self.effects_loop is not None:
@@ -1900,6 +1903,27 @@ def main() -> None:
                     line_service.toy_level = obedience.toy_levels.level
                 line_service.zone = ZoneInfo(config.app_timezone)
                 line_service.clock = clock.now
+            # D252 (owner, 2026-12-20, idea 4 as a trial he can switch off): a verified workout earns a tease session (20 min, short 10).
+            if obedience is not None and getattr(obedience, "toy", None) is not None:
+                try:
+                    from features.service import get_feature_on
+                    from obedience.service import get_training_outcomes
+                    from tease_rewards.service import FEATURE as _TEASE, TeaseRewards
+                    from system.dm_actions import ObedienceDm as _TeaseDm
+                    _tz = ZoneInfo(config.app_timezone)
+                    tease = TeaseRewards(
+                        core, user_id=notice_user, outcomes=lambda a, b: get_training_outcomes(core, notice_user, a, b),
+                        today=obedience._ports.today, toy=obedience.toy,
+                        level=(obedience.toy_levels.level if getattr(obedience, "toy_levels", None) is not None else (lambda: 0.5)),
+                        on=lambda: get_feature_on(core, notice_user, _TEASE), clock=clock.now,
+                        local_clock=lambda dt, z=_tz: dt.astimezone(z).strftime("%a %H:%M"))
+                    tease.recover(clock.now())
+                    bot.tease_rewards = tease
+                    bot.dm_actions["tease"] = _TeaseDm(tease, resolve_user=resolve_user, now=clock.now)
+                    bot.tease_rewards_loop = tease.loop(now=clock.now)
+                    logger.info("Tease rewards are active (trial; `tease rewards off` switches them off).")
+                except Exception:
+                    logger.exception("Tease rewards could not be set up; NOT active.")
             # D186 (owner, 2026-12-12): his respect rule; an insult to his keyholder waits for an apology, a second within 7 days gets lines.
             from protocol.respect import RespectRule
             _respect = RespectRule(core, user_id=notice_user, lines_on=line_service.enabled)

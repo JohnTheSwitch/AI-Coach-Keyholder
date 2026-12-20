@@ -84,6 +84,7 @@ KIND_STYLE: dict[str, Style] = {
     "milestone": Style("gold", "\U0001F3C5", "Milestone"),          # D116 (owner, 2026-12-05)
     "effects": Style("lilac", "\u2696\ufe0f", "What it led to"),
     "effects_small": Style("lilac", "\u2696\ufe0f", "What it led to"),
+    "tease_reward": Style("rose", "\U0001F3AE", "Tease session earned"),   # D252 (owner, 2026-12-20, idea 4 trial)
     "evening_summary": Style("lilac", "\U0001F319", "Your day"),      # D250 (owner, 2026-12-20, idea 15)      # D249 (owner, 2026-12-20, policy 2): a choice and its effects
     "peer_review": Style("lilac", "\U0001F465", "Photo review"),
 }
