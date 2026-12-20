@@ -35,6 +35,8 @@ ollama pull llama3.1
 
 `OLLAMA_MODEL` in `.env` names the model (default `llama3.1`).
 
+With a graphics card you can use a better model: [docs/models.md](docs/models.md) recommends one for each memory size, kept up to date.
+
 ## 3. The Discord bot
 
 1. https://discord.com/developers/applications -> New Application -> Bot.
