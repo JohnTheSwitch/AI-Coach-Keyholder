@@ -112,18 +112,17 @@ class TestOnlyEnglishIsOffered:
         _seed_user(core, "u1")
         preferences, _ = service.get_or_create_preferences("u1", now=FIXED_TIME)
         assert "English" in service.prompt_for(preferences).text and "2)" not in service.prompt_for(preferences).text
-        result = service.process_message(preferences, "cs", now=FIXED_TIME)
-        assert result.preferences.onboarding_step == OnboardingStep.LANGUAGE and result.preferences.language is None
+        result = service.process_message(preferences, "cs", now=FIXED_TIME)       # live, 2026-12-20: any answer goes on in English
+        assert result.preferences.onboarding_step == OnboardingStep.AI_GENDER and result.reply.text.startswith("I only speak English")
 
 
 class TestInvalidAnswers:
-    def test_an_invalid_language_choice_does_not_advance_and_is_not_written(self, service: OnboardingService, core: CoreDatabase) -> None:
+    def test_an_unknown_language_answer_goes_on_in_english(self, service: OnboardingService, core: CoreDatabase) -> None:
         _seed_user(core, "u1")
         preferences, _ = service.get_or_create_preferences("u1", now=FIXED_TIME)
         result = service.process_message(preferences, "banana", now=FIXED_TIME)
-        assert result.preferences.onboarding_step == OnboardingStep.LANGUAGE
-        assert result.preferences.language is None
-        assert "didn't recognize" in result.reply.text.lower()
+        assert result.preferences.onboarding_step == OnboardingStep.AI_GENDER
+        assert result.preferences.language == "en"
 
     def test_an_invalid_personality_index_out_of_range_is_rejected(self, service: OnboardingService, core: CoreDatabase) -> None:
         _seed_user(core, "u1")

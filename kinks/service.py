@@ -47,8 +47,10 @@ _SAME = {"collars": "collar", "furry": "pet_play", "pup": "pet_play", "puppy": "
          "spankings": "impact", "chores": "service", "rules": "discipline", "kneeling": "protocol", "vibrator": "vibration", "vibrators": "vibration",
          "plug": "anal", "plugs": "anal", "dildo": "anal", "denial": "edging", "blindfold": "sensory", "clamps": "clips", "clothespins": "clips",
          "piss": "watersports", "pee": "watersports", "workout": "exercise", "workouts": "exercise", "degradation": "humiliation",
-         "exhibitionism": "nudity", "naked": "nudity", "nude": "nudity", "deepthroat": "oral", "deepthroating": "oral", "blowjob": "oral",
-         "sissy": "feminization", "ballbusting": "cbt", "role play": "roleplay", "roleplaying": "roleplay", "lines": "writing"}
+         "exhibitionism": "nudity", "naked": "nudity", "nude": "nudity", "deepthroat": "gagging", "deepthroating": "gagging", "gag": "gagging", "gags": "gagging",
+         "gag reflex": "gagging", "face fucking": "gagging", "blowjob": "oral",
+         "sissy": "feminization", "ballbusting": "cbt", "role play": "roleplay", "roleplaying": "roleplay", "lines": "writing",
+         "nipple": "clips", "nipples": "clips", "nipple clamps": "clips", "nipple torture": "clips"}
 _DECIDE = re.compile(r"^kinks?\s+(reject|allow)\s+(\d+)$", re.IGNORECASE)
 
 ASK_TEXT = ("Your kinks, so tasks fit you: one line per level (love, like, maybe, limit), for example\n"
@@ -65,23 +67,49 @@ def get_kink_profile(core: CoreDatabase, user_id: str) -> dict[str, str]:
     return {r["area"]: r["level"] for r in rows if r["area"] in AREAS}
 
 
+def _one(item: str) -> str | None:
+    """The area for one named item, or None."""
+    item = " ".join(item.split())
+    hit = _WORDS.get(item) or (item if item in AREAS else None) or _SAME.get(item)
+    if hit is None and item.endswith(" play") and item != "pet play":        # "anal play", "nipple play" (live, 2026-12-20)
+        hit = _one(item[:-5])
+    if hit is None and " " not in item and len(item) >= 5:                    # a typo: "disciplin" (live, 2026-12-20)
+        import difflib
+        close = difflib.get_close_matches(item, [*_WORDS, *_SAME], n=1, cutoff=0.85)
+        hit = (_WORDS.get(close[0]) or _SAME.get(close[0])) if close else None
+    return hit
+
+
 def _areas_from(text: str) -> tuple[list[str], list[str]]:
-    """(known areas, unknown words) from the rest of a `kinks <level> ...` line; two-word names ("pet play") are matched first."""
-    low = " " + " ".join(text.lower().replace(",", " ").replace(" and ", " ").split()) + " "
+    """(known areas, unknown items) from the rest of a `kinks <level> ...` line. Each comma-separated item is matched whole first ("pet play",
+    "nipple play"), then word by word; an unknown item is named as it was written (live, 2026-12-20: "gagging, nipple play" came back as
+    "gagging nipple play play")."""
     found: list[str] = []
-    for words, area in sorted(_WORDS.items(), key=lambda kv: -len(kv[0])):
-        if " " in words and f" {words} " in low:
-            found.append(area)
-            low = low.replace(f" {words} ", " ")
     unknown: list[str] = []
-    for word in (w.strip(".!;:`'\"()") for w in low.split()):
-        if not word:
+    for raw in re.split(r",|;|\n", text.lower()):
+        item = " ".join(w.strip(".!:`'\"()") for w in raw.replace(" and ", " ").split()).strip()
+        if not item:
             continue
-        area = _WORDS.get(word) or (word if word in AREAS else None) or _SAME.get(word)
-        if area is None:
-            unknown.append(word)
-        elif area not in found:
-            found.append(area)
+        whole = _one(item)
+        if whole is not None:
+            hits, missing = [whole], []
+        else:
+            hits, missing, words, i = [], [], item.split(), 0
+            while i < len(words):
+                pair = _one(" ".join(words[i:i + 2])) if i + 1 < len(words) else None
+                if pair is not None:
+                    hits.append(pair)
+                    i += 2
+                    continue
+                single = _one(words[i])
+                (hits if single is not None else missing).append(single or words[i])
+                i += 1
+            if missing and not hits:
+                missing = [item]
+        for area in hits:
+            if area not in found:
+                found.append(area)
+        unknown.extend(m for m in missing if m not in unknown)
     return found, unknown
 
 

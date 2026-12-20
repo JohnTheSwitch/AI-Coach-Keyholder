@@ -22,9 +22,17 @@ from dataclasses import dataclass
 
 from system.wearer_locale import normalize_country, valid_timezone
 
-__all__ = ["Setting", "split_settings", "timezone_from_words", "country_from_words", "asks_what_next"]
+__all__ = ["Setting", "split_settings", "timezone_from_words", "country_from_words", "asks_what_next", "bare_timezone"]
 
-_KIND = r"(?:my\s+)?time\s*zone|(?:my\s+)?(?:public\s+|bank\s+)?holidays?|kinks?\s+(?:loves?|likes?|maybe|limits?|no)\b|limits?\s+(?:hard|soft|likes?)\b"
+# A country's zone, for "europe" with the holiday country known (live, 2026-12-20). Only countries with one zone.
+_COUNTRY_ZONE = {"DE": "Europe/Berlin", "AT": "Europe/Vienna", "CH": "Europe/Zurich", "CZ": "Europe/Prague", "SK": "Europe/Bratislava",
+                 "PL": "Europe/Warsaw", "NL": "Europe/Amsterdam", "BE": "Europe/Brussels", "LU": "Europe/Luxembourg", "FR": "Europe/Paris",
+                 "IT": "Europe/Rome", "GB": "Europe/London", "IE": "Europe/Dublin", "DK": "Europe/Copenhagen", "SE": "Europe/Stockholm",
+                 "NO": "Europe/Oslo", "FI": "Europe/Helsinki", "HU": "Europe/Budapest", "GR": "Europe/Athens", "RO": "Europe/Bucharest"}
+_NOT_PLACES = frozenset({"victoria", "sophia", "luna", "iris", "scarlett"})
+_CONTINENT = re.compile(r"^(?:in\s+)?(?:europe|eu|central\s+europe|european\s+time)$", re.IGNORECASE)
+
+_KIND = r"(?:my\s+)?time\s*zone|(?:my\s+)?(?:public\s+|bank\s+)?holidays?|kinks?\s+(?:loves?|likes?|maybe|limits?|no)\b|limit(?:s|is|z|ts)?\s+(?:hard|soft|likes?)\b"
 _START = re.compile(rf"(?im)(?:^|(?<=[.!?])[ \t]+)[ \t`'\"*-]*(?P<kind>{_KIND})[ \t]*(?:is\b|are\b|:|=)?[ \t]*")
 _VALUE_END = re.compile(r"[.!?]*(?:\n|$)|[.!?]+(?=[ \t])")
 
@@ -110,6 +118,8 @@ def split_settings(text: str) -> tuple[list[Setting], str]:
                 continue
             if word.startswith("limit"):                          # free text: everything up to the next setting, as `limits hard` always did
                 end, value = limit, text[m.end():limit].strip()
+            if word.startswith("limit"):                          # live, 2026-12-20: "Limitis hard are Public"
+                word = "limits " + word.split(" ", 1)[1]
             found.append(Setting("kinks" if word.startswith("kink") else "limits", f"{word} {value}".strip("`")))
         elif word.replace(" ", "").endswith("timezone"):
             zone = timezone_from_words(value)
@@ -134,3 +144,16 @@ def split_settings(text: str) -> tuple[list[Setting], str]:
 def asks_what_next(text: str) -> bool:
     """ "What can or should we do next?", "what now", "how does this work": a new wearer asking for the next step."""
     return isinstance(text, str) and len(text) <= 300 and _NEXT.search(text) is not None
+
+
+def bare_timezone(text: str, holiday_country: str | None) -> str | None:
+    """Live, 2026-12-20: asked for their time zone, a new wearer answered only "europe". A short message that is nothing but a place, while
+    their time zone is unset: the zone it names, or for "europe" the zone of their holiday country. None when unsure."""
+    said = " ".join((text or "").strip(" \t`'\".,;!()").split())
+    if not said or len(said.split()) > 3:
+        return None
+    if _CONTINENT.match(said):
+        return _COUNTRY_ZONE.get((holiday_country or "").upper())
+    if "/" not in said and said.lower() in _NOT_PLACES:
+        return None                                   # "Victoria" picks a personality at onboarding, not Australia/Victoria
+    return timezone_from_words(said)

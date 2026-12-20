@@ -57,8 +57,9 @@ def recover_dropped(core: CoreDatabase, user_id: str, now: datetime) -> str | No
         from kinks.service import KinkProfile
         custom, kinks = CustomTasks(core, user_id=user_id), KinkProfile(core, user_id=user_id)
         kinks.keep_limit = custom.add_hard_limit
-        if WearerLocaleStore(core).get() != WearerLocale() or kinks.levels() or any(custom.limits().values()):
-            return None
+        locale = WearerLocaleStore(core).get()
+        if locale != WearerLocale() or kinks.levels() or any(custom.limits().values()):
+            return _recover_bare_timezone(core, user_id, locale, now)
         found = [s for _at, text in Database(core.db_path, core=core).get_user_messages_between(now - LOOK_BACK, now) for s in split_settings(text)[0]]
         if not found:
             return None
@@ -70,3 +71,21 @@ def recover_dropped(core: CoreDatabase, user_id: str, now: datetime) -> str | No
     except Exception:
         logger.exception("The wearer's earlier settings could not be recovered; they can send them again.")
         return None
+
+
+def _recover_bare_timezone(core: CoreDatabase, user_id: str, locale: WearerLocale, now: datetime) -> str | None:
+    """Live, 2026-12-20: asked for their time zone, a new wearer answered only "europe" (other settings were saved, so the recovery above
+    didn't run). With no time zone yet, the newest short message of theirs from LOOK_BACK that is nothing but a place sets it."""
+    if locale.timezone is not None:
+        return None
+    from database.database import Database
+    from system.tenant_gateway import TEXTS
+    from system.wearer_settings_text import bare_timezone
+    messages = Database(core.db_path, core=core).get_user_messages_between(now - LOOK_BACK, now)
+    for _at, text in reversed(list(messages)):
+        zone = bare_timezone(text, locale.holiday_country)
+        if zone is not None:
+            WearerLocaleStore(core).set_timezone(zone, now=now)
+            decision("settings", "A time zone the wearer had answered in a word was recovered.", timezone=zone)
+            return TEXTS["timezone_set"].format(zone) + " " + TEXTS["timezone_guessed"]
+    return None

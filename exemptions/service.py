@@ -51,6 +51,8 @@ from infrastructure.outbox import DomainEvent, write_event
 from notifications.queue import enqueue_in_transaction
 from penalty_engine.models import FreezeReason
 
+from infrastructure.pass_errors import log_fallback
+
 logger = logging.getLogger("ai_coach_keyholder.exemptions")
 
 __all__ = ["ExemptionService", "ExemptionDecision", "is_exemption_request", "is_hygiene_request", "is_partner_request", "PARTNER_HOURS",
@@ -72,6 +74,8 @@ APPEAL_REPLY_WINDOW = timedelta(minutes=30)  # D143 (owner, 2026-12-08: "Both wi
 ANYWAY_VALID = timedelta(hours=2)            # how long after the decline the "Take it anyway" button works
 REASON_QUESTION = ("In a sentence or two: what is it, and why does the lock need to come off for it? I decide on that, the way a keyholder "
                    "would.")
+PHOTO_FIRST = ("Your photo check-in comes first: send its picture in Chaster (it only has to be submitted, the vote doesn't have to be "
+               "finished), then ask me for the exemption again. If it's for your health, it never waits: press the button.")
 SAFETY_LINE = "If this is an urgent health or safety matter, you don't need this: do what keeps you safe, and it will never be held against you."
 
 _REQUEST = re.compile(r"\b(exemption|exempt me|v[yý]jimk[auy]|v[yý]jimku)\b", re.IGNORECASE)
@@ -475,6 +479,18 @@ class ExemptionService:
 
     # ------------------------------------------------------------------ the wearer
 
+    # D257 (owner, 2026-12-20): `(user_id, now) -> bool`, a photo check-in waits for its picture. Set by the wiring.
+    photo_waiting = None
+
+    def _photo_first(self, user_id: str, now: datetime) -> bool:
+        if self.photo_waiting is None:
+            return False
+        try:
+            return bool(self.photo_waiting(user_id, now))
+        except Exception:
+            log_fallback(logger, "Whether a photo check-in waits could not be read; the exemption goes ahead.")
+            return False
+
     def start(self, user_id: str, now: datetime, *, said: str | None = None) -> OutgoingMessage:
         """`said` (owner, 2026-11-15: "it asked me for the reason even though I gave it"): the request and what he wrote just before it. When it
         is a real sentence (SAID_MIN_WORDS), it becomes the reason and the judge decides right after the duration, without asking again."""
@@ -504,6 +520,11 @@ class ExemptionService:
             pick = self._pick(ident, "health", said, now)
             return OutgoingMessage(text=f"That's a health need, so no need to pick what it's for. How long do you need?{self._pick_line(pick)} "
                                         f"{SAFETY_LINE}", actions=_length_buttons(ident, pick))
+        if status == "draft" and self._photo_first(user_id, now):
+            # D257 (owner, 2026-12-20: "it should want me to do it before that ... it only recognises it's in the vote and the vote doesn't
+            # have to be finished"): an exemption would skip the open photo check-in, so the picture comes first. Never for health.
+            decision("exemptions", "An exemption waits for the open photo check-in's picture.", exemption_id=ident)
+            return OutgoingMessage(text=PHOTO_FIRST, actions=(ActionSpec(action_id=f"exemption:cat_health:{ident}", label="It's for my health"),))
         ask = "Of course. Pick what it's for and how long; I'll go by what you already told me." if said else "Of course. What is it for?"
         return OutgoingMessage(text=f"{ask} {SAFETY_LINE}",
                                actions=tuple(ActionSpec(action_id=f"exemption:cat_{code}:{ident}", label=label) for code, label in CATEGORIES.items()))

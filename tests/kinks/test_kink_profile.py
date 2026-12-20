@@ -124,8 +124,8 @@ class TestTheCatalogueKeepsTheRules:
     def test_an_old_line_is_read_again_only_for_new_areas(self, tmp_path) -> None:
         k = profile(World(tmp_path))
         k.command(U, "kinks limit collar", NOW)
-        assert k.rate_new("Kinks love collars exhibitionism\nKinks like deepthroating", NOW) == ["nudity", "oral"]
-        assert k.levels() == {"collar": "limit", "nudity": "love", "oral": "like"}
+        assert k.rate_new("Kinks love collars exhibitionism\nKinks like deepthroating", NOW) == ["nudity", "gagging"]
+        assert k.levels() == {"collar": "limit", "nudity": "love", "gagging": "like"}
 
     def test_it_names_no_owners_gear(self) -> None:
         brands = ("bijou", "satisfyer", "diver", "gildo", "rimfire", "realrock", "lovetoy", "airpods", "hidden desire", "crushious")

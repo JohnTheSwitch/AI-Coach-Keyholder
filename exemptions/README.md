@@ -201,3 +201,6 @@ told the new end and why; event `exemptions.exemption_shortened`.
 
 D226 (owner, 2026-12-17): `extend_by_claude` (Claude's `exemption-extend`) moves a running wear exemption's end later on his records, health
 ones too, never a hygiene break, at most 3 days past its end at once, never because he asked. He is told the new end and why.
+
+
+**D257 (owner, 2026-12-20): the photo check-in first.** With a photo check-in out and its picture not submitted yet, a non-health request gets `PHOTO_FIRST` and an "It's for my health" button instead of the category buttons (an exemption in force would skip the check-in). Submitted is enough; the vote doesn't have to be finished. `photo_waiting` reads Chaster again first, and unreadable pictures never hold a request up.

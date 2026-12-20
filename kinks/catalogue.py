@@ -45,6 +45,7 @@ AREAS: dict[str, tuple[str, str]] = {
     "roleplay": ("roleplay", "scenes and roles"),
     "nudity": ("nudity", "being ordered naked, or in underwear or only a collar, at home and alone"),          # D163
     "oral": ("oral", "practice on your dildo with your mouth"),
+    "gagging": ("gagging", "deepthroat practice on your dildo, gagging allowed"),          # owner, 2026-12-20: a wearer loves it
 }
 
 GROUPS: dict[str, frozenset[str]] = {
@@ -193,6 +194,12 @@ CATALOGUE: tuple[KinkTask, ...] = (
                   "pull back before you gag. Photo: the clean dildo afterwards.", "dildo"),
     _t("oral", 3, "Collar on, kneel, and keep the tip of your dildo in your mouth for 3 minutes. Hold it yourself, nose free. Photo: the collar and the "
                   "clean dildo side by side.", "dildo", "collar", also=("collar",)),
+    # gagging (owner, 2026-12-20: "If there's no gagging, make it for him. For example deepthroating some dildo"): they always hold it
+    # themselves, nose free, and pull out at once when it's too much; a gag is allowed, never a held one.
+    _t("gagging", 1, "Kneel and deepthroat your dildo, slowly, as deep as you can, 15 times. A gag is allowed; pull out at once if it's too much and "
+                     "pause between. Hold it yourself, nose free. Photo: the clean dildo afterwards.", "dildo", also=("oral",)),
+    _t("gagging", 2, "Collar on, kneel: take your dildo in until you gag, pull out, pause, 10 times. Hold it yourself, nose free; stop at once if you "
+                     "feel sick. Photo: the collar and the clean dildo side by side.", "dildo", "collar", also=("oral", "collar")),
     # cbt: light and short, no marks, over in minutes
     _t("cbt", 1, "Flick your balls 10 times with one finger, counting out loud. Light only, no marks; stop if it's more than a sting. Photo: your locked "
                  "cage afterwards."),

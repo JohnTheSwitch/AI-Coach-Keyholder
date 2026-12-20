@@ -94,6 +94,7 @@ TEXTS = {
     "locale_owner": "The owner's time zone and public holidays come from APP_TIMEZONE and HOLIDAY_COUNTRY in the configuration.",
     "timezone_show": "Your time zone: {}. Change it with `timezone <name>`, for example `timezone Europe/Berlin`.",
     "timezone_invalid": "That is not a time zone I know. Use a region name such as `Europe/Berlin` or `America/New_York`, or `UTC`.",
+    "timezone_guessed": "Wrong one? Just tell me your city.",
     "timezone_set": "Your time zone is now {}. Quiet hours, check-ins, your day and the release windows follow it from now on.",
     "holidays_show": "Your public holidays: {}. Change them with `holidays <country code>` (for example `holidays DE`) or `holidays none`.",
     "holidays_invalid": "I do not know that country code. Use a two-letter code such as `DE` or `US`, or `none`.",
@@ -321,6 +322,14 @@ class TenantGateway:
         if tenant.is_tenant_zero:
             return None
         found, rest = split_settings(text)
+        guessed = None
+        if not found and 0 < len(text.split()) <= 3:
+            runtime = await self._supervisor.get_or_build(tenant.id)
+            if runtime is not None and runtime.tenant_id == tenant.id:
+                from system.wearer_settings_text import Setting as _Setting, bare_timezone
+                locale = await asyncio.to_thread(lambda: WearerLocaleStore(runtime.core).get())
+                if locale.timezone is None and (guessed := bare_timezone(text, locale.holiday_country)) is not None:
+                    found, rest = [_Setting("timezone", guessed)], ""
         if not found:
             return None
         runtime = await self._supervisor.get_or_build(tenant.id)
@@ -333,6 +342,8 @@ class TenantGateway:
         rest = "\n".join([rest, *left]).strip()
         if any(f.kind in ("timezone", "holidays") for f in found):
             await self._supervisor.stop_tenant(tenant.id)
+        if guessed is not None:
+            replies.append(TEXTS["timezone_guessed"])
         return "\n\n".join(replies), rest
 
     async def _experience_command(self, tenant: Tenant, command: str) -> str | None:

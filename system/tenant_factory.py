@@ -403,6 +403,9 @@ class TenantFactory:
                                     runtime_sink=wiring.telemetry_buffer.record)
         exemptions, exemption_reply = self._exemptions(tenant, path, core, cfg, db, wearer.id, source)
         self._release_by_opening(exemptions, wiring, core, wearer.id)                # D159: before anything below reads the release
+        if exemptions is not None:                                                    # D257: the photo check-in's picture first
+            exemptions.photo_waiting = lambda uid, now, w=wiring: (getattr(w, "check_ins", None) is not None
+                                                                           and uid == w.check_ins.user_id and w.check_ins.photo_waiting(now))
         service = ApplicationService(
             path, core=core, conversation_engine=engine, lock_state=lock_state, task_runtime=task_runtime, task_catalog=task_catalog,
             chaster_connections=connections, chaster_oauth_client=s.oauth_client, chaster_token_manager=tokens,

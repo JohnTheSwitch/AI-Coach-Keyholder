@@ -1,0 +1,57 @@
+"""Live, 2026-12-20 (a new wearer): "europe" for the time zone, "Limitis hard are Public", "gagging, nipple play", "disciplin", "Deutsch"."""
+
+from __future__ import annotations
+
+from kinks.service import _areas_from
+from system.wearer_settings_text import bare_timezone, split_settings
+
+
+def test_a_bare_place_names_the_zone_and_europe_follows_the_holiday_country() -> None:
+    assert bare_timezone("europe", "DE") == "Europe/Berlin" and bare_timezone("Europe", None) is None
+    assert bare_timezone("berlin", None) == "Europe/Berlin" and bare_timezone("Victoria", None) is None
+    assert bare_timezone("thats nice", "DE") is None and bare_timezone("it was a good day but i wont make it", "DE") is None
+
+
+def test_a_typo_in_limits_still_saves_the_limit() -> None:
+    found, rest = split_settings("Limitis hard are Public")
+    assert [(f.kind, f.value) for f in found] == [("limits", "limits hard Public")] and rest == ""
+
+
+def test_kink_items_are_matched_whole_and_unknown_ones_named_as_written() -> None:
+    assert _areas_from("bondage, gagging, nipple play, anal play, Clips, fire") == (["bondage", "gagging", "clips", "anal"], ["fire"])
+    assert _areas_from("humiliation, disciplin")[0] == ["humiliation", "discipline"]
+
+
+def test_another_language_goes_on_in_english(tmp_path) -> None:
+    from datetime import datetime, timezone
+    from application.onboarding_service import OnboardingService
+    from infrastructure.database import Database as CoreDatabase
+    from tests.migrated import apply_all_migrations
+    core = CoreDatabase(tmp_path / "o.db")
+    apply_all_migrations(core)
+    now = datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
+    with core.transaction() as tx:
+        tx.execute("INSERT INTO user_accounts (id, created_at, last_seen_at) VALUES ('u1', ?, ?)", (now.isoformat(), now.isoformat()))
+    svc = OnboardingService(core.db_path, core=core)
+    prefs, _ = svc.get_or_create_preferences("u1", now=now)
+    out = svc.process_message(prefs, "Deutsch", now=now)
+    assert out.reply.text.startswith("I only speak English for now") and "voice" in out.reply.text
+
+
+def test_a_dropped_bare_answer_is_recovered_when_the_runtime_is_built(tmp_path) -> None:
+    from datetime import datetime, timedelta, timezone
+    from infrastructure.database import Database as CoreDatabase
+    from system.wearer_locale import WearerLocaleStore
+    from system.wearer_settings import recover_dropped
+    from tests.migrated import apply_all_migrations
+    core = CoreDatabase(tmp_path / "r.db")
+    apply_all_migrations(core)
+    now = datetime(2026, 12, 20, 17, tzinfo=timezone.utc)
+    WearerLocaleStore(core).set_holiday_country("DE", now=now - timedelta(hours=4))
+    with core.transaction() as tx:
+        for n, text in enumerate(("Holidays DE", "europe", "thats nice")):
+            tx.execute("INSERT INTO conversation_messages (id, created_at, role, content) VALUES (?, ?, 'user', ?)",
+                       (f"m{n}", (now - timedelta(hours=3 - n)).isoformat(), text))
+    said = recover_dropped(core, "w1", now)
+    assert WearerLocaleStore(core).get().timezone == "Europe/Berlin" and "Europe/Berlin" in said
+    assert recover_dropped(core, "w1", now + timedelta(minutes=1)) is None

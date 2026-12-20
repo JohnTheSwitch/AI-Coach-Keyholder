@@ -810,6 +810,23 @@ class CheckInService:
             logger.exception("Reading the verification pictures failed; the photo check-in stays open.")
             return None
 
+    def photo_waiting(self, now: datetime) -> bool:
+        """D257 (owner, 2026-12-20): a photo check-in is out and its picture isn't submitted yet (in the vote is enough). Chaster is read
+        first, so a picture sent a moment ago counts. Unreadable pictures never hold anything up: False then."""
+        with self._core.transaction() as tx:
+            rows = tx.fetch_all("SELECT id FROM check_ins WHERE user_id = ? AND kind = 'photo' AND status = 'sent' AND deadline_at >= ?",
+                                (self._user, _iso(now)))
+        if not rows:
+            return False
+        if self._read_photo_times(now) is None:
+            return False
+        for row in rows:
+            self._photo_checked.pop(row["id"], None)
+        self._check_photos(now)
+        with self._core.transaction() as tx:
+            return tx.fetch_one("SELECT 1 FROM check_ins WHERE user_id = ? AND kind = 'photo' AND status = 'sent' AND deadline_at >= ?",
+                                (self._user, _iso(now))) is not None
+
     def _check_photos(self, now: datetime) -> None:
         """An open photo check-in is answered by a picture submitted between the prompt and the deadline. Past the deadline with none it is
         missed; when the pictures cannot be read it is never a miss (skipped after PHOTO_UNKNOWN_LIMIT)."""

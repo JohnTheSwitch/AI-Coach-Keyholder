@@ -1172,6 +1172,9 @@ def main() -> None:
                                    resolve_user=resolve_user, now=clock.now)
         from system.partner_wiring import wire_partner          # owner, 2026-11-29: a release with a partner (D69)
         wire_partner(exemption_dm.service)
+        # D257 (owner, 2026-12-20): a non-health exemption waits for an open photo check-in's picture.
+        exemption_dm.service.photo_waiting = lambda uid, now, w=wiring: (getattr(w, "check_ins", None) is not None
+                                                                         and uid == w.check_ins.user_id and w.check_ins.photo_waiting(now))
 
         def exemption_reply(user_id, text, now):
             if user_id != wearer:

@@ -155,16 +155,15 @@ class OnboardingService:
 
     def _handle_language(self, preferences: UserPreferences, normalized: str, *, now: datetime) -> OnboardingResult:
         choice = _LANGUAGE_CHOICES.get(normalized)
-        if choice is None:
-            return OnboardingResult(
-                preferences=preferences,
-                reply=OutgoingMessage(text="I didn't recognize that. " + self._language_prompt_text()),
-            )
+        # Live, 2026-12-20: a new wearer answered "Deutsch" and got "I didn't recognize that" twice. English is the only language, so any
+        # answer goes on in English and says so.
+        note = "" if choice is not None else "I only speak English for now, so English it is.\n"
         updated = self._advance(
             preferences, from_step=OnboardingStep.LANGUAGE, to_step=OnboardingStep.AI_GENDER,
-            column="language", value=choice, now=now,
+            column="language", value=choice or _LANGUAGE_CHOICES["1"], now=now,
         )
-        return OnboardingResult(preferences=updated, reply=self.prompt_for(updated))
+        reply = self.prompt_for(updated)
+        return OnboardingResult(preferences=updated, reply=OutgoingMessage(text=note + reply.text, actions=reply.actions) if note else reply)
 
     # -------------------------------------------------------------------
     # AI_GENDER
