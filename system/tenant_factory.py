@@ -514,6 +514,7 @@ class TenantFactory:
         self._tell_seal_check(core, wearer.id, tenant, now)
         self._recover_hours(runtime, core, db, tenant, now)
         self._read_again(runtime, core, db, tenant, now)
+        self._new_kink_areas(runtime, core, db, tenant, now)
         self._answer_again(runtime, core, now)
         runtime.application_service.answer_later = True                 # D205: a message the model can't answer now is answered later, never "I can't"
         runtime.extra_ticks.append(("answer later", runtime.application_service.answer_later_now))
@@ -777,6 +778,33 @@ class TenantFactory:
                                                                               actions=card.actions, now=now + timedelta(seconds=1)))
         except Exception:
             logger.exception("The question about the task photos could not be asked; erotic tasks stay off until it is.")
+
+    @staticmethod
+    def _new_kink_areas(runtime, core: CoreDatabase, db, tenant, now) -> None:
+        """Owner, 2026-12-20 (a new wearer loved "gagging" before it was an area): their own `kinks <level> ...` lines are read again for areas
+        they haven't rated, whenever a build finds one; they are told what was added. Prose is not read here. Never raises."""
+        kinks = getattr(runtime, "kinks", None)
+        if kinks is None or tenant.accepted_at is None:
+            return
+        try:
+            from infrastructure.database import apply_transition
+            from kinks.catalogue import AREAS
+            from datetime import timedelta
+            from notifications.queue import enqueue_in_transaction
+            if all(a in kinks.levels() for a in AREAS):
+                return
+            added: list[str] = []
+            for _at, text in db.get_user_messages_between(tenant.accepted_at - timedelta(days=1), now):
+                added += [a for a in kinks.rate_new(text, now) if a not in added]
+            if not added:
+                return
+            levels = kinks.levels()
+            text = ("Your kink profile has a new area, set from what you told me: "
+                    + ", ".join(f"{AREAS[a][0]} ({levels[a]})" for a in added) + ". `kinks` shows and changes it.")
+            apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=runtime.wearer_user_id, kind="settings",
+                                                                              dedupe_key="settings:new_areas:" + ",".join(added), text=text, now=now))
+        except Exception:
+            logger.exception("New kink areas could not be read from the wearer's earlier lines; they can rate them themselves.")
 
     @staticmethod
     def _read_again(runtime, core: CoreDatabase, db, tenant, now) -> None:

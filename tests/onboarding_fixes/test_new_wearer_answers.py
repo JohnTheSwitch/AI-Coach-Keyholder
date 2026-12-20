@@ -55,3 +55,24 @@ def test_a_dropped_bare_answer_is_recovered_when_the_runtime_is_built(tmp_path) 
     said = recover_dropped(core, "w1", now)
     assert WearerLocaleStore(core).get().timezone == "Europe/Berlin" and "Europe/Berlin" in said
     assert recover_dropped(core, "w1", now + timedelta(minutes=1)) is None
+
+
+def test_an_earlier_kinks_line_fills_a_new_area(tmp_path) -> None:
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from infrastructure.database import Database as CoreDatabase
+    from kinks.service import KinkProfile
+    from system.tenant_factory import TenantFactory
+    from tests.migrated import apply_all_migrations
+    core = CoreDatabase(tmp_path / "k.db")
+    apply_all_migrations(core)
+    now = datetime(2026, 12, 20, 17, tzinfo=timezone.utc)
+    kinks = KinkProfile(core, user_id="w1")
+    kinks.rate({"bondage": "love", "chastity": "love"}, now)
+    db = SimpleNamespace(get_user_messages_between=lambda a, b: [(now, "Kinks Love bondage, gagging, nipple play, Chastity")])
+    runtime = SimpleNamespace(kinks=kinks, wearer_user_id="w1")
+    TenantFactory._new_kink_areas(runtime, core, db, SimpleNamespace(accepted_at=now - timedelta(hours=5)), now)
+    assert kinks.levels()["gagging"] == "love" and kinks.levels()["clips"] == "love" and kinks.levels()["bondage"] == "love"
+    with core.transaction() as tx:
+        [text] = [r["text"] for r in tx.fetch_all("SELECT text FROM notifications")]
+    assert "gagging (love)" in text
