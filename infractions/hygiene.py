@@ -20,6 +20,8 @@ The numbers come from `hygiene_privilege_technical_design.md` 2.2. The wearer's 
 from __future__ import annotations
 
 import logging
+
+from infrastructure.pass_errors import log_fallback
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -78,11 +80,17 @@ _LEVELS = ((0.45, HygienePolicy(3, 20)), (0.70, HygienePolicy(5, 30)), (0.85, Hy
 _TOP = HygienePolicy(7, 30)
 
 
-def policy_for(score: float) -> HygienePolicy:
-    for threshold, policy in _LEVELS:
+def policy_for(score: float, ratchet: int = 0) -> HygienePolicy:
+    """D254 (owner's ratchet): from step 7 a break is 10 minutes shorter (never under 20), from step 8 one planned break a week fewer (never
+    under 3). Health openings are never touched (they are not planned breaks)."""
+    policy = _TOP
+    for threshold, p in _LEVELS:
         if score < threshold:
-            return policy
-    return _TOP
+            policy = p
+            break
+    minutes = max(20, policy.session_minutes - 10) if ratchet >= 7 else policy.session_minutes
+    breaks = max(3, policy.breaks_per_week - 1) if ratchet >= 8 else policy.breaks_per_week
+    return HygienePolicy(breaks, minutes)
 
 
 def parse_opened_at(body: object) -> str | None:
@@ -111,6 +119,7 @@ class HygieneWatch:
         self._score = get_trust_score
         self._max_gap = timedelta(seconds=interval_seconds * MAX_FOLLOW_GAP_INTERVALS)
         self._history = read_history
+        self.ratchet_level = lambda: 0                   # D254: the owner's ratchet step (7, 8 change the policy); set by the wiring
         self._clock_text = local_clock or (lambda t: t.strftime("%a %d %b %H:%M UTC"))
         self._history_at: datetime | None = None
         # D167: (lock_id, opened_at, now) -> True when the wearer's own opening was agreed (their free weekend release): it is followed there, not asked about.
@@ -216,7 +225,12 @@ class HygieneWatch:
         score = self._score()
         if score is None:
             return 0                                    # no judgment without its basis; the rows stay for the next pass
-        policy = policy_for(score)
+        try:
+            ratchet = int(self.ratchet_level())
+        except Exception:
+            log_fallback(logger, "The ratchet step could not be read; the hygiene policy as without it.")
+            ratchet = 0
+        policy = policy_for(score, ratchet)
         raised = 0
         for row in rows:
             raised += apply_transition(self._core, write=lambda tx, _s, r=row: self._judge(tx, r, policy, now))

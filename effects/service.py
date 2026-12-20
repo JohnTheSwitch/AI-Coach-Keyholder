@@ -59,7 +59,7 @@ TRUST_CAUSES = {"hygiene_opening": "Relocked on time", "obedience_task": "Task d
                 "honest_week": "An honest week", "owned_up": "You owned up", "incident_withdrawn": "Incident withdrawn"}
 TRUST_NEAR = {"incident": "incident", "hygiene_misuse": "incident", "clean_streak": "day"}
 # The order effects are told in.
-_ORDER = ("Warning", "+", " min ", "Penalty window", "no toy", "release token", "milestone", "clean streak", "training streak", "Trust")
+_ORDER = ("ratchet", "Warning", "+", " min ", "Penalty window", "no toy", "release token", "milestone", "clean streak", "training streak", "Trust")
 
 
 def get_effects_between(core: CoreDatabase, user_id: str, start: datetime, end: datetime) -> list[dict]:
@@ -119,8 +119,35 @@ class EffectsRecord:
             "trust_domain.recalculated": self._trust,
             "daily_evaluation.completed": self._day,
             "punishments.chosen": self._chosen,                                   # D253
+            "ratchet.week_decided": self._ratchet,                                # D254
             "punishments.toy_free_day": lambda tx, e: self._on_incident(tx, e, f"no toy sessions on {_short_day(e.payload.get('local_date'))}"),
         }
+
+    def _ratchet(self, tx: Transaction, event) -> None:
+        """D254: the week and what it did to the ratchet."""
+        p = event.payload
+        key = f"ratchet:{p.get('week_start')}"
+        kind = "add week" if p.get("kind") == "add" else "rest week"
+        self._add(tx, event, cause_key=key, cause=f"Week {p.get('span')} ({kind}): {'clean' if p.get('clean') else 'not clean'}")
+        after, change = int(p.get("level_after") or 0), int(p.get("change") or 0)
+        if not p.get("counted"):
+            effect = f"it didn't count (no lock all week); ratchet stays at {after}/8"
+        elif change > 0:
+            effect = f"ratchet step {after} added: {p.get('step')} (now {after}/8)"
+        elif change < 0:
+            effect = f"ratchet step {after + 1} removed: no more {p.get('step')} (now {after}/8)"
+        else:
+            effect = f"ratchet stays at {after}/8"
+        self._add(tx, event, cause_key=key, effect=effect)
+        why = []
+        if p.get("serious"):
+            why.append(f"{p['serious']} serious incident{'s' if p['serious'] > 1 else ''}")
+        if p.get("minor"):
+            why.append(f"{p['minor']} minor")
+        if not p.get("training_ok"):
+            why.append("training not all done")
+        if why and not p.get("clean"):
+            self._add(tx, _Sub(event, "why"), cause_key=key, effect=", ".join(why))
 
     def _chosen(self, tx: Transaction, event) -> None:
         p = event.payload

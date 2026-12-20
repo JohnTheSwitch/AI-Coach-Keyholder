@@ -61,7 +61,7 @@ def _day_name(d: date) -> str:
 
 
 class EveningSummary:
-    def __init__(self, core: CoreDatabase, *, user_id: str, zone, effects, lines_owed, today_tasks, opening, planned, clock_text) -> None:
+    def __init__(self, core: CoreDatabase, *, user_id: str, zone, effects, lines_owed, today_tasks, opening, planned, clock_text, ratchet=None) -> None:
         """Ports (read-only): `effects(start, end) -> [{cause_text, effect_text, cause_key}]`; `lines_owed() -> dict | None`;
         `today_tasks(local_date) -> [dict]` (obedience.get_obedience_today); `opening(now) -> dict | None`; `planned(local_date) -> str | None`
         (the training session key); `clock_text(dt) -> "HH:MM"`."""
@@ -69,6 +69,7 @@ class EveningSummary:
         self.user_id = user_id
         self._zone = zone
         self._effects, self._lines, self._tasks, self._opening, self._planned, self._clock = effects, lines_owed, today_tasks, opening, planned, clock_text
+        self._ratchet = ratchet                    # D254: `(now) -> str | None`, what this week can do to the ratchet
 
     def _read(self, name: str, call, default):
         try:
@@ -107,6 +108,9 @@ class EveningSummary:
                               f"your cage is off until {opening['until']}: relock on time")
         parts.append("**Still open**\n" + ("\n".join(f"\u2022 {i}" for i in open_items) if open_items else "\u2022 nothing"))
 
+        line = self._read("the ratchet", lambda: self._ratchet(now), None) if self._ratchet is not None else None
+        if line:
+            parts.append(f"**This week**\n\u2022 {line}")
         tomorrow = today + timedelta(days=1)
         session = self._read("tomorrow's training", lambda: self._planned(tomorrow.isoformat()), None)
         if session:

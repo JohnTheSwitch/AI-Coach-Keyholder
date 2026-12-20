@@ -47,7 +47,7 @@ from infrastructure.time_format import parse_iso as _parse_iso
 from notifications.queue import enqueue_in_transaction
 from obedience.naming import task_name
 
-from infrastructure.pass_errors import log_pass_failure
+from infrastructure.pass_errors import log_pass_failure, log_fallback
 
 logger = logging.getLogger("ai_coach_keyholder.obedience")
 
@@ -959,6 +959,9 @@ class ObedienceTasks:
         self.task_free_weekdays: frozenset = frozenset()
         self.photos: Callable[[], bool] = lambda: True    # D162: False for a wearer whose tasks need no photo (task_photos_on)
         self.optional_weekdays: frozenset = frozenset()   # D137: weekdays with an optional erotic task (owner: Monday, Thursday)
+        # D254 (owner's ratchet, step 6 "one more obedience task every day"): the ratchet's step; from 6 the optional task comes every day
+        # and is mandatory. Set by the wiring.
+        self.ratchet_level = lambda: 0
         self.screenshots = False          # D199: a screenshot of his workout app counts for a training session (set by the wiring for the owner)
 
     # ------------------------------------------------------------------ plan and start
@@ -1134,10 +1137,17 @@ class ObedienceTasks:
                   f"{moved_line(self._landing(row))}"),
             actions=(ActionSpec(action_id=f"obedience:move:{row['id']}", label="Move it"),))
 
+    def _ratchet_extra(self) -> bool:
+        try:
+            return self.ratchet_level() >= 6
+        except Exception:
+            log_fallback(logger, "The ratchet step could not be read; the optional task stays optional.")
+            return False
+
     def _plan_optional(self, now: datetime) -> None:
         """D137: the optional erotic task of an optional weekday (slot OPTIONAL_SLOT), at a random moment of free time, asked like any task."""
         day = self._ports.today(now)
-        if (day.weekday() not in self.optional_weekdays or day.weekday() in self.task_free_weekdays or self._ports.paused(now)
+        if ((day.weekday() not in self.optional_weekdays and not self._ratchet_extra()) or day.weekday() in self.task_free_weekdays or self._ports.paused(now)
                 or not self._ports.free_time(now) or not self._ports.feature_on("erotic_tasks")):
             return
         with self._core.transaction() as tx:
@@ -1513,7 +1523,8 @@ class ObedienceTasks:
         # Owner, 2026-11-16 23:00: no timer on "Are you alone right now?". Once asked, he may answer (and do the task) even in quiet hours;
         # still unanswered when the day ends = a missed task.
         asked = row["catalog_key"] == ASK_KEY and row["status"] == "asking"
-        if asked and row.get("mode") is None and self._ports.today(now).isoformat() != row["local_date"] and row.get("slot") == OPTIONAL_SLOT:
+        if (asked and row.get("mode") is None and self._ports.today(now).isoformat() != row["local_date"] and row.get("slot") == OPTIONAL_SLOT
+                and not self._ratchet_extra()):
             if self._close(row, "skipped", "optional_not_taken", now):
                 decision("obedience", "The optional task was not taken; no consequence.", day=row["local_date"])
             return False
@@ -1731,7 +1742,7 @@ class ObedienceTasks:
                     "wear while you do other things; not alone, a discreet one. All are mandatory. Answer when you can, even in quiet hours; "
                     "unanswered at midnight counts as a missed task.")
             actions = actions[:1] + (ActionSpec(action_id=f"obedience:busy:{row['id']}", label="Alone, but busy"),) + actions[1:]
-        if row.get("slot") == OPTIONAL_SLOT:
+        if row.get("slot") == OPTIONAL_SLOT and not self._ratchet_extra():
             text, actions = OPTIONAL_ASK, actions + (ActionSpec(action_id=f"obedience:skip:{row['id']}", label="Skip"),)
 
         def write(tx: Transaction, _s: object) -> bool:
@@ -2306,6 +2317,8 @@ class ObedienceTasks:
         """D137: Skip on the optional task, only before he took it (answered whether he is alone)."""
         if row.get("slot") != OPTIONAL_SLOT:
             return "That isn't one of the options."
+        if self._ratchet_extra():
+            return "The ratchet made this task mandatory: it counts like any task now."
         if row.get("mode") is not None or row["status"] not in ("planned", "asking"):
             return "You took this one, so it counts like any task now."
         if not self._close(row, "skipped", "optional_declined", now):

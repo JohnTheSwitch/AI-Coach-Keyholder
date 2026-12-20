@@ -229,6 +229,7 @@ class CoachKeyholderBot(discord.Client):
         self.sleep_photo_loop = None             # health_data.sleep_photo.SleepPhoto.loop: the morning Sleep Score question (owner, 2026-12-03)
         self.duolingo_loop = None                # learning.duolingo.DuolingoStreak.loop: the 20:00 reminder (D148)
         self.milestones_loop = None              # milestones.service.Milestones.loop: milestone cards (D116, owner 2026-12-05)
+        self.ratchet_loop = None                 # D254: ratchet.service.Ratchet.loop: decides each week
         self.punishments_loop = None             # D253: punishments.service.Punishments.loop: plans a chosen posture
         self.tease_rewards_loop = None           # D252: tease_rewards.service.TeaseRewards.loop: workouts earn tease sessions
         self.evening_summary_loop = None         # D250: evening_summary.service.EveningSummary.loop: the 21:00 summary
@@ -327,6 +328,8 @@ class CoachKeyholderBot(discord.Client):
             self._duolingo_task = asyncio.create_task(self.duolingo_loop, name="duolingo")
         if self.milestones_loop is not None:
             self._milestones_task = asyncio.create_task(self.milestones_loop, name="milestones")
+        if self.ratchet_loop is not None:
+            self._ratchet_task = asyncio.create_task(self.ratchet_loop, name="ratchet")
         if self.punishments_loop is not None:
             self._punishments_task = asyncio.create_task(self.punishments_loop, name="punishments")
         if self.tease_rewards_loop is not None:
@@ -833,6 +836,11 @@ def _remind_release_lines(now, obedience, line_service, queue, user_id) -> None:
         decision("release_earning", "Reminded him that the release waits on his lines.", day=day.isoformat())
 
 
+
+# D254 (owner's ratchet, step 1 "a stricter tone from your keyholder"): added to the model's context from step 1 on.
+RATCHET_TONE = ("Your keyholder has tightened the rules (the ratchet). Be noticeably stricter, colder and more demanding than usual: short "
+                "sentences, fewer compliments, no softening, expectations stated as orders. Still never cruel about health, never mocking.")
+
 def build_bot(config: Config, db: Database, clock: Clock, application_service: ApplicationService) -> CoachKeyholderBot:
     intents = discord.Intents.default()
     intents.message_content = True  # required to read message content (privileged intent)
@@ -1152,7 +1160,8 @@ def main() -> None:
                     else "no lock configured, an approval opens nothing")
         def hygiene_allowance(trust=TrustManager(config.db_path, core=core), domain=config.hygiene_trust_domain or "hygiene"):
             state = trust.get_domain_state(domain)           # no domain yet: the lowest tier, the design's own default
-            policy = policy_for(float(state.score) if state is not None else 0.0)
+            from ratchet.service import get_ratchet_level
+            policy = policy_for(float(state.score) if state is not None else 0.0, get_ratchet_level(core, wearer))   # D254: steps 7, 8
             return policy.breaks_per_week, policy.session_minutes
 
         exemption_dm = ExemptionDm(ExemptionService(config.db_path, core=core, owner_user_id=config.owner_user_id, penalties=make_penalty_engine(core), opening=exemption_opening,
@@ -1893,6 +1902,7 @@ def main() -> None:
                     planned=lambda d: get_planned_sessions(core, notice_user, d, d).get(d))
                 set_deferral(fold_until(_ez, user_id=notice_user))
                 bot.evening_summary_loop = summary.loop(now=clock.now)
+                bot.evening_summary = summary
                 logger.info("The evening summary is active (21:00; routine notices without a deadline wait for it).")
             except Exception:
                 logger.exception("The evening summary could not be set up; NOT active.")
@@ -1920,6 +1930,38 @@ def main() -> None:
                 except Exception:
                     logger.exception("Chosen punishments could not be set up; NOT active.")
                     punish = None
+            # D254 (owner, 2026-12-20, idea 12 in his design): the strictness ratchet; each step is applied by its own module.
+            try:
+                from datetime import date as _date
+                from obedience.service import get_training_outcomes as _outcomes
+                from ratchet.service import Ratchet, get_ratchet_level, get_ratchet_level_in_transaction, get_ratchet_status
+                from system.daily_evaluation import get_daily_evaluations
+                from training.service import get_makeups
+                from trust_manager.repository import TrustManager as _TM
+                _rz, _tm = ZoneInfo(config.app_timezone), _TM(config.db_path, core=core)
+                _level = lambda: get_ratchet_level(core, notice_user)
+                ratchet = Ratchet(
+                    core, user_id=notice_user, zone=_rz, first_week=_date(2026, 12, 21),        # "the Monday after it's built", an add week first
+                    incidents=lambda a, b: [c.rule_group_id for c in _tm.get_confirmed_incidents_since(a) if c.created_at < b],
+                    outcomes=lambda lo, hi: _outcomes(core, notice_user, lo, hi),
+                    makeups=lambda lo, hi: get_makeups(core, notice_user, lo, hi),
+                    paused_days=lambda lo, hi: sum(1 for r in get_daily_evaluations(core, notice_user, _date.fromisoformat(lo), _date.fromisoformat(hi))
+                                                   if r["paused"]))
+                ratchet.start(clock.now())
+                line_service.ratchet_level = lambda tx: get_ratchet_level_in_transaction(tx, notice_user)          # step 3
+                if obedience is not None:
+                    obedience.ratchet_level = _level                                                           # step 6
+                if getattr(wiring, "check_ins", None) is not None:
+                    wiring.check_ins.ratchet_level = _level                                                    # steps 2, 4, 5
+                if getattr(detectors, "hygiene", None) is not None:
+                    detectors.hygiene.ratchet_level = _level                                                   # steps 7, 8
+                application_service.ratchet_tone = lambda: RATCHET_TONE if _level() >= 1 else None              # step 1
+                if getattr(bot, "evening_summary", None) is not None:
+                    bot.evening_summary._ratchet = lambda now: get_ratchet_status(core, notice_user, now, _rz)
+                bot.ratchet_loop = ratchet.loop(now=clock.now)
+                logger.info("The ratchet is active (weeks from Monday 21 Dec; step %s of 8 now).", _level())
+            except Exception:
+                logger.exception("The ratchet could not be set up; NOT active.")
             # D252 (owner, 2026-12-20, idea 4 as a trial he can switch off): a verified workout earns a tease session (20 min, short 10).
             if obedience is not None and getattr(obedience, "toy", None) is not None:
                 try:

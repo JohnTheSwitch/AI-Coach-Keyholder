@@ -38,12 +38,13 @@ from infrastructure.time_format import parse_iso as _parse_iso
 from application.models import ActionSpec
 from notifications.queue import enqueue_in_transaction, get_waiting_keys
 
-from infrastructure.pass_errors import log_pass_failure
+from infrastructure.pass_errors import log_fallback, log_pass_failure
 
 logger = logging.getLogger("ai_coach_keyholder.lines")
 
 __all__ = ["LineService", "PaperPort", "get_lines_owed", "RELEASE_GROUP", "RELEASE_SENTENCE", "RELEASE_LINES", "LINES_WARNING", "LINES_WINDOW", "SENTENCES", "sentence_for", "normalize", "FALLBACK_AFTER"]
 
+RATCHET_EXTRA_LINES = 10                # D254 (owner's ratchet, step 3): every set 10 lines longer
 LINES_WARNING = 20              # owner, 2026-11-14
 LINES_WINDOW = 40               # owner, 2026-11-14
 RELEASE_GROUP = "RELEASE"          # owner, 2026-11-15 (earn the release): lines that earn a release, not a punishment
@@ -270,6 +271,8 @@ class LineService:
 
         return bool(apply_transition(self._core, write=write))
 
+    ratchet_level: Callable[[Transaction], int] = staticmethod(lambda tx: 0)   # D254: the ratchet's step, read in the consumer's transaction
+
     # Owner, 2026-11-16 (features/): `enabled(tx)` is the wearer's "lines" switch, read in the consumer's transaction.
     enabled: Callable[[Transaction], bool] = staticmethod(lambda tx: True)
 
@@ -291,6 +294,11 @@ class LineService:
                 punish.toy_free_in_transaction(tx, incident_id, event.occurred_at)
         if _beginner(tx):
             required = BEGINNER_LINES["warning"] if required == LINES_WARNING else BEGINNER_LINES["window"]
+        try:
+            if self.ratchet_level(tx) >= 3:
+                required += RATCHET_EXTRA_LINES                      # D254: the owner's ratchet, step 3
+        except Exception:
+            log_fallback(logger, "The ratchet step could not be read; the lines stay as they are.")
         rule = event.payload.get("rule_group_id")
         sentence = sentence_for(rule)
         line_id = str(uuid.uuid4())

@@ -240,6 +240,7 @@ class ApplicationService:
         self.weekly_review = None
         # Brat taming B2 (owner, 2026-11-14): lines.service.LineService; a DM holding the owed sentence is counted before any model.
         self.lines = None
+        self.ratchet_tone = None                 # D254: `() -> str | None`, the ratchet's step 1 (a stricter tone); set by the wiring
         self.gaming = None                       # D248: gaming.service.GamingMode, the owner's "gaming" / "gaming off"
         self.respect = None             # D186: protocol.respect.RespectRule.before_model, right before the conversation (owner only)
         self.sleep_photo = None         # health_data.sleep_photo.SleepPhoto (owner, 2026-12-03): a Sleep Score screenshot in a DM
@@ -768,6 +769,15 @@ class ApplicationService:
             if confession:
                 note = CAGED_CONFESSION_NOTE if confession == "caged" else CONFESSION_NOTE
                 chat_context = note if chat_context is None else f"{chat_context}\n\n{note}"
+            tone = None
+            if getattr(self, "ratchet_tone", None) is not None:
+                try:
+                    tone = self.ratchet_tone()
+                except Exception:
+                    log_fallback(logger, "The ratchet's tone could not be read; the reply goes without it.")
+                    tone = None
+            if tone:
+                chat_context = tone if chat_context is None else f"{chat_context}\n\n{tone}"
             context_kwargs: dict = (
                 {"extra_system_context": chat_context, "remember_exchange": True} if chat_context is not None else {}
             )

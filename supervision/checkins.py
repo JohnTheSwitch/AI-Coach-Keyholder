@@ -290,11 +290,20 @@ class CheckInService:
 
         apply_transition(self._core, write=write)
 
+    ratchet_level = staticmethod(lambda: 0)          # D254: the owner's ratchet step (2: +1 photo a week, 4: 20 % less time, 5: a photo every day)
+
+    def _ratchet(self) -> int:
+        try:
+            return int(self.ratchet_level())
+        except Exception:
+            log_fallback(logger, "The ratchet step could not be read; check-ins as without it.")
+            return 0
+
     def _response_timeout(self) -> timedelta:
         """Owner, 2026-11-13: the time to answer is the normal one at every level. Strict Supervision Mode keeps more check-ins a day, but no longer
         halves the time to answer (60 -> 30 minutes): misses from being in the shower or driving deepened the very supervision answering ends.
         `strict_response_timeout` (CHECKIN_STRICT_RESPONSE_TIMEOUT_MINUTES) is therefore no longer used."""
-        return self._timeouts[0]
+        return self._timeouts[0] * 0.8 if self._ratchet() >= 4 else self._timeouts[0]
 
     def _follow_up_window(self) -> timedelta:
         return (self._strict_timeouts if self._strict() else self._timeouts)[1]
@@ -547,7 +556,7 @@ class CheckInService:
         except Exception:
             logger.exception("The lock's length could not be read; no extra photo check-ins.")
             return 0
-        return 0 if days is None else (2 if days >= 21 else 1 if days >= 7 else 0)
+        return (0 if days is None else (2 if days >= 21 else 1 if days >= 7 else 0)) + (1 if self._ratchet() >= 2 else 0)
 
     def _photo_held(self, now: datetime) -> bool:
         try:
@@ -687,6 +696,7 @@ class CheckInService:
         week_start = (local_day - timedelta(days=local_day.weekday())).isoformat()
         days_left = 7 - local_day.weekday()
         extra = self._long_lock_extra(now)          # read before the write: it opens its own transaction (live, 2026-11-17 00:00: nested)
+        daily_photo = self._ratchet() >= 5
 
         def write(tx: Transaction, _s: object) -> str | None:
             if tx.fetch_one("SELECT last_drawn_date FROM photo_check_in_consent WHERE user_id = ?", (self._user,))["last_drawn_date"] == day:
@@ -694,6 +704,8 @@ class CheckInService:
             done = tx.fetch_one("SELECT COUNT(*) AS n FROM check_ins WHERE user_id = ? AND kind = 'photo' AND local_date >= ? AND local_date < ? "
                                 "AND status != 'skipped'", (self._user, week_start, day))["n"]
             remaining = PHOTO_CHECK_INS_PER_WEEK[level] + extra - int(done)
+            if daily_photo:
+                remaining = max(remaining, days_left)                    # D254 ratchet step 5: a photo check-in every day
             due = None
             if remaining > 0 and self._rand() < remaining / days_left:
                 for _ in range(10):

@@ -89,6 +89,14 @@ def get_planned_sessions(core, user_id: str, start: str, end: str) -> dict[str, 
     return {r["local_date"]: r["session_key"] for r in rows}
 
 
+def get_makeups(core, user_id: str, start: str, end: str) -> dict[str, str]:
+    """Read-only (D254, the ratchet): origin local date -> the local date its make-up was planned on, for origins from `start` to `end`."""
+    with core.transaction() as tx:
+        rows = tx.fetch_all("SELECT local_date, makeup_of FROM training_sessions WHERE user_id = ? AND makeup_of BETWEEN ? AND ?",
+                            (user_id, start, end))
+    return {r["makeup_of"]: r["local_date"] for r in rows}
+
+
 def get_top_weights(core, user_id: str, start: str, end: str) -> list[dict]:
     """Read-only (D115, the Sunday review's chart): {exercise, date, weight} with the heaviest logged weight per exercise and day, `start`
     to `end` inclusive (dates of `logged_at`, UTC: close enough for a weekly chart)."""
