@@ -57,6 +57,17 @@ RAISE_BONUS_MAX = Decimal("0.10")       # a day's cap for raises
 # Owner, 2026-12-02 ("Clean-week bonus"): every 7th day in a row without a confirmed incident (any domain) adds this, and it repeats each
 # clean week. Runs count from CLEAN_WEEK_FROM at the earliest (nothing before the decision pays).
 CLEAN_WEEK_BONUS = Decimal("0.30")
+# D251 (owner, 2026-12-20, idea 8; replay: "5, 10 and 20 days", a day counts only if its planned full training was done or came off for
+# plans, health or an exemption): progress toward a token at each milestone of that streak, then every further 10 days.
+MILESTONES = {5: Decimal("0.25"), 10: Decimal("0.5"), 20: Decimal("1.0")}
+MILESTONE_EVERY, MILESTONE_LATER = 10, Decimal("0.5")
+
+
+def milestone_reward(streak: int) -> Decimal:
+    """D251: the pool progress a training-clean streak of `streak` days pays on the day it is reached (0 on other days)."""
+    if streak in MILESTONES:
+        return MILESTONES[streak]
+    return MILESTONE_LATER if streak > max(MILESTONES) and streak % MILESTONE_EVERY == 0 else Decimal(0)
 CLEAN_WEEK_FROM = date(2026, 12, 2)
 # Owner, 2026-12-02 ("With the bedtime we could do how good the sleep was"; then his Apple Watch "Sleep Score"): the night that ended on the
 # day, scored like Apple's (health_data.sleep_score: duration 50, bedtime 30, interruptions 20). "High" (85+) adds GOOD_SLEEP_BONUS, "OK" (70+)
@@ -135,6 +146,17 @@ class DailyEvaluationTask:
         # D157 (live, 2026-12-10): the day before the first invited wearer joined was evaluated as a clean, fully caged day (pool, streak and
         # Trust). An additional wearer's first day is the one they accepted on; None: no bound (the owner). Set by the wiring.
         self.first_day: date | None = None
+        # D251 (owner, 2026-12-20, idea 8): the training-clean streak and its milestones. His install only; set by the wiring.
+        self.training_milestones = False
+
+    def _training_ok(self, day: date) -> bool:
+        """D251: the day's planned full session was verified, or came off (plans, health, an exemption); a day without one is fine too.
+        Short sessions are optional and never count against it."""
+        from obedience.service import get_training_outcomes
+        got = get_training_outcomes(self._core, self._user, day.isoformat(), day.isoformat()).get(day.isoformat())
+        if got is None or str(got["catalog_key"]).startswith("training:short:"):
+            return True
+        return got["status"] in ("passed", "cancelled")
 
     def run(self, now: datetime) -> list[str]:
         """Evaluates every finished local day that has not been evaluated yet; returns the dates done."""
@@ -401,6 +423,11 @@ class DailyEvaluationTask:
             check_ins_due=facts.check_ins_due, check_ins_ok=facts.check_ins_ok,
         )
         self._log_facts(day, facts, "clean" if clean else "not clean")
+        try:
+            trained = self._training_ok(day) if self.training_milestones else None
+        except Exception:
+            logger.exception("The day's training could not be read; the training streak is left as it was.")
+            trained = None
 
         def write(tx: Transaction, _s: object) -> bool:
             if tx.fetch_one("SELECT 1 FROM daily_evaluations WHERE user_id = ? AND local_date = ?", (self._user, day.isoformat())):
@@ -413,7 +440,13 @@ class DailyEvaluationTask:
             threshold = self._conditioning.threshold_in(tx, self._user) if self._conditioning is not None else 1
             done, total = ((facts.goals_met, facts.goals_assigned) if facts.goals_assigned
                            else (facts.check_ins_ok, facts.check_ins_due))
-            result = apply_day(pool_before, done, total, score, threshold, earning=facts.any_violations == 0, bonus=facts.training_bonus,
+            t_streak, reward = None, Decimal(0)
+            if trained is not None:                              # D251
+                prev = tx.fetch_one("SELECT training_streak_after FROM daily_evaluations WHERE user_id = ? AND training_streak_after IS NOT NULL "
+                                    "ORDER BY local_date DESC LIMIT 1", (self._user,))
+                t_streak = (int(prev["training_streak_after"]) if prev else 0) + 1 if clean and trained and facts.any_violations == 0 else 0
+                reward = milestone_reward(t_streak)
+            result = apply_day(pool_before, done, total, score, threshold, earning=facts.any_violations == 0, bonus=facts.training_bonus + reward,
                                cost=facts.cost, scale=facts.caged)
             if facts.caged < 1 and facts.any_violations == 0:
                 decision("daily_evaluation", "The clean-day progress was scaled by the hours locked (an exemption opened the lock).",
@@ -441,6 +474,11 @@ class DailyEvaluationTask:
                 (self._user, day.isoformat(), facts.goals_assigned, facts.goals_met, facts.check_ins_due, facts.check_ins_ok,
                  facts.violations, str(score), str(result.progress), str(result.pool_after), result.tokens_earned,
                  int(clean), step.streak, str(step.delta), _iso(now)))
+            if t_streak is not None:
+                tx.execute("UPDATE daily_evaluations SET training_streak_after = ?, milestone_bonus = ? WHERE user_id = ? AND local_date = ?",
+                           (t_streak, str(reward) if reward else None, self._user, day.isoformat()))
+                if reward:
+                    decision("daily_evaluation", "A training-clean milestone was reached.", local_date=day.isoformat(), days=t_streak)
             self._earn_back_in_transaction(tx, now)
             if self.release_forecast:
                 from release_engine.ledger import balance
@@ -453,7 +491,8 @@ class DailyEvaluationTask:
                 event_type="daily_evaluation.completed", source_module="system",
                 payload={"local_date": day.isoformat(), "tokens_earned": result.tokens_earned, "clean": clean,
                          "streak": step.streak, "trust_domain": self._domain, "check_ins_due": facts.check_ins_due,
-                         "check_ins_ok": facts.check_ins_ok},
+                         "check_ins_ok": facts.check_ins_ok,
+                         **({"training_streak": t_streak, "milestone_bonus": str(reward) if reward else None} if t_streak is not None else {})},
                 occurred_at=now))
             return True
 

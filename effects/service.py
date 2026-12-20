@@ -59,7 +59,7 @@ TRUST_CAUSES = {"hygiene_opening": "Relocked on time", "obedience_task": "Task d
                 "honest_week": "An honest week", "owned_up": "You owned up", "incident_withdrawn": "Incident withdrawn"}
 TRUST_NEAR = {"incident": "incident", "hygiene_misuse": "incident", "clean_streak": "day"}
 # The order effects are told in.
-_ORDER = ("Warning", "+", "Penalty window", "release token", "clean streak", "Trust")
+_ORDER = ("Warning", "+", "Penalty window", "release token", "milestone", "clean streak", "training streak", "Trust")
 
 
 def get_effects_between(core: CoreDatabase, user_id: str, start: datetime, end: datetime) -> list[dict]:
@@ -80,6 +80,11 @@ class _Sub:
     """A second effect from the same event: its own source id, so both are kept."""
     def __init__(self, event, part: str) -> None:
         self.id, self.occurred_at, self.payload = f"{event.id}:{part}", event.occurred_at, event.payload
+
+
+def _next_milestone(t: int) -> int:
+    from system.daily_evaluation import MILESTONE_EVERY, MILESTONES
+    return next((m for m in sorted(MILESTONES) if m > t), (t // MILESTONE_EVERY + 1) * MILESTONE_EVERY)
 
 
 def _tokens(value) -> str:
@@ -186,6 +191,12 @@ class EffectsRecord:
                                       "AND effect_text LIKE 'clean streak%' ORDER BY cause_key DESC LIMIT 1", (self.user_id, key))
                 text = "clean streak back to 0" if before is not None and before["effect_text"][13:14].isdigit() else "clean streak still 0"
             self._add(tx, _Sub(event, "streak"), cause_key=key, effect=text)
+        if p.get("training_streak") is not None:                     # D251: the training-clean streak and its milestones
+            t = int(p["training_streak"])
+            bonus = p.get("milestone_bonus")
+            self._add(tx, _Sub(event, "training"), cause_key=key, effect=(
+                f"milestone: {t} clean days with training (+{_tokens(bonus)} toward a token)" if bonus else
+                f"training streak {t} {'day' if t == 1 else 'days'} (next milestone at {_next_milestone(t)})" if t > 0 else "training streak 0"))
 
     # ------------------------------------------------------------------ telling him
 
