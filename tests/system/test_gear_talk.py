@@ -118,3 +118,12 @@ class TestAnotherWearer:
     def test_the_list_says_to_just_tell(self, tmp_path) -> None:
         said = talk(tmp_path, generic=True).tasks.gear_command(U, "gear", MORNING)
         assert "Just tell me when you get something new" in said and "gear add <piece> as" in said
+
+
+def test_a_bare_list_of_gear_is_what_they_have() -> None:
+    """Live, 2026-12-20: asked for the gear they own, a new wearer sent only a list."""
+    from system.gear_talk import _a_list
+    text = "Ropes, tape, cuffs, handcuffs, ball gags, nipple clamps, anal plugs, time lock, collar, leash, blindfold,"
+    assert _a_list(text, mentioned(text))
+    for other in ("I want a collar, a leash, cuffs and a gag", "Do you like ropes, cuffs, collars?", "I lost my collar, leash, cuffs"):
+        assert not _a_list(other, mentioned(other))

@@ -50,7 +50,9 @@ __all__ = ["Everyday", "ASK_WHEN_ALONE", "STOPPED", "HOURS_FIXED_AT", "ABOUT_PHO
 ABOUT_PHOTOS = ("one thing to agree to first. Every task ends with a photo in Chaster, and Chaster's community votes on it, so other Chaster users see that "
                 "photo. It shows only what the task names, never your face and nothing that identifies you or your home. Is that all right with you?")
 _YES = re.compile(r"(?:(?:yes|yeah|yep|sure|ok|okay|of course|absolutely|that'?s|it'?s|that is|it is|i'm|i am|all right|alright|fine|good|agreed?|i agree|with me|by me|with that|"
+                  r"(?:i'?m |i am )?ready|i do|i want (?:it|them|that|to)|i would like (?:it|them|that|to)|go ahead|do it|start (?:it|them)|let'?s go|"
                   r"sir|mistress|miss|please|thank you|thanks|no problem|completely|totally|perfectly)\b[\s,.!]*)+")
+_QUESTION = re.compile(r"(?:what|how|which|when|why|who|where|can|could|do|does|is|are|will|would)\b", re.IGNORECASE)
 _NO = re.compile(r"(?:no|nope|rather not|i'd rather not|i would rather not|i don't want that|not all right|not ok(?:ay)?|i'm not (?:ok(?:ay)?|all right|comfortable) with (?:that|it))"
                  r"(?:[\s,.!]*(?:sir|mistress|miss|thank you|thanks|please))*[\s,.!]*")
 
@@ -292,7 +294,12 @@ class Everyday:
         told = self.interview.answer(user_id, text, now) if self.interview is not None and switch_request(text) is None else None
         reply = told if told is not None else self._handled(user_id, text, now)
         if reply is None:
-            self._asked_photos, self._meant, self._why = False, None, None
+            # Live, 2026-12-20: "what other tasks are there" between "Do you want your erotic tasks to start?" and "yes i am ready" closed the
+            # card, and the yes went to the model. A question answers nothing, so an open yes/no card stays open across one.
+            asking = _QUESTION.match(" ".join(plain_text(text).split())) is not None or text.rstrip().endswith("?")
+            keep = self._meant if asking else None
+            self._asked_photos, self._why = False, None
+            self._meant = keep
             reply = self._what_they_mean(text, now)
         return reply
 

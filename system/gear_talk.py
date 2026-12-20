@@ -41,6 +41,7 @@ _WORDS: dict[str, str] = {
     "pup hood": "pup_hood", "puppy hood": "pup_hood", "dog hood": "pup_hood", "handcuffs": "handcuffs", "leather cuffs": "leather_cuffs", "fluffy cuffs": "toy_cuffs",
     "furry cuffs": "toy_cuffs", "bondage cuffs": "leather_cuffs", "bondage straps": "straps", "straps": "straps", "bondage harness": "bondage_harness",
     "bondage rope": "rope_cotton", "cotton rope": "rope_cotton", "soft rope": "rope_cotton", "hemp rope": "rope_hemp", "jute rope": "rope_hemp", "padlocks": "padlocks",
+    "ropes": "rope_cotton", "rope": "rope_cotton", "cuffs": "leather_cuffs", "ring gag": "gag", "ring gags": "gag",
     "vibrating butt plug": "deep_diver", "vibrating plug": "deep_diver", "anal vibrator": "deep_diver", "glass plug": "gildo_27", "butt plug": "butt_plug", "buttplug": "butt_plug",
     "anal plug": "butt_plug", "plug": "butt_plug", "dildo": "dildo", "magic wand": "wand", "wand vibrator": "wand", "wand": "wand", "vibrating sleeve": "sleeve",
     "treadmill": "treadmill", "rowing machine": "rower", "rower": "rower", "dumbbells": "weights", "dumbbell": "weights", "kettlebell": "weights", "free weights": "weights",
@@ -87,6 +88,13 @@ def mentioned(text: str) -> list[tuple[str, str]]:
         word = m.group(1)
         out.setdefault(_WORDS.get(word) or _WORDS[word.removesuffix("s")], word)
     return list(out.items())
+
+
+def _a_list(text: str, pieces: list[tuple[str, str]]) -> bool:
+    """Three or more distinct pieces in a comma list, with no word about wanting, losing or asking."""
+    folded = _folded(text)
+    return (len({p for p, _w in pieces}) >= 3 and folded.count(",") >= 2 and "?" not in text and _MAYBE_GONE.search(folded) is None
+            and re.search(r"\b(want|wish|would like|buy|buying|order|ordering|need)\b", folded) is None)
 
 
 def owns_in_plain_words(text: str, word: str) -> bool:
@@ -144,8 +152,12 @@ class GearTalk:
         owned = self._obedience.owned_gear()
         add, gone = [], []
         pieces = mentioned(text)
+        if not sure and _a_list(text, pieces):
+            # Live, 2026-12-20: asked for "the gear you own", a new wearer sent a bare list ("Ropes, tape, cuffs, handcuffs, ball gags, ...");
+            # with no verb the model read none of it as theirs. A list of several pieces is what they have; they still confirm with a yes.
+            sure = tuple(dict.fromkeys(p for p, _w in pieces))
         pieces += [(p, ROLE[p]) for p in sure if p not in {q for q, _w in pieces}]
-        for piece, word in pieces[:MOST]:
+        for piece, word in (pieces if sure else pieces[:MOST]):          # pieces code is sure of need no model call
             if piece in GYM and not self._obedience.generic_names:
                 continue                                                  # the owner's gym has its own plan
             if piece in owned or self._same_kind(piece, word, owned, text):

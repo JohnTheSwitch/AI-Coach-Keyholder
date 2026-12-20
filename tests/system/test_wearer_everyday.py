@@ -498,6 +498,16 @@ class TestAnyWording:
         day.rt.everyday.meaning = broken
         assert day.ask("I was hoping the naughty part could begin") is None and not day.rt.features.is_on(day.user, "erotic_tasks")
 
+    def test_a_question_in_between_keeps_the_card_open(self, day) -> None:
+        """Live, 2026-12-20: "what other tasks are there" closed "Do you want your erotic tasks to start?" and "yes i am ready" went to the model."""
+        TestAsking().ready(day)
+        day.rt.everyday.meaning = lambda text: "TASKS_ON"
+        assert day.ask("will you give me tasks")
+        day.rt.everyday.meaning = lambda text: None
+        day.ask("what other tasks are there")
+        said = day.ask("yes i am ready")
+        assert said is not None and ("Erotic tasks are on" in said or "one thing to agree to first" in said)
+
     def test_never_that_one_again(self, day) -> None:
         day.rt.kinks.command(day.user, "kinks love nudity", NOW)
         day.rt.everyday.obedience = SimpleNamespace(last_task_key=lambda: "kink:nudity:1", has_task_now=lambda: False, open_task=lambda: None)

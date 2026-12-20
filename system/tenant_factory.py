@@ -515,6 +515,7 @@ class TenantFactory:
         self._recover_hours(runtime, core, db, tenant, now)
         self._read_again(runtime, core, db, tenant, now)
         self._new_kink_areas(runtime, core, db, tenant, now)
+        self._listed_gear(runtime, core, db, tenant, now)
         self._answer_again(runtime, core, now)
         runtime.application_service.answer_later = True                 # D205: a message the model can't answer now is answered later, never "I can't"
         runtime.extra_ticks.append(("answer later", runtime.application_service.answer_later_now))
@@ -778,6 +779,37 @@ class TenantFactory:
                                                                               actions=card.actions, now=now + timedelta(seconds=1)))
         except Exception:
             logger.exception("The question about the task photos could not be asked; erotic tasks stay off until it is.")
+
+    @staticmethod
+    def _listed_gear(runtime, core: CoreDatabase, db, tenant, now) -> None:
+        """Live, 2026-12-20: a new wearer listed their gear in one message and nothing was saved (a bare list read as nobody's). With no gear
+        saved yet, the newest such list from the last 7 days is put to them as the usual yes/no question, once. Never raises."""
+        day, obedience = getattr(runtime, "everyday", None), getattr(runtime, "obedience", None)
+        gear = getattr(day, "gear", None) if day is not None else None
+        if gear is None or obedience is None or tenant.accepted_at is None:
+            return
+        try:
+            from datetime import timedelta
+            from infrastructure.database import apply_transition
+            from notifications.queue import enqueue_in_transaction
+            from system.gear_talk import _a_list, mentioned
+            if obedience.owned_gear():
+                return
+            key = "settings:listed_gear"
+            with core.transaction() as tx:
+                if tx.fetch_one("SELECT 1 FROM notifications WHERE dedupe_key = ?", (key,)) is not None:
+                    return
+            for _at, text in reversed(list(db.get_user_messages_between(now - timedelta(days=7), now))):
+                if not _a_list(text, mentioned(text)):
+                    continue
+                asked = gear.notice(runtime.wearer_user_id, text, now)
+                if asked is not None:
+                    apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(
+                        tx, user_id=runtime.wearer_user_id, kind="settings", dedupe_key=key, now=now,
+                        text="You listed your gear earlier and I hadn't saved it. " + asked.text, actions=asked.actions))
+                return
+        except Exception:
+            logger.exception("A gear list the wearer sent before could not be put to them; they can send it again.")
 
     @staticmethod
     def _new_kink_areas(runtime, core: CoreDatabase, db, tenant, now) -> None:

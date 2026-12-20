@@ -60,6 +60,9 @@ _BACKSTOP_RETRY = timedelta(hours=1)
 _DECISION_GRACE = timedelta(minutes=16)      # executor expires a decision after 15 minutes
 
 
+OBSERVE_WHILE_HELD = timedelta(minutes=10)      # the lock is still read while lock actions are halted (reading changes nothing)
+
+
 @dataclass
 class TickReport:
     notes: list[str] = field(default_factory=list)       # short outcome codes only; never times
@@ -107,6 +110,7 @@ class ReleaseEnginePeriodicTask:
         # the PC asleep) is not a failure.
         self._failing_since: datetime | None = None
         self._first_sight_at: datetime | None = None
+        self._observed_at: datetime | None = None
         self.first_sight_every: timedelta | None = _FIRST_SIGHT_EVERY        # None: no first-sighting freeze (tests of other rules)
         # Owner, 2026-11-28 ("a higher initial timer ... when the system picks it up and freezes it, it would also set the timer to 0"): set
         # in his own wiring only. A lock first seen at or after this moment has its remaining time removed once, after it is frozen.
@@ -173,8 +177,22 @@ class ReleaseEnginePeriodicTask:
             logger.debug("Could not gather the facts for the decision log.", exc_info=True)
         return facts
 
+    def _observe_while_held(self, now: datetime) -> None:
+        """Live, 2026-12-20: a new wearer's lock was never read while their execution halt held (every read sat behind an action), so the
+        bot told them it couldn't see a lock. Reading changes nothing, so it goes on while halted, every OBSERVE_WHILE_HELD."""
+        if self._can_execute and not self._halted():
+            return
+        if self._observed_at is not None and now - self._observed_at < OBSERVE_WHILE_HELD:
+            return
+        self._observed_at = now
+        try:
+            self._refresh(now)
+        except Exception:
+            logger.exception("Reading the lock while actions are halted failed; it is read again later.")
+
     def _run(self, now: datetime) -> TickReport:
         report = TickReport()
+        self._observe_while_held(now)
         self.sync(now, report)
         if self._engine.open_authorizations(self._user):
             report.add("release_in_flight")
