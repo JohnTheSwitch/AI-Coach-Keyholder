@@ -282,6 +282,13 @@ class LineService:
         if get_withdrawn_incidents_in_transaction(tx, [incident_id]):
             decision("lines", "No lines: the incident was already withdrawn.", incident_id=incident_id)
             return
+        punish = getattr(self, "punish", None)                   # D253: the keyholder may choose another punishment (trial)
+        if punish is not None:
+            if required == LINES_WARNING:
+                if punish.choose_for_warning_in_transaction(tx, incident_id, event.occurred_at) != "lines":
+                    return
+            else:
+                punish.toy_free_in_transaction(tx, incident_id, event.occurred_at)
         if _beginner(tx):
             required = BEGINNER_LINES["warning"] if required == LINES_WARNING else BEGINNER_LINES["window"]
         rule = event.payload.get("rule_group_id")

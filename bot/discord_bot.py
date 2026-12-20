@@ -229,6 +229,7 @@ class CoachKeyholderBot(discord.Client):
         self.sleep_photo_loop = None             # health_data.sleep_photo.SleepPhoto.loop: the morning Sleep Score question (owner, 2026-12-03)
         self.duolingo_loop = None                # learning.duolingo.DuolingoStreak.loop: the 20:00 reminder (D148)
         self.milestones_loop = None              # milestones.service.Milestones.loop: milestone cards (D116, owner 2026-12-05)
+        self.punishments_loop = None             # D253: punishments.service.Punishments.loop: plans a chosen posture
         self.tease_rewards_loop = None           # D252: tease_rewards.service.TeaseRewards.loop: workouts earn tease sessions
         self.evening_summary_loop = None         # D250: evening_summary.service.EveningSummary.loop: the 21:00 summary
         self.effects_loop = None                 # D249: effects.service.EffectsRecord.loop: one effect line per cause
@@ -326,6 +327,8 @@ class CoachKeyholderBot(discord.Client):
             self._duolingo_task = asyncio.create_task(self.duolingo_loop, name="duolingo")
         if self.milestones_loop is not None:
             self._milestones_task = asyncio.create_task(self.milestones_loop, name="milestones")
+        if self.punishments_loop is not None:
+            self._punishments_task = asyncio.create_task(self.punishments_loop, name="punishments")
         if self.tease_rewards_loop is not None:
             self._tease_rewards_task = asyncio.create_task(self.tease_rewards_loop, name="tease-rewards")
         if self.evening_summary_loop is not None:
@@ -1903,6 +1906,20 @@ def main() -> None:
                     line_service.toy_level = obedience.toy_levels.level
                 line_service.zone = ZoneInfo(config.app_timezone)
                 line_service.clock = clock.now
+            # D253 (owner, 2026-12-20, idea 1 as a trial he can switch off): the keyholder chooses the punishment for a Warning.
+            punish = None
+            if obedience is not None:
+                try:
+                    from features.service import get_feature_on_in_transaction as _fon
+                    from punishments.service import FEATURE as _PUNISH, Punishments
+                    punish = Punishments(core, user_id=notice_user, today=obedience._ports.today,
+                                         on_in_transaction=lambda tx: _fon(tx, notice_user, _PUNISH), plan_task=obedience.plan_punishment_task)
+                    line_service.punish = punish
+                    bot.punishments_loop = punish.loop(now=clock.now)
+                    logger.info("Chosen punishments are active (trial; `chosen punishments off` switches them off).")
+                except Exception:
+                    logger.exception("Chosen punishments could not be set up; NOT active.")
+                    punish = None
             # D252 (owner, 2026-12-20, idea 4 as a trial he can switch off): a verified workout earns a tease session (20 min, short 10).
             if obedience is not None and getattr(obedience, "toy", None) is not None:
                 try:
@@ -1916,6 +1933,7 @@ def main() -> None:
                         today=obedience._ports.today, toy=obedience.toy,
                         level=(obedience.toy_levels.level if getattr(obedience, "toy_levels", None) is not None else (lambda: 0.5)),
                         on=lambda: get_feature_on(core, notice_user, _TEASE), clock=clock.now,
+                        blocked=(punish.blocked if punish is not None else (lambda now: False)),
                         local_clock=lambda dt, z=_tz: dt.astimezone(z).strftime("%a %H:%M"))
                     tease.recover(clock.now())
                     bot.tease_rewards = tease

@@ -34,19 +34,20 @@ __all__ = ["FEATURES", "Features", "get_feature_on", "get_feature_on_in_transact
 FEATURES: dict[str, tuple[str, str]] = {
     "workouts": ("workouts", "the training plan and workout tasks"),
     "erotic_tasks": ("erotic tasks", "the daily erotic / BDSM obedience task"),
-    "protocol": ("protocol", "the protocol ladder (morning report rung, asking properly, title, thank-yous, kneeling)"),
+    "protocol": ("protocol", "the protocol ladder (asking properly, title, thank-yous, kneeling)"),
     "morning_report": ("morning report", "the morning report"),
     "lines": ("lines", "lines for confirmed incidents and release lines"),
     "temptations": ("temptations", "temptation offers"),
-    "task_board": ("task board", "the weekly task board (chores, fitness, discipline and one erotic task, each with a reward)"),
+    "task_board": ("task board", "the weekly task board, each task with a reward"),
     "recovery_tasks": ("recovery tasks", "chores offered during a Penalty Window, each verified one taking 2 hours off it"),
     # Owner, 2026-11-16: only the relock after a release earned with a token; hygiene, exemption and relock-picture checks stay mandatory.
-    "milestones": ("milestones", "milestone cards: days in the lock and tasks done (D116)"),
-    "sleep_score": ("sleep score", "a Sleep Score screenshot each morning: a night of 70+ adds to the next token (D141; per wearer D151)"),
-    "duolingo": ("duolingo", "a Duolingo streak screenshot each day: +0.05 toward the next token, a reminder at 20:00 (D148)"),
-    "chats": ("chats", "a short message from me once a day in your free time, about something you told me (D188)"),
+    "milestones": ("milestones", "milestone cards: days in the lock and tasks done"),
+    "sleep_score": ("sleep score", "a Sleep Score screenshot each morning: a night of 70+ adds to the next token"),
+    "duolingo": ("duolingo", "a Duolingo streak screenshot each day: +0.05 toward the next token, a reminder at 20:00"),
+    "chats": ("chats", "a short message from me once a day in your free time, about something you told me"),
     "tease_rewards": ("tease rewards", "a tease session for each verified workout (trial)"),
-    "release_relock": ("release relock", "the 2-hour window to relock after a token release (off: no consequence for relocking later)"),
+    "chosen_punishments": ("chosen punishments", "the bot picks lines, kneeling or corner time (trial)"),
+    "release_relock": ("release relock", "the 2-hour window to relock after a token release"),
 }
 _BY_WORDS = {words: key for key, (words, _about) in FEATURES.items()}
 

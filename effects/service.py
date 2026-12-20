@@ -59,7 +59,7 @@ TRUST_CAUSES = {"hygiene_opening": "Relocked on time", "obedience_task": "Task d
                 "honest_week": "An honest week", "owned_up": "You owned up", "incident_withdrawn": "Incident withdrawn"}
 TRUST_NEAR = {"incident": "incident", "hygiene_misuse": "incident", "clean_streak": "day"}
 # The order effects are told in.
-_ORDER = ("Warning", "+", "Penalty window", "release token", "milestone", "clean streak", "training streak", "Trust")
+_ORDER = ("Warning", "+", " min ", "Penalty window", "no toy", "release token", "milestone", "clean streak", "training streak", "Trust")
 
 
 def get_effects_between(core: CoreDatabase, user_id: str, start: datetime, end: datetime) -> list[dict]:
@@ -80,6 +80,12 @@ class _Sub:
     """A second effect from the same event: its own source id, so both are kept."""
     def __init__(self, event, part: str) -> None:
         self.id, self.occurred_at, self.payload = f"{event.id}:{part}", event.occurred_at, event.payload
+
+
+def _short_day(local: str | None) -> str:
+    if not local:
+        return "a coming day"
+    return f"{int(local[8:10])} {_MONTHS[int(local[5:7]) - 1]}"
 
 
 def _next_milestone(t: int) -> int:
@@ -112,7 +118,14 @@ class EffectsRecord:
             "penalty_window.extended": lambda tx, e: self._add(tx, e, cause_key=f"near-incident:{e.id}", effect="Penalty window longer"),
             "trust_domain.recalculated": self._trust,
             "daily_evaluation.completed": self._day,
+            "punishments.chosen": self._chosen,                                   # D253
+            "punishments.toy_free_day": lambda tx, e: self._on_incident(tx, e, f"no toy sessions on {_short_day(e.payload.get('local_date'))}"),
         }
+
+    def _chosen(self, tx: Transaction, event) -> None:
+        p = event.payload
+        if p.get("kind") in ("kneel", "corner"):
+            self._on_incident(tx, event, f"{p.get('minutes')} min {'kneeling' if p['kind'] == 'kneel' else 'corner time'}")
 
     def _add(self, tx: Transaction, event, *, cause_key: str, cause: str | None = None, effect: str | None = None) -> None:
         if tx.execute("INSERT OR IGNORE INTO effect_lines (id, user_id, cause_key, cause_text, effect_text, source_event_id, occurred_at) "

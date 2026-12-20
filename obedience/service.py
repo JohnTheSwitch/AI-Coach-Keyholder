@@ -156,6 +156,8 @@ OPTIONAL_SLOT = 3
 # D224 (owner, 2026-12-17: "Take all of the rights listed"): a task Claude sets for a day, beside the day's own task, run like a board task.
 CLAUDE_SLOT = 5
 CLAUDE_KEY = "claude:task"
+PUNISH_SLOT = 6               # D253 (owner, 2026-12-20, idea 1 trial): a punishment the keyholder chose (kneeling, corner time), one a day
+PUNISH_KEY = "punishment:"
 OPTIONAL_ASK = ("An optional task today, if you want it. Are you alone right now? Alone gets the full version, not alone a discreet one. "
                 "Skipping costs nothing; once you take it, it counts like any task.")
 PREP_AHEAD = timedelta(minutes=30)      # owner, 2026-11-15: the clean-up heads-up comes this long before an erotic task
@@ -762,7 +764,8 @@ def get_obedience_today(core: CoreDatabase, user_id: str, local_date: str, clock
                 if r["catalog_key"].startswith("training:short:") else
                 "training session" if r["catalog_key"].startswith("training:") else
                 "optional obedience task (skipping it when asked costs nothing; once he takes it, it counts)" if r["slot"] == OPTIONAL_SLOT else (
-            "task-board task" if r["catalog_key"].startswith("board:") else "task set by Claude" if r["catalog_key"] == CLAUDE_KEY else "obedience task"))
+            "task-board task" if r["catalog_key"].startswith("board:") else "task set by Claude" if r["catalog_key"] == CLAUDE_KEY else
+            "punishment your keyholder chose" if r["catalog_key"].startswith(PUNISH_KEY) else "obedience task"))
         state = _STATE_WORDS.get(r["status"], r["status"])
         if r["status"] == "passed" and r["outcome"] != "verified":
             state = "closed without a verdict, no consequence"
@@ -1598,7 +1601,8 @@ class ObedienceTasks:
         else:
             version = "" if self._ports.only_alone(now) else {ALONE: "the full version, you're alone", DISCREET: "a discreet version",
                                                               BUSY: "one to wear while you do other things"}.get(mode, "")
-            what = "Your board task" if row.get("slot") == 2 else "Your task from Claude" if row.get("slot") == CLAUDE_SLOT else "Your task for today"
+            what = ("Your board task" if row.get("slot") == 2 else "Your task from Claude" if row.get("slot") == CLAUDE_SLOT else
+                    "Your punishment" if row.get("slot") == PUNISH_SLOT else "Your task for today")
             head = f"{what} is in Chaster now ({version}):" if version else f"{what} is in Chaster now:"
             erotic = not key.startswith(("workout_", "board:")) or key.startswith("board:e:")
             # Owner, 2026-11-16 (A0b): the standing reminders in full at most once a week; a restraint task always keeps one short line.
@@ -2604,6 +2608,27 @@ class ObedienceTasks:
         return None if row is None else dict(row)
 
     EXCUSES = ("plans", "health_or_safety", "exemption")
+
+    def plan_punishment_task(self, day: date, kind: str, text: str, now: datetime) -> str | None:
+        """D253: a punishment the keyholder chose (slot PUNISH_SLOT, at most one a day: the first day from `day` on with none). It runs
+        like Claude's task: in free time, Chaster task, photo, the usual consequences; nothing about it is erotic. Returns the row id."""
+        for offset in range(7):
+            d = day + timedelta(days=offset)
+            row_id = str(uuid.uuid4())
+
+            def write(tx: Transaction, _s: object, d=d, row_id=row_id) -> bool:
+                done = tx.execute("INSERT OR IGNORE INTO obedience_tasks (id, user_id, local_date, catalog_key, text, planned_at, status, created_at, slot) "
+                                  "VALUES (?, ?, ?, ?, ?, ?, 'planned', ?, ?)",
+                                  (row_id, self.user_id, d.isoformat(), PUNISH_KEY + kind, text, _iso(now), _iso(now), PUNISH_SLOT)).rowcount == 1
+                if done:
+                    write_event(tx, DomainEvent(event_type="obedience.punishment_planned", source_module="obedience", occurred_at=now,
+                                                payload={"obedience_task_id": row_id, "local_date": d.isoformat(), "kind": kind}))
+                return done
+
+            if apply_transition(self._core, write=write):
+                decision("obedience", "A punishment the keyholder chose was planned.", day=d.isoformat(), kind=kind)
+                return row_id
+        return None
 
     def plan_claude_task(self, day: date, text: str, planned_at: datetime, *, reason: str, now: datetime) -> str | None:
         """D224: a task Claude sets for `day` (slot CLAUDE_SLOT, one a day), started at `planned_at` like a board task: Chaster task, photo,
