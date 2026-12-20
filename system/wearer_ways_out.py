@@ -14,8 +14,8 @@ __all__ = ["ways_out"]
 
 
 def ways_out(*, allowance: tuple[int, int] | None, partner: bool, free_weekend: bool, relock_rule: bool) -> str:
-    lines = ["How your lock opens. Each time I open Chaster's hygiene opening: the combination appears in Chaster, your lock isn't ended, and you "
-             "relock there when you're done."]
+    lines = ["How your lock opens (each time through Chaster's hygiene opening: the combination appears there, your lock goes on, and you relock "
+             "when you're done):"]
     if allowance is not None:
         breaks, minutes = allowance
         lines.append(f"- To clean: say `hygiene opening`. {breaks} a week, {minutes} minutes each.")

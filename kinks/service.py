@@ -51,11 +51,11 @@ _SAME = {"collars": "collar", "furry": "pet_play", "pup": "pet_play", "puppy": "
          "sissy": "feminization", "ballbusting": "cbt", "role play": "roleplay", "roleplaying": "roleplay", "lines": "writing"}
 _DECIDE = re.compile(r"^kinks?\s+(reject|allow)\s+(\d+)$", re.IGNORECASE)
 
-ASK_TEXT = ("To shape your tasks around you, rate these areas. Answer with lines like:\n"
-            "`kinks love bondage discipline`\n`kinks like protocol service`\n`kinks maybe impact`\n`kinks limit feminization cbt`\n"
+ASK_TEXT = ("Your kinks, so tasks fit you: one line per level (love, like, maybe, limit), for example\n"
+            "`kinks love bondage discipline`\n`kinks limit feminization cbt`\n"
             "Areas: " + ", ".join(words for words, _a in AREAS.values()) + ".\n"
-            "Only what you love or like gives tasks; a limit is never touched. `kinks` shows your profile; `kink tasks` lists the tasks "
-            "that fit you, and `kink reject <number>` removes one at once.")
+            "Only love and like give tasks; a limit is never touched. `kinks` shows your profile, `kink tasks` the tasks that fit, "
+            "`kink reject <number>` removes one.")       # D247 (owner, 2026-12-20): shorter
 
 
 def get_kink_profile(core: CoreDatabase, user_id: str) -> dict[str, str]:

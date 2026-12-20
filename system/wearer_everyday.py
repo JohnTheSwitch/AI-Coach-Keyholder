@@ -47,8 +47,8 @@ __all__ = ["Everyday", "ASK_WHEN_ALONE", "STOPPED", "HOURS_FIXED_AT", "ABOUT_PHO
 
 # Consent (D161, 2026-12-10): the invitation names the community only for spot checks. Somebody whose limit is "nothing public" must know who sees the photo of an
 # erotic task before the first one, so the switch starts them only after a clear yes to this.
-ABOUT_PHOTOS = ("there is one thing you have to agree to. Every task ends with a photo in Chaster, and Chaster's community votes on whether it shows the task. So other "
-                "Chaster users see that photo. It shows only what the task names, never your face and nothing that identifies you or your home. Is that all right with you?")
+ABOUT_PHOTOS = ("one thing to agree to first. Every task ends with a photo in Chaster, and Chaster's community votes on it, so other Chaster users see that "
+                "photo. It shows only what the task names, never your face and nothing that identifies you or your home. Is that all right with you?")
 _YES = re.compile(r"(?:(?:yes|yeah|yep|sure|ok|okay|of course|absolutely|that'?s|it'?s|that is|it is|i'm|i am|all right|alright|fine|good|agreed?|i agree|with me|by me|with that|"
                   r"sir|mistress|miss|please|thank you|thanks|no problem|completely|totally|perfectly)\b[\s,.!]*)+")
 _NO = re.compile(r"(?:no|nope|rather not|i'd rather not|i would rather not|i don't want that|not all right|not ok(?:ay)?|i'm not (?:ok(?:ay)?|all right|comfortable) with (?:that|it))"

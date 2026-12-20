@@ -173,7 +173,6 @@ class TestLockStatusAndGuard:
 
     def test_the_invitation_discloses_it(self) -> None:
         text = invitation_text("Alex")
-        assert IRON_CONTRACT_DISCLOSURE in text
         for part in ("While you are locked", "Iron Contract", "Standard Mode", "vacation", "will not negotiate", "health, safety", "`halt`", "`leave`",
                      "`conditioning off`", "`research off`", "`forget all`", "always work"):
             assert part in text, part

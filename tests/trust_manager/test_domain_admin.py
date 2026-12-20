@@ -87,7 +87,7 @@ def test_only_the_cli_creates_domains_with_consent() -> None:
     # invitation the wearer accepted (only an ACTIVE tenant is ever built).
     factory = (ROOT / "system" / "tenant_factory.py").read_text(encoding="utf-8")
     assert "from trust_manager.domain_admin import ensure_domains_with_consent, named_trust_domains" in factory
-    assert "explanation=invitation_text(tenant.display_name)" in factory and "TrustDomainAdmin" not in factory
+    assert "explanation=invitation_shown(tenant)" in factory and "TrustDomainAdmin" not in factory
     assert 'raise TenantError("only an active tenant can be built")' in factory
 
 

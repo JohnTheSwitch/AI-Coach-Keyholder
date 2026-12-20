@@ -28,7 +28,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Awaitable, Callable
 
 from application.models import EmbedSpec, IncomingMessage, OutgoingMessage
@@ -54,13 +54,13 @@ from infrastructure.pass_errors import log_pass_failure
 
 logger = logging.getLogger("ai_coach_keyholder.system.tenant_gateway")
 
-__all__ = ["TenantGateway", "GatewayReply", "InvitationNotifier", "WEARER_HALT_REASON", "TEXTS", "invitation_text"]
+__all__ = ["TenantGateway", "GatewayReply", "InvitationNotifier", "WEARER_HALT_REASON", "TEXTS", "invitation_text", "invitation_shown", "INVITED_REMINDER"]
 
 CONSENT_TARGET = "multi_wearer_keyholder"
 
 # Owner, 2026-11-28: the experience level at onboarding (the beginner profile decided by Claude).
-EXPERIENCE_ASK = ("You start at the Beginner level: gentler numbers while you learn the system. If you already have real lock experience, "
-                  "send `experience experienced` within your first week to start at Standard instead.")
+EXPERIENCE_ASK = ("You start at the Beginner level (gentler numbers). Real lock experience? Send `experience experienced` within your first week "
+                  "to start at Standard.")         # D247: shorter
 
 TEXTS = {
     "stranger": "This bot only talks with people its keyholder has invited.",
@@ -68,9 +68,8 @@ TEXTS = {
     "experience_set": "Noted: you start at Standard. Advanced stays a separate request later (`mode request advanced`).",
     "experience_beginner": "Noted: you stay at the Beginner level. It moves on by itself as you go.",
     "experience_late": "Your starting level is already settled; levels change through `mode request ...` now.",
-    "accepted": ("Welcome. You have joined. First set your time zone, for example `timezone Europe/Berlin`, and your public holidays, "
-                 "for example `holidays DE` or `holidays none`. Then send any message to start setting up. At any time: `halt` stops every lock action at once, "
-                 "`leave` ends your membership.\n" + EXPERIENCE_ASK),
+    "accepted": ("Welcome, you're in! First your time zone (`timezone Europe/Berlin`) and public holidays (`holidays DE` or `holidays none`), "
+                 "then any message to set up. `halt` stops every lock action at once, `leave` ends your membership.\n" + EXPERIENCE_ASK),
     "accept_failed": "That did not work, nothing was changed. Please try again.",
     "declined": "You declined the invitation. Nothing about you is kept as an active membership.",
     "suspended": "Your keyholder has paused your membership for now. `halt` and `leave` still work at any time.",
@@ -125,6 +124,31 @@ OPERATOR_DISCLOSURE = ("Your records (messages, check-ins, tasks, your lock's da
 
 
 def invitation_text(name: str) -> str:
+    """D247 (owner, 2026-12-20: "I thought it was a lot. Could that be abridged?"): the same facts in short lines. It is the consent the wearer
+    accepts, so every disclosure stays (tests pin each phrase), and the markers the consent checks read ("behavioral telemetry", "Iron
+    Contract") stay in it."""
+    from behavioral_telemetry.store import DISCLOSURE_MARKER, RETENTION_DAYS
+    from iron_contract.guard import IRON_CONTRACT_MARKER
+    return (f"Hello {name}! The keyholder of this bot invited you to let it be the keyholder for your Chaster lock. In short:\n"
+            "- It may lock and release your lock within its safety rules. `halt` stops every lock action at once, `leave` ends everything.\n"
+            "- Your records stay on your keyholder's computer; as the operator they can see them and use them to improve the system.\n"
+            "- Progressive Conditioning: earning a release gets gradually harder; the exact amount stays hidden. `conditioning off` keeps it at its "
+            "current level.\n"
+            "- Coaching Memory keeps your goals, patterns and quotes (`memory` shows it, `forget` erases it); the bot may write private suggestions "
+            "about your regime to your keyholder.\n"
+            f"- Your keyholder gets {DISCLOSURE_MARKER} (chat response times, token use, daily results), kept {RETENTION_DAYS} days: `telemetry` "
+            "shows it, `forget all` erases it, and nothing is sent anywhere unless you separately opt in.\n"
+            f"- {IRON_CONTRACT_MARKER}: While you are locked you can't switch back to Standard Mode or schedule or cancel a vacation, and the coach "
+            "will not negotiate deadlines or excuses. Your health, safety and real emergencies always come first, and `halt`, `leave`, "
+            "`conditioning off`, `research off` and `forget all` always work.\n"
+            "- A coach proposes goals; they start only on your own button. Some Done reports are spot-checked with a Chaster photo task; "
+            "`proof checks off` stops that.\n"
+            "- You start at the beginner level with the extras (erotic tasks, workouts, temptations, protocol) off; `features` shows them.\n"
+            "Reply `accept` to join or `decline` to refuse. Nothing happens until you accept.")
+
+
+def _invitation_v1(name: str) -> str:
+    """The invitation as worded until D247: the consent recorded for anyone invited before then is the text they actually saw."""
     return (f"Hello {name}. The keyholder of this bot has invited you to let it act as a keyholder for your Chaster lock.\n"
             "If you accept: the bot keeps your own separate records (goals, check-ins, trust) and may lock or release your managed lock "
             "within its safety rules. You can stop every lock action at any moment with `halt`, and end everything with `leave`.\n"
@@ -134,6 +158,18 @@ def invitation_text(name: str) -> str:
             "with `conditioning off`; it then stays at its current level. " + COACH_DISCLOSURE + " " + TELEMETRY_DISCLOSURE + " "
             + IRON_CONTRACT_DISCLOSURE + " " + OPERATOR_DISCLOSURE + "\n"
             "Reply `accept` to join or `decline` to refuse. Nothing happens until you accept.")
+
+
+D247_AT = datetime(2026, 12, 20, 9, 30, tzinfo=timezone.utc)      # invitations sent before this showed the long wording
+INVITED_REMINDER = ("Reply `accept` to join or `decline` to refuse. Nothing happens until you accept. Send `invitation` to read it again.")
+
+
+def invitation_shown(tenant) -> str:
+    """D247: the invitation this person was actually shown (the long wording for anyone invited before D247_AT)."""
+    invited = getattr(tenant, "invited_at", None)
+    if invited is not None and invited.tzinfo is not None and invited < D247_AT:
+        return _invitation_v1(tenant.display_name)
+    return invitation_text(tenant.display_name)
 
 
 @dataclass(frozen=True)
@@ -243,12 +279,13 @@ class TenantGateway:
                 return GatewayReply(TEXTS["accept_failed"])
             runtime = await self._supervisor.get_or_build(accepted.id)
             if runtime is not None:
-                self._record_consent(Database(runtime.db_path, core=runtime.core), now, tenant.display_name)
+                self._record_consent(Database(runtime.db_path, core=runtime.core), now, invitation_shown(tenant))
             return GatewayReply(TEXTS["accepted"])
         if command == "decline":
             self._registry.leave(discord_id=incoming.external_user_id, now=now)
             return GatewayReply(TEXTS["declined"])
-        return GatewayReply(invitation_text(tenant.display_name))
+        # D247 (owner, 2026-12-20: "This part was already sent, so PLEASE don't send it again"): only on request.
+        return GatewayReply(invitation_shown(tenant) if command == "invitation" else INVITED_REMINDER)
 
     async def chaster_command(self, tenant_id: str, text: str) -> str | tuple[str, str] | None:
         """Owner, 2026-11-28: a wearer on Chaster has the same gateway commands as on Discord: `halt`, `resume`, `leave`, `timezone`,
@@ -327,7 +364,7 @@ class TenantGateway:
         command = invitation_answer(text)
         # D155: what they wrote is not kept before they accept, only what it was taken for.
         decision("join", "An invited person answered over Chaster.", tenant=tenant.id, name=tenant.display_name,
-                 taken_as=command or "something else: the invitation is sent again")
+                 taken_as=command or "something else: a short reminder (D247)")
         now = self._clock.now()
         if command == "accept":
             accepted = self._registry.accept_chaster(chaster_account_id=account, now=now)
@@ -337,18 +374,19 @@ class TenantGateway:
             runtime = await self._supervisor.get_or_build(accepted.id)
             decision("join", "They joined over Chaster.", tenant=accepted.id, started=runtime is not None)
             if runtime is not None:
-                self._record_consent(Database(runtime.db_path, core=runtime.core), now, tenant.display_name)
+                self._record_consent(Database(runtime.db_path, core=runtime.core), now, invitation_shown(tenant))
             return TEXTS["accepted"]
         if command == "decline":
             self._registry.leave_chaster(chaster_account_id=account, now=now)
             return TEXTS["declined"]
-        return invitation_text(tenant.display_name)
+        asked = (text or "").strip().lower().strip("`'\"\u201c\u201d.!? \n") == "invitation"
+        return invitation_shown(tenant) if asked else INVITED_REMINDER        # D247: never the whole text again unasked
 
-    def _record_consent(self, db: Database, now: datetime, name: str) -> None:
+    def _record_consent(self, db: Database, now: datetime, shown: str) -> None:
         try:
             db.save_consent_record(ConsentRecord(
                 created_at=now, target_type=ConsentTargetType.INTEGRATION, target_id=CONSENT_TARGET,
-                action=ConsentAction.APPROVED, explanation_shown=invitation_text(name), user_comment="accept"))
+                action=ConsentAction.APPROVED, explanation_shown=shown, user_comment="accept"))
         except Exception:
             logger.exception("Recording the acceptance in the tenant database failed; the registry still holds the acceptance time.")
 

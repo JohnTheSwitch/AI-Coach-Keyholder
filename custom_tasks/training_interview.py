@@ -106,7 +106,7 @@ class TrainingInterview:
         known = self._gym()
         have = (f"So far I know: {', '.join(known)}. What else is there, for example a bench, a pull-up bar or a mat? And how heavy are your weights?" if known else
                 "What do you have at home or in your gym? And if you have weights, how heavy are they?")
-        return ("I want you on a training plan, one that fits you and nobody else. For that I need to know a few things. Answer in your own words, all at once or bit by bit:\n"
+        return ("I want you on a training plan that fits you. Tell me, in your own words, all at once or bit by bit:\n"
                 f"- Your equipment. {have}\n"
                 "- Which days suit you, and how long may a session be?\n"
                 "- What exercise do you do now, and how often?\n"

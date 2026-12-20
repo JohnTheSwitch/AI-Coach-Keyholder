@@ -148,8 +148,8 @@ class OnboardingService:
 
     def _language_prompt_text(self) -> str:
         return (
-            "Welcome! Let's get you set up — this only takes a moment.\n\n"
-            "What language would you like to use?\n"
+            "Welcome! A quick setup.\n"
+            "Language?\n"
             "1) English"
         )
 

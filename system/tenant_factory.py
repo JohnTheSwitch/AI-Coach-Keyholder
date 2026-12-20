@@ -297,13 +297,13 @@ class TenantFactory:
 
         # 2b. Owner, 2026-11-13: the Trust domains this tenant's configuration names, created once with consent: the accepted invitation names
         # the wearer's trust records. Without them the daily evaluation, the check-in level and supervision never ran for an additional wearer.
-        from system.tenant_gateway import invitation_text           # lazy: the gateway imports this module
+        from system.tenant_gateway import invitation_shown          # lazy: the gateway imports this module
         from system.wearer_settings import recover_dropped
         recovered = recover_dropped(core, wearer.id, now)          # D157: before the time zone below is read
         locale = WearerLocaleStore(core).get()
         cfg = tenant_config(s.config, db_path=path, wearer_user_id=wearer.id, locale=locale)
         created = ensure_domains_with_consent(core, named_trust_domains(cfg),
-                                              explanation=invitation_text(tenant.display_name), comment="tenant: accepted invitation", now=now)
+                                              explanation=invitation_shown(tenant), comment="tenant: accepted invitation", now=now)
         if created:
             logger.info("Tenant %s: created the Trust domains %s.", tenant.id, created)
 
@@ -540,9 +540,9 @@ class TenantFactory:
             from notifications.queue import enqueue_in_transaction
             return bool(apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(
                 tx, user_id=user_id, kind="lock_pairing", dedupe_key=f"lock_pairing:{tenant.lock_id}", now=now,
-                text="Your lock is connected now; you don't have to do anything. I know it's yours because you joined from the same Chaster account "
-                     "that wears it. I'm its keyholder from now on: I may freeze it, and then I decide when it opens, within the rules you accepted. "
-                     "`halt` stops every lock action at once, `reject lock` disconnects the lock, and Chaster's own emergency unlock always stays yours.")))
+                text="Your lock is connected (you joined from the Chaster account that wears it); nothing to do. I'm its keyholder now: I may freeze "
+                     "it and decide when it opens, within the rules you accepted. `halt` stops every lock action, `reject lock` disconnects it, and "
+                     "Chaster's emergency unlock is always yours.")))
 
         return tick
 

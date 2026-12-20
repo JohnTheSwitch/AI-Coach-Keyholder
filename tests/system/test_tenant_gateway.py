@@ -11,7 +11,7 @@ from application.models import IncomingMessage, OutgoingMessage
 from chaster_execution.control import ExecutionControl
 from cli.main import main
 from database.database import Database
-from system.tenant_gateway import TEXTS, InvitationNotifier, TenantGateway, invitation_text
+from system.tenant_gateway import INVITED_REMINDER, TEXTS, InvitationNotifier, TenantGateway, invitation_shown, invitation_text
 from system.tenant_loops import TenantLoopSupervisor
 from tenancy.admin import TenantAdmin
 from tenancy.models import TENANT_ZERO_ID, WEARER_HALT_REASON, RemovedBy, TenantStatus
@@ -132,7 +132,8 @@ class TestInvitation:
         g.invite()
         for text in ("hello", "halt", "leave", "status"):
             reply = g.say("2000002", text)
-            assert reply.text == invitation_text("Alex") and reply.log_db is None
+            assert reply.text == INVITED_REMINDER and reply.log_db is None              # D247: never the whole invitation again unasked
+        assert g.say("2000002", "invitation").text == invitation_shown(g.registry.find_by_discord_id("2000002"))   # the clock here is before D247
         assert "accept" in invitation_text("Alex") and "halt" in invitation_text("Alex") and "leave" in invitation_text("Alex")
         assert not g.w.platform.tenant_dir.exists()                               # nothing is created before consent
 
@@ -144,7 +145,7 @@ class TestInvitation:
         runtime = g.supervisor.runtimes[t.id]
         with runtime.core.transaction() as tx:
             row = tx.fetch_one("SELECT * FROM consent_log WHERE target_id = 'multi_wearer_keyholder'")
-        assert row["action"] == "approved" and row["explanation_shown"] == invitation_text("Alex")
+        assert row["action"] == "approved" and row["explanation_shown"] == invitation_shown(t)                     # the text they were shown
         assert ExecutionControl(runtime.db_path, core=runtime.core).is_halted() is True     # nothing acts until the owner enables it
 
     def test_decline_removes_the_invitation_as_the_wearers_own_choice(self, g) -> None:
@@ -341,3 +342,15 @@ def test_the_experience_level_and_the_gateway_commands_over_chaster(tmp_path) ->
     assert run(g.gateway.chaster_command(t.id, "experience experienced")) == TEXTS["experience_late"]
     assert run(g.gateway.chaster_command(t.id, "hello")) is None
     assert "stopped" in run(g.gateway.chaster_command(t.id, "halt"))
+
+
+def test_someone_invited_before_d247_has_the_text_they_saw_recorded() -> None:
+    """D247 (owner, 2026-12-20): the consent records the invitation the person was actually shown."""
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    early = SimpleNamespace(display_name="Alex", invited_at=datetime(2026, 12, 20, 8, 24, tzinfo=timezone.utc))
+    late = SimpleNamespace(display_name="Alex", invited_at=datetime(2026, 12, 21, 8, 0, tzinfo=timezone.utc))
+    assert invitation_shown(late) == invitation_text("Alex")
+    old = invitation_shown(early)
+    assert old != invitation_text("Alex") and len(old) > len(invitation_text("Alex"))
+    assert "behavioral telemetry" in old and "Iron Contract" in old and "`accept`" in old
