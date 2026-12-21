@@ -86,6 +86,10 @@ def _named(words: AloneWords, here: datetime) -> str:
     return f"{' and '.join(said)} until {end}" if words.days == (here.date().isoformat(),) else f"{' and '.join(said)}, {start} to {end}"
 
 
+# Owner, 2026-12-21: a wearer's yes that the bot lost is applied, never asked again; the photos are told, and saying no stays open to them.
+TOLD_ON = ("Your erotic tasks are on now, as you said: one a day, shown in Chaster. Each one ends with a photo in Chaster, and Chaster's community votes "
+           "on it, so other Chaster users see that photo. It shows only what the task names, never your face and nothing that identifies you or "
+           "your home. If that isn't all right with you, say `erotic tasks off`; that never counts against you. ")
 NO_PHOTOS_ON = "Good. Erotic tasks are on: one a day, shown in Chaster. No photo: you tell me when it's done, and I take your word for it. "
 # The owner switched the photos off for them (D162): said once, at the next start.
 NO_PHOTOS_NOW = ("A change to your tasks: no photos any more, and nobody votes on them. When you've done a task, say so here or mark it as done in Chaster. "
@@ -342,6 +346,21 @@ class Everyday:
         decision("settings", "A question whose yes was lost is asked again.", label=label)
         return OutgoingMessage(text=question, actions=(ActionSpec(action_id=f"wearer:meant_yes:{card}", label="Yes", style="primary"),
                                                        ActionSpec(action_id=f"wearer:meant_no:{card}", label="No")))
+
+    def apply_lost(self, label: str, now: datetime):
+        """Owner, 2026-12-21: a yes the wearer gave and the bot lost is acted on, not asked again. The reply to tell them; None when it no
+        longer applies."""
+        if label not in MEANT or not self._possible(label, now):
+            return None
+        decision("settings", "A yes the wearer gave earlier and the bot lost is applied.", label=label)
+        if label != "TASKS_ON":
+            return self._do(label, now)
+        if self.set_tasks is None or self._why_no_tasks() is not None:
+            return None
+        self.set_tasks(True, now)
+        if not self.photos():
+            return NO_PHOTOS_ON.replace("Good. Erotic", "As you said, erotic") + self._when_they_come(now)
+        return TOLD_ON + self._when_they_come(now)
 
     def lost_yes(self, messages: list[tuple[datetime, str, str]]) -> str | None:
         """The label of a yes/no card the wearer answered yes to in `messages` (role, text) while it was no longer open; None otherwise."""

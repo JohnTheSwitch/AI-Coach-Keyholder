@@ -127,3 +127,12 @@ def test_a_bare_list_of_gear_is_what_they_have() -> None:
     assert _a_list(text, mentioned(text))
     for other in ("I want a collar, a leash, cuffs and a gag", "Do you like ropes, cuffs, collars?", "I lost my collar, leash, cuffs"):
         assert not _a_list(other, mentioned(other))
+
+
+def test_a_yes_naming_the_gear_answers_after_other_talk(tmp_path) -> None:
+    """Live, 2026-12-21: "Good morning" came between the gear question and "yes add that to the gear"; the yes was lost."""
+    t = talk(tmp_path)
+    assert t.notice(U, "Collar, leash, blindfold, handcuffs", NOW) is not None
+    assert t.answer(U, "Good morning Mistress", NOW) is None
+    assert t.answer(U, "Yes", NOW) is None                                         # a bare yes is still nobody's answer then
+    assert t.answer(U, "yes add that to the gear", NOW).startswith("Added:") and "collar" in t.tasks.owned_gear()

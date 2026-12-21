@@ -517,6 +517,7 @@ class TenantFactory:
         self._new_kink_areas(runtime, core, db, tenant, now)
         self._listed_gear(runtime, core, db, tenant, now)
         self._lost_yes(runtime, core, db, now)
+        self._gear_yes(runtime, core, db, now)
         self._answer_again(runtime, core, now)
         runtime.application_service.answer_later = True                 # D205: a message the model can't answer now is answered later, never "I can't"
         runtime.extra_ticks.append(("answer later", runtime.application_service.answer_later_now))
@@ -783,8 +784,9 @@ class TenantFactory:
 
     @staticmethod
     def _lost_yes(runtime, core: CoreDatabase, db, now) -> None:
-        """Live, 2026-12-20: a new wearer said yes to "Do you want your erotic tasks to start?" after a question in between had closed the card
-        (fixed in D259); the yes was lost and the model denied asking. Once, within 3 days and while it still applies: asked again. Never raises."""
+        """Live, 2026-12-20/21: a new wearer said yes to "Do you want your erotic tasks to start?" twice, and both were lost. Owner, 2026-12-21:
+        "don't message him for confirmation again; he already agreed". Once per yes, within 3 days and while it still applies: done, and
+        they are told the result. Never raises."""
         day = getattr(runtime, "everyday", None)
         if day is None:
             return
@@ -792,20 +794,66 @@ class TenantFactory:
             from datetime import timedelta
             from infrastructure.database import apply_transition
             from notifications.queue import enqueue_in_transaction
-            key = "settings:lost_yes"
+            from system.wearer_everyday import MEANT
+            messages = db.get_messages_between(now - timedelta(days=3), now)
+            label = day.lost_yes(messages)
+            if label is None:
+                return
+            asked = max(str(at) for at, role, text in messages if role == "assistant" and text.strip() == MEANT[label][0])
+            key = f"settings:lost_yes_done:{label}"
+            feature = "erotic_tasks" if label == "TASKS_ON" else "workouts"
             with core.transaction() as tx:
                 if tx.fetch_one("SELECT 1 FROM notifications WHERE dedupe_key = ?", (key,)) is not None:
                     return
-            label = day.lost_yes(db.get_messages_between(now - timedelta(days=3), now))
-            if label is None:
-                return
-            what = "your erotic tasks" if label == "TASKS_ON" else "workouts from me"
-            asked = day.ask_again(label, f"Yesterday you said yes to {what}, and I missed it. Do you want them to start now?", now)
-            if asked is not None:
+                changed = tx.fetch_one("SELECT changed_at FROM feature_switches WHERE user_id = ? AND feature = ?", (runtime.wearer_user_id, feature))
+            if changed is not None and str(changed["changed_at"])[:19].replace("T", " ") > asked[:19].replace("T", " "):
+                return                                              # switched since: what they chose last stands
+            said = day.apply_lost(label, now)
+            if said is not None:
+                text, actions = getattr(said, "text", said), tuple(getattr(said, "actions", ()) or ())
                 apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=runtime.wearer_user_id, kind="settings",
-                                                                                  dedupe_key=key, text=asked.text, actions=asked.actions, now=now))
+                                                                                  dedupe_key=key, text=text, actions=actions, now=now))
         except Exception:
-            logger.exception("A lost yes could not be asked again; the wearer can say it again.")
+            logger.exception("A lost yes could not be applied; the wearer can say it again.")
+
+    @staticmethod
+    def _gear_yes(runtime, core: CoreDatabase, db, now) -> None:
+        """Live, 2026-12-21: "yes add that to the gear" answered the gear list question after a restart had closed it, and nothing was saved.
+        With no gear saved, a yes naming the gear within 2 days of that question saves the list, once; they are told what was added. Never raises."""
+        day, obedience = getattr(runtime, "everyday", None), getattr(runtime, "obedience", None)
+        gear = getattr(day, "gear", None) if day is not None else None
+        if gear is None or obedience is None:
+            return
+        try:
+            from datetime import datetime, timedelta
+            from infrastructure.database import apply_transition
+            from notifications.queue import enqueue_in_transaction
+            from system.gear_talk import _a_list, _folded, mentioned, says_no, says_yes
+            if obedience.owned_gear():
+                return
+            key = "settings:gear_yes"
+            with core.transaction() as tx:
+                if tx.fetch_one("SELECT 1 FROM notifications WHERE dedupe_key = ?", (key,)) is not None:
+                    return
+                row = tx.fetch_one("SELECT created_at FROM notifications WHERE dedupe_key = 'settings:listed_gear' AND status = 'delivered'")
+            if row is None:
+                return
+            asked_at = datetime.fromisoformat(str(row["created_at"]).replace("Z", "+00:00"))
+            after = [t for _at, t in db.get_user_messages_between(asked_at, min(now, asked_at + timedelta(days=2)))]
+            said = next((t for t in after if "gear" in _folded(t) and (says_yes(t) or says_no(t))), None)
+            if said is None or says_no(said):
+                return
+            listed = next((t for _at, t in reversed(list(db.get_user_messages_between(asked_at - timedelta(days=7), asked_at)))
+                           if _a_list(t, mentioned(t))), None)
+            asked = gear.notice(runtime.wearer_user_id, listed, now) if listed is not None else None
+            if asked is None:
+                return
+            card = asked.actions[0].action_id.split(":", 2)[2]
+            reply = gear.press(user_id=runtime.wearer_user_id, row_id=card, action="gear_yes", now=now)
+            apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=runtime.wearer_user_id, kind="settings",
+                                                                              dedupe_key=key, text=reply, now=now))
+        except Exception:
+            logger.exception("A yes to the gear list could not be applied; the wearer can say it again.")
 
     @staticmethod
     def _listed_gear(runtime, core: CoreDatabase, db, tenant, now) -> None:

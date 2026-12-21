@@ -209,8 +209,14 @@ class GearTalk:
 
     def answer(self, user_id: str, text: str, now: datetime) -> str | None:
         """A typed yes or no right after the question; None for any other message, which closes it (the buttons still work)."""
-        if user_id != self._user or self._last is None:
+        if user_id != self._user:
             return None
+        if self._last is None:
+            # Live, 2026-12-21: "Good morning" came between the gear question and "yes add that to the gear"; the yes was lost. A yes or no
+            # that names the gear still answers the newest open question.
+            if "gear" not in _folded(text) or not self._open:
+                return None
+            self._last = max(self._open, key=lambda c: self._open[c][2])
         card, self._last = self._last, None
         question = self._open.get(card)
         if question is None or now - question[2] > OPEN_FOR:

@@ -125,3 +125,17 @@ def test_a_typed_ye_is_a_yes() -> None:
     day = Everyday.__new__(Everyday)
     msgs = [(None, "assistant", "Do you want your erotic tasks to start?"), (None, "user", "ye")]
     assert day.lost_yes(msgs) == "TASKS_ON"
+
+
+def test_a_lost_yes_is_applied_not_asked_again() -> None:
+    """Owner, 2026-12-21: "don't message him for confirmation again; he already agreed"."""
+    from system.wearer_everyday import Everyday
+    day, switched = Everyday.__new__(Everyday), []
+    day._on = lambda feature: bool(switched)
+    day.set_tasks = lambda on, at: switched.append(on)
+    day._why_no_tasks = lambda: None
+    day.photos = lambda: True
+    day._when_they_come = lambda now: "It comes while you're alone."
+    said = day.apply_lost("TASKS_ON", None)
+    assert switched == [True] and said.startswith("Your erotic tasks are on now, as you said") and "`erotic tasks off`" in said and "?" not in said
+    assert day.apply_lost("TASKS_ON", None) is None                               # on already: nothing to do
