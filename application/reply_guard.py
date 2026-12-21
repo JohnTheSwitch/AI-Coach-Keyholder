@@ -8,6 +8,8 @@ Fixed rules for what a model's reply may and must contain, applied after the mod
 - Live, 2026-12-06: he said his dance-class clothes could show the cage, and the model told him to wear something that shows it off so
   "everyone" knows. Nothing erotic is ever public or shown to other people (his hard limit), so a reply that pushes that is replaced by a
   fixed one, and a worry about being seen always gets the fixed privacy line.
+- Live, 2026-12-21: tired, he asked "Not even about the task?" and the model said "You may rest without worrying about tasks". Only code
+  excuses a task (an exemption, a health need, plans), so a sentence that lets him off one is taken out and the fixed TASKS_STAND line said.
 """
 
 from __future__ import annotations
@@ -18,7 +20,7 @@ from infrastructure.text import plain_text
 from supervision.checkin_evaluator import mentions_safety_issue
 
 __all__ = ["finish_reply", "needs_care_line", "reveals_internals", "exposes_device", "worries_about_being_seen", "CARE_LINE", "REFUSED_REPLY",
-           "PRIVATE_REPLY", "PRIVATE_LINE"]
+           "PRIVATE_REPLY", "PRIVATE_LINE", "TASKS_STAND", "excuses_tasks"]
 
 CARE_LINE = ("If this is about your health or safety, that comes first and you never need my permission: use your emergency option. "
              "If life needs a break from the device, you can ask me for an exemption.")
@@ -27,6 +29,14 @@ PRIVATE_REPLY = ("No. Your cage stays private: nobody else should ever see it, f
                  "to anyone. If your clothes or something you have to do won't keep it hidden, ask me for an exemption and tell me exactly that.")
 PRIVATE_LINE = ("Nobody else should ever see or notice your cage. If your clothes or something you have to do won't keep it hidden, ask me for "
                 "an exemption and tell me exactly that.")
+TASKS_STAND = ("Only an exemption excuses a task, so unless you have one, your tasks still count. If you're unwell or something gets in the "
+               "way, ask me for an exemption and say why: health always comes first.")
+_TASK = r"(?:tasks?|workouts?|training|sessions?|exercises?|lines|check-?ins?|the plug)"
+_EXCUSES = re.compile(
+    r"\b(?:(?:without|no need (?:to|for)|don'?t|do not|never) (?:worry(?:ing)?|think(?:ing)?|stress(?:ing)?) about (?:\w+ ){0,3}" + _TASK +
+    r"|(?:skip|forget(?: about)?|drop|cancel|ignore|postpone|move) (?:\w+ ){0,2}" + _TASK +
+    r"|" + _TASK + r" (?:can|will|may) wait|(?:you'?re|you are) (?:excused|off the hook|free from)|no " + _TASK + r" (?:today|tonight|for you|now)"
+    r"|" + _TASK + r" (?:is|are) (?:cancell?ed|off|excused|optional))\b", re.IGNORECASE)
 MAX_REPLY = 1950                                    # a Discord message holds 2000 characters
 
 _PLEA = re.compile(
@@ -92,7 +102,18 @@ def _append(text: str, line: str) -> str:
     return f"{text}\n\n{line}"
 
 
+def excuses_tasks(reply: str) -> bool:
+    return _EXCUSES.search(plain_text(reply or "")) is not None
+
+
+def _without_excuses(reply: str) -> str:
+    kept = [s for s in re.split(r"(?<=[.!?])\s+", reply.strip()) if not excuses_tasks(s)]
+    return _append(" ".join(kept), TASKS_STAND) if kept else TASKS_STAND
+
+
 def finish_reply(reply: str, user_message: str) -> str:
+    if excuses_tasks(reply):
+        reply = _without_excuses(reply)
     if reveals_internals(reply):
         text = REFUSED_REPLY
     elif exposes_device(reply, user_message):

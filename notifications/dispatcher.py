@@ -67,6 +67,12 @@ class NotificationDispatcher:
             quiet = True
         delivered = 0
         users = None
+        release = getattr(self._queue, "release_stale", None)
+        if release is not None:
+            try:
+                await asyncio.to_thread(release, now)
+            except Exception:
+                logger.exception("Notices left half-sent could not be put back in the queue; the next pass tries again.")
         if self._settle is not None:
             if quiet:                        # D174: with nothing to send, the pass ended before `claim_due` could mark what it holds
                 await asyncio.to_thread(self._queue.mark_held, now)

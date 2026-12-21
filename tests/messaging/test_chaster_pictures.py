@@ -109,7 +109,22 @@ class TestAdapter:
         assert adapter(c).send_now("conv", long_text, pictures=(PNG,)) is True
         assert c.uploads == [(PNG,)] and [s[2] for s in c.sent] == ["att-1", None]
 
-    def test_a_failed_upload_still_sends_the_text(self) -> None:
+    def test_a_server_error_is_tried_once_more(self, monkeypatch) -> None:
+        import messaging.chaster_adapter as m
+        monkeypatch.setattr(m, "UPLOAD_RETRY_SECONDS", 0)
+        c, fails = FakeClient(), [True]
+        real = c.upload_pictures
+
+        def once_failing(**kw):
+            if fails and fails.pop():
+                raise ChasterLockApiError("x", status_code=500)
+            return real(**kw)
+        c.upload_pictures = once_failing
+        assert adapter(c).send_now("conv", "Your week", pictures=(PNG,)) is True and c.sent == [("conv", "Your week", "att-1")]
+
+    def test_a_failed_upload_still_sends_the_text(self, monkeypatch) -> None:
+        import messaging.chaster_adapter as m
+        monkeypatch.setattr(m, "UPLOAD_RETRY_SECONDS", 0)
         c = FakeClient(upload_fails=True)
         assert asyncio.run(adapter(c).send_message("conv", "Your week", pictures=(PNG,))) is True
         assert c.sent == [("conv", "Your week", None)]

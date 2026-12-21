@@ -148,6 +148,12 @@ class NotificationQueue:
 
         return apply_transition(self._core, write=write)
 
+    def release_stale(self, now: datetime) -> None:
+        """Live, 2026-12-21: a row left `sending` by a locked database went back only inside `claim_due`, which a settling dispatcher calls
+        only when something else is due for that person; it waited for hours. Every pass now releases it first."""
+        apply_transition(self._core, write=lambda tx, _s: tx.execute(
+            "UPDATE notifications SET status = 'pending', claimed_at = NULL WHERE status = 'sending' AND claimed_at <= ?", (_iso(now - STALE_CLAIM),)))
+
     def peek_due(self, now: datetime, *, quiet: bool) -> list[tuple[str, str, bool]]:
         """(id, user_id, immediate) of what `claim_due` would take now, without claiming it (owner, 2026-12-01: the dispatcher lets a burst settle)."""
         with self._core.transaction() as tx:

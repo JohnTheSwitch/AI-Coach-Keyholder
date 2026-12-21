@@ -38,6 +38,7 @@ from messaging.models import ChannelType, UnifiedMessage
 from messaging.no_faults import ONCE_MORE
 
 logger = logging.getLogger("ai_coach_keyholder.messaging.chaster")
+UPLOAD_RETRY_SECONDS = 5.0
 
 __all__ = ["ChasterMessagingAdapter", "in_parts", "CHASTER_CHUNK_CHARS", "MAX_PICTURES", "picture_urls"]
 
@@ -153,13 +154,19 @@ class ChasterMessagingAdapter(BaseMessagingAdapter):
         upload = getattr(self._client, "upload_pictures", None)
         if not pictures or upload is None:
             return None
-        try:
-            return self._tokens.call_with_token(self._bot_user_id, now=self._clock.now(),
-                                                operation=lambda token: upload(access_token=token, pictures=pictures))
-        except Exception as exc:
-            logger.warning("A picture for Chaster chat could not be uploaded (%s, status %s: %s); the text goes alone.", type(exc).__name__,
-                           getattr(exc, "status_code", None), str(exc)[:200])
-            return None
+        for attempt in (1, 2):                    # live, 2026-12-21: a weekly chart was lost to one HTTP 500; Chaster's errors pass in seconds
+            try:
+                return self._tokens.call_with_token(self._bot_user_id, now=self._clock.now(),
+                                                    operation=lambda token: upload(access_token=token, pictures=pictures))
+            except Exception as exc:
+                status = getattr(exc, "status_code", None)
+                if attempt == 1 and (status is None or status >= 500):
+                    time.sleep(UPLOAD_RETRY_SECONDS)
+                    continue
+                logger.warning("A picture for Chaster chat could not be uploaded (%s, status %s: %s); the text goes alone.", type(exc).__name__,
+                               status, str(exc)[:200])
+                return None
+        return None
 
     def _send_sync(self, conversation_id: str, content: str, pictures: tuple[bytes, ...] = ()) -> bool:
         try:

@@ -90,6 +90,14 @@ class TestQueue:
         assert queue.claim_due(NOW + STALE_CLAIM - timedelta(seconds=1), quiet=False) == []
         assert len(queue.claim_due(NOW + STALE_CLAIM, quiet=False)) == 1
 
+    def test_a_stale_claim_is_seen_by_peek_after_release(self, queue, core) -> None:
+        """Live, 2026-12-21: a settling dispatcher only peeks; the half-sent row must come back without a claim."""
+        _add(queue)
+        queue.claim_due(NOW, quiet=False)
+        assert queue.peek_due(NOW + STALE_CLAIM, quiet=False) == []
+        queue.release_stale(NOW + STALE_CLAIM)
+        assert len(queue.peek_due(NOW + STALE_CLAIM, quiet=False)) == 1
+
 
 class TestDelivery:
     def test_a_delivered_notice_is_done(self, queue, core) -> None:
