@@ -40,7 +40,10 @@ _INVENTED = re.compile(r"several tasks|(?:finish|complete|focus on|get back to|g
 
 
 def _chat(host: str, model: str, messages: list[dict]) -> str:
-    body = json.dumps({"model": model, "stream": False, "options": {"temperature": 0.7}, "messages": messages}).encode()
+    # The bot's own settings (as in reply_check and voice_check): without num_ctx Ollama reloads the model at its maximum context, which
+    # spills it out of VRAM, and without think=False a thinking model reasons at length before every reply.
+    body = json.dumps({"model": model, "stream": False, "think": False, "keep_alive": "5m",
+                       "options": {"temperature": 0.7, "num_ctx": 8192}, "messages": messages}).encode()
     request = urllib.request.Request(f"{host.rstrip('/')}/api/chat", data=body, headers={"Content-Type": "application/json"})
     return json.loads(urllib.request.urlopen(request, timeout=180).read())["message"]["content"].strip()
 
