@@ -115,3 +115,13 @@ def test_a_lost_yes_is_found() -> None:
     assert day.lost_yes(msgs) == "TASKS_ON"
     assert day.lost_yes(msgs[:3] + [(None, "user", "no thanks")]) is None
     assert day.lost_yes([(None, "user", "yes")]) is None
+
+
+def test_a_typed_ye_is_a_yes() -> None:
+    from system.wearer_everyday import _NO, _YES, Everyday
+    for said in ("ye", "Yea", "yup", "ya sure"):
+        assert _YES.fullmatch(" ".join(said.lower().split())) is not None
+    assert _YES.fullmatch("yesterday") is None and _NO.fullmatch("ye") is None
+    day = Everyday.__new__(Everyday)
+    msgs = [(None, "assistant", "Do you want your erotic tasks to start?"), (None, "user", "ye")]
+    assert day.lost_yes(msgs) == "TASKS_ON"
