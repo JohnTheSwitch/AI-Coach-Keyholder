@@ -1271,13 +1271,23 @@ class ExemptionService:
         lead = HYGIENE_WARN_BEFORE if hygiene else WARN_BEFORE
         if not end - lead <= now < end:
             return
+        key = f"exemption:soon:{row['id']}:{row['expires_at']}"
+        with self._core.transaction() as tx:
+            if tx.fetch_one("SELECT 1 FROM notifications WHERE dedupe_key = ?", (key,)) is not None:
+                return                              # warned already: Chaster is not asked again
+        # Live, 2026-12-21: relocked in Chaster without pressing I'm back, he got "9 minutes left... relock" half a minute later. Chaster is
+        # asked first; relocked there settles it now. Unreadable: the reminder goes as before (better one too many than a missed relock).
+        status = self._opening.status(opened_at=parse_iso(row["opened_at"])) if self._opening is not None else None
+        if status is not None and not status.is_open:
+            self._settle(row, status.relocked_at, now)
+            return
         minutes = max(1, round((end - now).total_seconds() / 60))
         until = self._clock(end, now)
         what = ("hygiene opening" if hygiene else "release" if row["decided_by"] == RELEASE else "exemption")
         more = " If you need longer, tell me why." if row["kind"] == "exemption" and row["decided_by"] != RELEASE else ""
         text = f"{minutes} minutes left on your {what}: relock in Chaster by {until}, then press I'm back.{more}"
         apply_transition(self._core, write=lambda tx, _s: enqueue_in_transaction(
-            tx, user_id=row["user_id"], kind="exemption_opening", dedupe_key=f"exemption:soon:{row['id']}:{row['expires_at']}", now=now, immediate=True,
+            tx, user_id=row["user_id"], kind="exemption_opening", dedupe_key=key, now=now, immediate=True,
             text=text, actions=self._back_button(row["id"])))
 
     def _check_relock_pictures(self, now: datetime) -> None:
