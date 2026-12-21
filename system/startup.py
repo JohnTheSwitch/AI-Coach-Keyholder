@@ -178,7 +178,8 @@ def build_consumer_registry(
 
     def on_hygiene_on_time(tx, event) -> None:
         trust_manager._record_hygiene_on_time_in_transaction(tx, exemption_id=event.payload["exemption_id"], trust_domain=event.payload["trust_domain"],
-                                                             now=event.occurred_at, kind=event.payload.get("kind", "hygiene"))
+                                                             now=event.occurred_at, kind=event.payload.get("kind", "hygiene"),
+                                                             double=bool(event.payload.get("double")))
 
     registry.register("hygiene_opening.relocked_on_time", "trust_manager", on_hygiene_on_time)
 

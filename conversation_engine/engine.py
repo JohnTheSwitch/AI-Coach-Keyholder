@@ -194,7 +194,7 @@ class ConversationEngine:
             request = ModelGenerationRequest(
                 messages=self._with_tool_guidance(request.messages, "\n\n".join(
                     part for part in (build_guardrails(), brief({name: f.data for name, f in outcome.snapshot.context_fragments.items()}, _turns(working_memory_snapshot),
-                                                                           current_user_message),
+                                                                           current_user_message, identity_id),
                                       just_said, BASICS_NOTE if speaks_of_basics(current_user_message) else None) if part)),
                 max_output_characters=request.max_output_characters,
             )

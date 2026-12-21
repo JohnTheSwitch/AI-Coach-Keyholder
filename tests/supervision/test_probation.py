@@ -73,6 +73,32 @@ class TestHygiene:
         assert w.q("SELECT COUNT(*) AS n FROM domain_events WHERE event_type = 'hygiene_opening.relocked_on_time'")[0]["n"] == 0
 
 
+    def test_a_double_opening_relocked_on_time_earns_two_steps(self, tmp_path) -> None:
+        """Owner, 2026-12-21: a double opening uses two breaks, so it earns two steps."""
+        import json
+        from tests.exemptions.test_exemption_opening import World
+        w = World(tmp_path)
+        w.service.hygiene_trust_domain = "hyg"
+        w.service._allowance = lambda: (3, 20)
+        card = w.service.start_hygiene("wearer-1", w.at)
+        ident = card.actions[0].action_id.split(":")[2]
+        w.service.press_hygiene("wearer-1", ident, "hdouble", w.at)
+        w.opening.state = SimpleNamespace(is_open=False, relocked_at=w.at + timedelta(minutes=35))
+        w.service.end_early("wearer-1", ident, w.at + timedelta(minutes=36))
+        rows = w.q("SELECT payload_json FROM domain_events WHERE event_type = 'hygiene_opening.relocked_on_time'")
+        assert len(rows) == 1 and json.loads(rows[0]["payload_json"])["double"] is True
+
+    def test_the_double_step_is_twice_the_single_one(self, tmp_path) -> None:
+        from tests.supervision.test_checkins import Env, local, MON
+        from trust_manager.checkin_scoring import hygiene_on_time_weight
+        e = Env(tmp_path, score=0.6)
+        with e.core.transaction() as tx:
+            single = e.tm._record_hygiene_on_time_in_transaction(tx, exemption_id="h-1", trust_domain="d", now=local(MON, 10))
+            double = e.tm._record_hygiene_on_time_in_transaction(tx, exemption_id="h-2", trust_domain="d", now=local(MON, 11), double=True)
+        assert single.raw_weight == hygiene_on_time_weight(0.6) and abs(double.raw_weight - 2 * single.raw_weight) < 0.011
+        assert "double" in double.explanation
+
+
 class TestAnExemptionEarnsLikeAHygieneOpening:
     """Owner, 2026-12-03: "any completed exemption wear should have the same benefits as a completed hygiene opening"."""
 

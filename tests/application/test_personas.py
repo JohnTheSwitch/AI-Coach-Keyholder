@@ -68,3 +68,16 @@ class TestSwitching:
         service = ApplicationService(core.db_path, core=core)
         reply = self.say(service, "persona damon confirm")
         assert "Done." not in reply
+
+
+def test_every_persona_says_how_its_voice_shows() -> None:
+    """Owner, 2026-12-21: on gemma most voices came out alike; each has concrete habits, also repeated next to the reply."""
+    from conversation_engine.drafts import brief
+    from conversation_engine.guardrails import build_guardrails
+    assert all(v.habits for v in PERSONA_VOICES.values()) and len({v.habits for v in PERSONA_VOICES.values()}) == 15
+    for identity, voice in PERSONA_VOICES.items():
+        assert voice.habits in persona_voice_text(identity) and "Sound unmistakably like" in persona_voice_text(identity)
+        assert voice.habits in brief({}, (), "When will you unlock me?", identity)
+    assert "Sound like" not in brief({}, (), "When will you unlock me?")
+    assert "Sound like" not in brief({"address": {"window": True}}, (), "When will you unlock me?", "damon")       # businesslike in a window
+    assert "practical tip" not in build_guardrails() and "persona's own manner" in build_guardrails()

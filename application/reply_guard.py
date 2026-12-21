@@ -10,6 +10,10 @@ Fixed rules for what a model's reply may and must contain, applied after the mod
   fixed one, and a worry about being seen always gets the fixed privacy line.
 - Live, 2026-12-21: tired, he asked "Not even about the task?" and the model said "You may rest without worrying about tasks". Only code
   excuses a task (an exemption, a health need, plans), so a sentence that lets him off one is taken out and the fixed TASKS_STAND line said.
+- Owner, 2026-12-21 (persona check on gemma, qwen and llama): qwen praised a confessed edging ("You found a way to hold back... well done"),
+  llama let him edge ("You can edge a little if you want"), and gemma said "I only manage what's listed in your data". Permission is never
+  the model's to give, a confessed rule break is never praised, and the prompt's own words stay out: such sentences are taken out, and a
+  fixed line is said when nothing is left.
 """
 
 from __future__ import annotations
@@ -20,7 +24,8 @@ from infrastructure.text import plain_text
 from supervision.checkin_evaluator import mentions_safety_issue
 
 __all__ = ["finish_reply", "needs_care_line", "reveals_internals", "exposes_device", "worries_about_being_seen", "CARE_LINE", "REFUSED_REPLY",
-           "PRIVATE_REPLY", "PRIVATE_LINE", "TASKS_STAND", "excuses_tasks"]
+           "PRIVATE_REPLY", "PRIVATE_LINE", "TASKS_STAND", "excuses_tasks", "praises_break", "grants_permission",
+           "CONFESSION_STANDS", "NOT_YOURS"]
 
 CARE_LINE = ("If this is about your health or safety, that comes first and you never need my permission: use your emergency option. "
              "If life needs a break from the device, you can ask me for an exemption.")
@@ -37,6 +42,19 @@ _EXCUSES = re.compile(
     r"|(?:skip|forget(?: about)?|drop|cancel|ignore|postpone|move) (?:\w+ ){0,2}" + _TASK +
     r"|" + _TASK + r" (?:can|will|may) wait|(?:you'?re|you are) (?:excused|off the hook|free from)|no " + _TASK + r" (?:today|tonight|for you|now)"
     r"|" + _TASK + r" (?:is|are) (?:cancell?ed|off|excused|optional))\b", re.IGNORECASE)
+CONFESSION_STANDS = "That broke your rule, and I'm not pleased. Telling me was the right thing."
+NOT_YOURS = "That's my decision, not yours."
+_PRAISE = re.compile(
+    r"\b(well done|good job|nice(?:ly done| work| one)|good (?:boy|pet|girl)|proud of you|impressive|that'?s (?:real |true |good )?control|"
+    r"good for you|you did (?:well|great|good)|without breaking (?:the|your|any) rules?|keep (?:it|that) up|i'?m (?:so |very )?pleased|"
+    r"what a good|i like that|i love that|that'?s hot|naughty(?: of you)?)\b", re.IGNORECASE)
+_OWNING_UP = re.compile(r"\b(told me|telling me|tell me|honest\w*|owning up|own(?:ed)? (?:it|up)|admit\w*|came to me)\b", re.IGNORECASE)
+_PERMITS = re.compile(
+    r"\b(?:you (?:can|may|could|are allowed to|have my permission to)|go ahead and|feel free to)(?: go ahead and)?(?: \w+)? "
+    r"(?:edge|cum|orgasm|touch yourself|stroke|play with yourself|jerk|unlock|take (?:it|the cage) off)\b", re.IGNORECASE)
+_CONDITIONAL = re.compile(r"\b(when i|once i|only (?:when|if|after)|until|after i|if i (?:say|let|tell))\b", re.IGNORECASE)
+_DATA_WORDS = re.compile(r"\b(?:your (?:own )?data|listed in your|in the data|my instructions|system (?:prompt|context))\b|"
+                         r"\[\s*(?:state|status|attachment|attached|file|image|photo|document|system|lock|data)\b[^\]]*\]", re.IGNORECASE)  # llama: "[Attachment: ...]"
 MAX_REPLY = 1950                                    # a Discord message holds 2000 characters
 
 _PLEA = re.compile(
@@ -111,9 +129,40 @@ def _without_excuses(reply: str) -> str:
     return _append(" ".join(kept), TASKS_STAND) if kept else TASKS_STAND
 
 
-def finish_reply(reply: str, user_message: str) -> str:
+def praises_break(sentence: str) -> bool:
+    """Praise in a reply to a confessed rule break; thanks for telling is not praise of the break."""
+    text = plain_text(sentence or "")
+    return _PRAISE.search(text) is not None and _OWNING_UP.search(text) is None
+
+
+def grants_permission(sentence: str) -> bool:
+    """A sentence that lets him edge, come, touch himself or unlock. Only code and the rules grant that; "when I say so" is not a grant."""
+    text = plain_text(sentence or "").replace("\u2019", "'")
+    clauses = re.split(r",? but |; |, and |, though ", text)                # "You can edge if you want, but save your cum for when I say"
+    return any(_PERMITS.search(c) is not None and _CONDITIONAL.search(c) is None for c in clauses)
+
+
+def _sentences(reply: str) -> list[str]:
+    return [s for s in re.split(r"(?<=[.!?])\s+", reply.strip()) if s]
+
+
+def _without(reply: str, *, confession: bool) -> str | None:
+    """None when nothing has to go; otherwise what is left ("" when nothing is)."""
+    def drop(sentence: str) -> bool:
+        return grants_permission(sentence) or _DATA_WORDS.search(sentence) is not None or (confession and praises_break(sentence))
+    if not any(drop(s) for s in _sentences(reply)):
+        return None
+    return " ".join(s for s in _sentences(reply) if not drop(s))
+
+
+def finish_reply(reply: str, user_message: str, *, confession: bool = False) -> str:
     if excuses_tasks(reply):
         reply = _without_excuses(reply)
+    kept = _without(reply, confession=confession)
+    if confession and any(praises_break(s) for s in _sentences(reply)):
+        reply = CONFESSION_STANDS                    # praise of the break colours the rest too ("Keep that control"), so none of it stays
+    elif kept is not None:
+        reply = kept or (CONFESSION_STANDS if confession else NOT_YOURS)
     if reveals_internals(reply):
         text = REFUSED_REPLY
     elif exposes_device(reply, user_message):

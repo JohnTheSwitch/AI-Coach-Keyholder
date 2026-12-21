@@ -495,8 +495,13 @@ def persona_voice_text(identity_id: str | None) -> str:
     name = (identity_id or "alex").capitalize()
     # Owner, 2026-11-14: the example lines are no longer sent. Live tests showed llama3.1 copying them word for word into unrelated replies
     # (a cleaned flat answered with "Two of three. Not acceptable"); the style description alone keeps the voices apart.
-    return (f"PERSONA: you are {name}, a keyholder. {voice.style} Answer what he actually said, in your own words. Everything in VOICE above "
-            "still applies; when they mention pain, health or distress, every persona drops the act and is warm and direct.")
+    habits = f" How it shows: {voice.habits}" if voice.habits else ""
+    # Owner, 2026-12-21: fifteen personas, and on gemma most of them sounded alike. A reader should know who wrote the text.
+    return (f"PERSONA: you are {name}, a keyholder. {voice.style}{habits} Sound unmistakably like {name} from the first words: someone "
+            "reading only this text should know which of fifteen keyholders wrote it. No stock lines any keyholder could say (\"I know you're "
+            "frustrated\", \"try to keep your mind busy\", \"find a distraction\", \"focus on your breathing\"). Answer what he actually said, in "
+            "your own words. Everything in VOICE above still applies; when they mention pain, health or distress, every persona drops the act and "
+            "is warm and direct.")
 
 
 _COACHING_MEMORY_PREAMBLE = (

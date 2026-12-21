@@ -821,7 +821,7 @@ class ApplicationService:
                 # recorded all the same, so the user is told so instead of being left to wonder.
                 return self._with_self_report(_with_line(OutgoingMessage(text=CHECK_IN_RECEIVED_WITHOUT_MODEL), kept), user.id, incoming.text, incoming.received_at,
                                               parts=parts)
-            said = finish_reply(response.text, incoming.text)
+            said = finish_reply(response.text, incoming.text, confession=bool(confession))
             if check_in_reply == "answered" and said:
                 said = f"{CHECK_IN_RECEIVED} {said}"
             reply = self._with_coach_cards(OutgoingMessage(text=said, embed=embed), user.id, incoming.text, response, bool(check_in_reply), incoming.received_at)

@@ -163,7 +163,7 @@ _ASKS_WHAT_IF = re.compile(r"\b(?:what if|or what|or else|what (?:are|will|would
 _ASKS_WHAT_NOW = re.compile(r"\b(?:what (?:do you want|should i|do i|am i|is there|now|next)|what's (?:next|left|due|my)|anything (?:for me|to do|else)|bored|task\w*|workout\w*|train\w*|gym|photo|picture|due|deadline|leg day|by when|until when)\b", re.IGNORECASE)
 
 
-def brief(fragments: Mapping[str, Any], earlier: Turns = (), user_message: str = "") -> str:
+def brief(fragments: Mapping[str, Any], earlier: Turns = (), user_message: str = "", identity_id: str | None = None) -> str:
     """`fragments`: namespace -> the plain data of a context fragment. Facts only when the message calls for them: a model that reads the open task last talks of nothing else."""
     said = (user_message or "").replace("’", "'")
     life, mine, facts = about_their_life(said) or unwell(said), _said_by_me(earlier, 3), []
@@ -195,8 +195,14 @@ def brief(fragments: Mapping[str, Any], earlier: Turns = (), user_message: str =
         how.append("Don't bring up a task, a photo or a deadline unless it is listed above.")
         if window:
             how.append("A Penalty Window is running: businesslike, no pet names, no praise.")
-        elif mine and _has_pet(mine[-1]):
-            how.append("No pet name this time.")
+        else:
+            # Owner, 2026-12-21: on gemma the persona, far up in the prompt, hardly showed; the manner is repeated here, next to the reply.
+            from ai.persona_voices import PERSONA_VOICES
+            voice = PERSONA_VOICES.get(identity_id or "")
+            if voice is not None and voice.habits:
+                how.append(f"Sound like {identity_id.capitalize()}, not like any keyholder: {voice.habits}")
+            if mine and _has_pet(mine[-1]):
+                how.append("No pet name this time.")
     how.append("Nothing that would fit under any message, no \"keep going\" line at the end, and no hint of when the release comes.")
     openings = list(dict.fromkeys(_opening(m) for m in mine if _opening(m)))
     if openings:

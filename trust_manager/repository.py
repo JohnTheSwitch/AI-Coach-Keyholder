@@ -849,14 +849,17 @@ class TrustManager:
         return float(row["score"]) if row is not None else None
 
     def _record_hygiene_on_time_in_transaction(self, tx: Transaction, *, exemption_id: str, trust_domain: str, now: datetime,
-                                               kind: str = "hygiene") -> TrustEvidence | None:
+                                               kind: str = "hygiene", double: bool = False) -> TrustEvidence | None:
         """Owner, 2026-11-13: one positive piece of evidence per planned hygiene opening relocked on time (`hygiene_opening.relocked_on_time`).
-        Owner, 2026-12-03: an exemption relocked on time earns the same."""
+        Owner, 2026-12-03: an exemption relocked on time earns the same.
+        Owner, 2026-12-21: a double opening uses two of the week's breaks, so relocked on time it earns two steps; otherwise two singles
+        would always pay better than one double."""
+        weight = hygiene_on_time_weight(self._score_in_transaction(tx, trust_domain)) * (2 if double else 1)
         return self._record_minor_evidence_in_transaction(
             tx, trust_domain=trust_domain, evidence_type=EvidenceType.HYGIENE_ON_TIME, source_entity_type="wear_exemption", source_entity_id=exemption_id,
-            weight=hygiene_on_time_weight(self._score_in_transaction(tx, trust_domain)), confidence=CHECKIN_EVIDENCE_CONFIDENCE,
-            triggered_by="hygiene_opening", now=now,
-            explanation="An exemption was relocked on time." if kind == "exemption" else "A planned hygiene opening was relocked on time.",
+            weight=weight, confidence=CHECKIN_EVIDENCE_CONFIDENCE, triggered_by="hygiene_opening", now=now,
+            explanation=("An exemption was relocked on time." if kind == "exemption"
+                         else "A double hygiene opening was relocked on time." if double else "A planned hygiene opening was relocked on time."),
         )
 
     def _record_task_verified_in_transaction(self, tx: Transaction, *, obedience_task_id: str, trust_domain: str, now: datetime) -> TrustEvidence | None:

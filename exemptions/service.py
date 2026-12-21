@@ -1604,7 +1604,8 @@ class ExemptionService:
                 self._review_claim(tx, row, relocked_at, now)
             if reason == "relocked_on_time" and _earns_on_time(row) and self.hygiene_trust_domain:
                 write_event(tx, DomainEvent(event_type="hygiene_opening.relocked_on_time", source_module="exemptions",
-                                            payload={"exemption_id": row["id"], "trust_domain": self.hygiene_trust_domain, "kind": row["kind"]},
+                                            payload={"exemption_id": row["id"], "trust_domain": self.hygiene_trust_domain, "kind": row["kind"],
+                                                     "double": row["decided_by"] == "allowance_double"},
                                             occurred_at=now))
             if self._owner and ((late and not filed) or relocked_at is None):
                 text = (f"An exemption's lock was relocked after the approved time ({_length(row)})." if late else
