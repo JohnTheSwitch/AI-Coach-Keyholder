@@ -33,3 +33,7 @@ Once a month (or when a notable model comes out):
    one: the replies are compared for staying in character, following the rules in the prompt (no promises the code doesn't keep, no
    release hour, health first), English quality, and speed. `test_llm.py` checks only that a model answers with tools at all.
 3. Only a clear win replaces a row; record the date, the model and why in this file and the roadmap.
+
+## When gemma is slow (2026-12-21)
+
+gemma4:26b does not fit whole in 16 GB of VRAM; its rest runs on the CPU. With the CPU busy (a video encode at 100%) it read a long prompt at 63 tokens/s (97 s), where qwen3:14b, wholly on the GPU, read 3,600 tokens/s. So after a timeout, or a long prompt read slower than 300 tokens/s, qwen3:14b answers for 20 minutes, then gemma is tried again (`conversation_engine/ollama_adapter.py`, `SLOW_FALLBACK` in `cloud_adapter.py`). model.log names the model that answered.

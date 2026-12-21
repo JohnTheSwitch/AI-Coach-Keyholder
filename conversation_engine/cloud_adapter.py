@@ -285,6 +285,10 @@ class CloudConversationModel:
         return ModelTurn(text=text)
 
 
+# Owner, 2026-12-21: while gemma is slow (its CPU part starved), qwen3:14b answers; it fits wholly in 16 GB of VRAM. See ollama_adapter.
+SLOW_FALLBACK = {"gemma4:26b": "qwen3:14b"}
+
+
 def build_conversation_model(config):
     """The install's conversation model: Ollama unless MODEL_PROVIDER names a cloud provider. Raises ValueError on a broken setting, so a
     misconfigured install fails at startup instead of failing every message."""
@@ -293,6 +297,6 @@ def build_conversation_model(config):
     if provider == "ollama":
         return OllamaConversationModel(host=config.ollama_host, model_name=config.ollama_model,
                                        read_timeout_seconds=config.ollama_read_timeout_seconds, keep_alive=config.ollama_keep_alive,
-                                       num_ctx=config.ollama_num_ctx)
+                                       num_ctx=config.ollama_num_ctx, fallback_model=SLOW_FALLBACK.get(config.ollama_model))
     return CloudConversationModel(provider=provider, api_key=getattr(config, "model_api_key", None) or "",
                                   model_name=getattr(config, "model_name", None) or DEFAULT_MODELS.get(provider, ""))

@@ -46,6 +46,14 @@ logger = logging.getLogger("ai_coach_keyholder.conversation_engine")
 DEFAULT_READ_TIMEOUT_SECONDS = 30.0
 # D184 (owner, 2026-12-11: gemma4:26b): Ollama unloads a model after 5 quiet minutes and loading this one takes about 15 seconds, 40 when something else uses the GPU.
 LOADING_READ_TIMEOUT_SECONDS = 120.0
+# Owner, 2026-12-21: "the system could see how much free vram there is and from that either load qwen or gemma". Measured that day: VRAM was
+# not the limit (Ollama held 14 of 16 GB); gemma4:26b does not fit whole, its rest runs on the CPU, and with the CPU at 100% (a video encode)
+# it read a prompt at 63 tokens/s (97 s) where qwen3:14b, wholly on the GPU, read 3,600. So the bot watches gemma's own speed: a timeout, or a
+# long prompt read slower than SLOW_PROMPT_TOKENS_PER_SECOND, hands the replies to the smaller model for SLOW_FOR_SECONDS, then gemma is tried
+# again. A timed-out message is asked again of the smaller model at once.
+SLOW_PROMPT_TOKENS_PER_SECOND = 300.0
+SLOW_PROMPT_MIN_TOKENS = 1000
+SLOW_FOR_SECONDS = 20 * 60
 # D248 (owner, 2026-12-20: gaming mode): while this says so, no request reaches Ollama, so the model is never loaded; the call fails like an
 # unreachable model and the callers' own fallbacks apply (a conversation reply waits in the answer-later queue). Set once by the wiring.
 _MODEL_PAUSED: list = []
@@ -143,7 +151,7 @@ class OllamaConversationModel:
         connect_timeout_seconds: float = DEFAULT_CONNECT_TIMEOUT_SECONDS,
         read_timeout_seconds: float = DEFAULT_READ_TIMEOUT_SECONDS,
         max_response_body_bytes: int = DEFAULT_MAX_RESPONSE_BODY_BYTES,
-        keep_alive: str | None = None, num_ctx: int | None = None,
+        keep_alive: str | None = None, num_ctx: int | None = None, fallback_model: str | None = None,
     ) -> None:
         """`keep_alive` (for example "30m") asks Ollama to keep the model loaded between messages, so only the first reply after a quiet
         period pays the load time; None leaves Ollama's own default.
@@ -158,6 +166,9 @@ class OllamaConversationModel:
         self._keep_alive = keep_alive
         self._num_ctx = num_ctx
         self._answered_at: float | None = None                        # monotonic; None: not since the start
+        self._fallback = fallback_model if fallback_model and fallback_model != model_name else None
+        self._slow_until: float | None = None                         # monotonic; until then the fallback model answers
+        self._loaded: str | None = None                               # the model that answered last
 
     def check_ready(self) -> ModelReadiness:
         """Read-only, for diagnostics and a startup warning: is Ollama up, and does it have this model? Never raises."""
@@ -249,13 +260,38 @@ class OllamaConversationModel:
         }
 
     def _probably_loaded(self) -> bool:
-        return self._answered_at is not None and time.monotonic() - self._answered_at < STAYS_LOADED_SECONDS
+        return (self._answered_at is not None and time.monotonic() - self._answered_at < STAYS_LOADED_SECONDS
+                and getattr(self, "_loaded", None) in (None, self._current()))
+
+    def _current(self) -> str:
+        """The model that answers now: the fallback while the main one is slow, else the main one."""
+        fallback, until = getattr(self, "_fallback", None), getattr(self, "_slow_until", None)    # tests build it without __init__
+        if fallback is not None and until is not None and time.monotonic() < until:
+            return fallback
+        return self._model_name
+
+    def _slow(self, why: str) -> None:
+        if getattr(self, "_fallback", None) is None:
+            return
+        if self._current() == self._model_name:
+            logger.warning("%s is slow (%s); %s answers for the next %d minutes.", self._model_name, why, self._fallback, SLOW_FOR_SECONDS // 60)
+        self._slow_until = time.monotonic() + SLOW_FOR_SECONDS
+
+    def _check_speed(self, model: str, payload: object) -> None:
+        if model != self._model_name or not isinstance(payload, dict):
+            return
+        count, duration = payload.get("prompt_eval_count"), payload.get("prompt_eval_duration")
+        if isinstance(count, int) and isinstance(duration, (int, float)) and count >= SLOW_PROMPT_MIN_TOKENS and duration > 0:
+            rate = count / (duration / 1e9)
+            if rate < SLOW_PROMPT_TOKENS_PER_SECOND:
+                self._slow(f"read {count} prompt tokens at {rate:.0f}/s")
 
     def preload(self) -> bool:
         """D184: loads the model without asking it anything, so that it is ready when the message arrives. False when that wasn't needed or didn't work; never raises."""
         if self._probably_loaded():
             return False
-        body: dict = {"model": self._model_name, "messages": [], "stream": False}
+        model = self._current()
+        body: dict = {"model": model, "messages": [], "stream": False}
         if self._keep_alive:
             body["keep_alive"] = self._keep_alive
         if self._num_ctx:
@@ -272,7 +308,7 @@ class OllamaConversationModel:
         finally:
             response.close()
         if loaded:
-            self._answered_at = time.monotonic()
+            self._answered_at, self._loaded = time.monotonic(), model
         return loaded
 
     def _post_chat(self, *, request: ModelGenerationRequest, tools: tuple[ToolDefinition, ...],
@@ -280,24 +316,36 @@ class OllamaConversationModel:
         """Every exchange goes to logs/model.log (owner, 2026-11-10): what the model was given and what it answered, so anyone can see why."""
         if model_paused():
             raise LLMGenerationError("model_paused")                  # D248: gaming mode; nothing is sent, nothing is logged as a model call
+        model = self._current()
+        try:
+            return self._post_chat_logged(model, request=request, tools=tools, response_format=response_format)
+        except LLMGenerationError as exc:
+            if str(exc) != "ollama_timeout" or model != self._model_name or getattr(self, "_fallback", None) is None:
+                raise
+            self._slow("a reply timed out")
+            return self._post_chat_logged(self._fallback, request=request, tools=tools, response_format=response_format)
+
+    def _post_chat_logged(self, model: str, *, request: ModelGenerationRequest, tools: tuple[ToolDefinition, ...],
+                          response_format: dict | None) -> dict:
         started, payload, error = time.monotonic(), None, None
         try:
-            payload = self._post_chat_once(request=request, tools=tools, response_format=response_format)
-            self._answered_at = time.monotonic()
+            payload = self._post_chat_once(request=request, tools=tools, response_format=response_format, model=model)
+            self._answered_at, self._loaded = time.monotonic(), model
+            self._check_speed(model, payload)
             return payload
         except LLMGenerationError as exc:
             error = str(exc)
             raise
         finally:
             answer = payload.get("message") if isinstance(payload, dict) else None
-            model_call(model=self._model_name, messages=[self._serialize_message(m) for m in request.messages],
+            model_call(model=model, messages=[self._serialize_message(m) for m in request.messages],
                        tools=[t.name for t in tools], structured=response_format is not None, answer=answer, error=error,
                        seconds=round(time.monotonic() - started, 1))
 
     def _post_chat_once(self, *, request: ModelGenerationRequest, tools: tuple[ToolDefinition, ...],
-                        response_format: dict | None = None) -> dict:
+                        response_format: dict | None = None, model: str | None = None) -> dict:
         body: dict = {
-            "model": self._model_name,
+            "model": model or self._model_name,
             "messages": [self._serialize_message(m) for m in request.messages],
             "stream": False,
             # Owner, 2026-12-03 (qwen3:14b): a thinking model answers without its long hidden reasoning, so replies stay inside the
