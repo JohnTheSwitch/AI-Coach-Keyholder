@@ -81,3 +81,20 @@ def test_the_expected_day_comes_with_every_release_answer() -> None:
     assert "19 Dec" not in ready.answer("u", "When will I be released?", NOW).text
     s._token_day = lambda: 1 / 0
     assert s.answer("u", "When will I be released?", NOW).text.endswith("it builds with clean days.")
+
+
+def test_what_a_skipped_workout_costs() -> None:
+    """Live, 2026-12-21: "How does the release date move if I skop today's workout?" got "You don't get to decide that." from the model."""
+    from datetime import date
+    from system.release_status import asks_what_a_miss_costs
+    assert asks_what_a_miss_costs("How does the release date move if I skop today’s workout?") == "training"
+    assert asks_what_a_miss_costs("What happens to my token if I miss a check-in?") == "check-in"
+    assert asks_what_a_miss_costs("What if I don't do the task, does it cost me?") == "task"
+    for other in ("I skipped breakfast", "When will I get a release?", "My workout was great"):
+        assert asks_what_a_miss_costs(other) is None, other
+    asked = []
+    s = ReleaseStatus(user_id="u", holds=lambda: ([], 0), supervision_domains=lambda: [], supervision_end=lambda d, now, future: None,
+                      window_config=CFG, token_day_if_missed=lambda training: asked.append(training) or (date(2026, 12, 23), date(2026, 12, 25)))
+    reply = s.answer("u", "How does the release date move if I skip today's workout?", NOW).text
+    assert asked == [True] and "Wednesday 23 Dec" in reply and "Friday 25 Dec" in reply and "lines" in reply and "plans" in reply
+    assert status().answer("u", "How does the release date move if I skip today's workout?", NOW) is None    # an install that doesn't tell

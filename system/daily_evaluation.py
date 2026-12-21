@@ -401,6 +401,30 @@ class DailyEvaluationTask:
             rate = clean_rate_in_transaction(tx, self._user, date.fromisoformat(last), score)
             return expected_day(date.fromisoformat(last) + timedelta(days=1), Decimal(pool["pool"]), balance(tx, self._user), Decimal(str(threshold)), rate)
 
+    def get_token_day_if_missed(self, *, training: bool) -> tuple[date | None, date | None]:
+        """Live, 2026-12-21: "How does the release date move if I skip today's workout?" went to the model, which would not say. (the day now,
+        the day if the coming day earns nothing and, for a full workout missed without an explanation, also loses one clean day's progress).
+        Read-only; (None, None) when this install doesn't tell or nothing is evaluated yet."""
+        if not self.release_forecast:
+            return None, None
+        from release_engine.ledger import balance
+        from system.release_token_forecast import clean_rate_in_transaction, expected_day
+        state = self._trust.get_domain_state(self._domain)
+        if state is None:
+            return None, None
+        score = Decimal(str(min(1.0, max(0.0, state.score))))
+        with self._core.transaction() as tx:
+            last = tx.fetch_one("SELECT MAX(local_date) AS d FROM daily_evaluations WHERE user_id = ?", (self._user,))["d"]
+            pool = tx.fetch_one("SELECT pool FROM token_pool_state WHERE user_id = ?", (self._user,))
+            if last is None or pool is None:
+                return None, None
+            threshold = Decimal(str(self._conditioning.threshold_in(tx, self._user) if self._conditioning is not None else 1))
+            rate = clean_rate_in_transaction(tx, self._user, date.fromisoformat(last), score)
+            have, start = balance(tx, self._user), date.fromisoformat(last) + timedelta(days=1)
+            now_day = expected_day(start, Decimal(pool["pool"]), have, threshold, rate)
+            cost = rate if training and self.training_miss_cost else Decimal(0)
+            return now_day, expected_day(start + timedelta(days=1), Decimal(pool["pool"]) - cost, have, threshold, rate)
+
     def _evaluate(self, day: date, now: datetime) -> bool:
         state = self._trust.get_domain_state(self._domain)
         if state is None:

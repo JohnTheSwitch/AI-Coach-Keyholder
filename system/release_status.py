@@ -28,7 +28,7 @@ from infrastructure.pass_errors import log_fallback
 
 logger = logging.getLogger("ai_coach_keyholder.release_status")
 
-__all__ = ["ReleaseStatus", "is_release_question", "asks_to_open_it_himself", "NOT_YOURSELF", "ANSWER_HOURS"]
+__all__ = ["ReleaseStatus", "is_release_question", "asks_what_a_miss_costs", "asks_to_open_it_himself", "NOT_YOURSELF", "ANSWER_HOURS"]
 
 # Local hours at which the estimate assumes an answered check-in (three in Supervision Mode plus the morning report).
 ANSWER_HOURS = (time(10, 0), time(13, 0), time(16, 0), time(19, 0))
@@ -53,6 +53,11 @@ _HIMSELF = re.compile(r"(does (that|this|it) mean (that )?)?(i (can|may|could|am
 NOT_YOURSELF = ("No. I decide that, not you. Your lock opens with a release you've earned, or when you ask me for a hygiene opening or an exemption. "
                 "A health need or an emergency always comes first, and Chaster's own emergency unlock always works.")
 _EDGES = re.compile(r"^[\s,.!?]+|[\s,.!?]+$")
+# Live, 2026-12-21: "How does the release date move if I skop today's workout?" reached the model: "You don't get to decide that." He may know
+# everything about his tokens (owner, 2026-12-13), so the cost of a missed task is said from the forecast.
+_SKIP = re.compile(r"\b(skip|skop|miss|dont do|do not do|not do|dont finish|blow off|bail on)\b")
+_WHAT = re.compile(r"\b(workout|training|session|leg day|upper|lower|exercise|task|lines|check[ -]?ins?)\b")
+_EFFECT = re.compile(r"\b(release|token|date|day|move|moves|cost|costs|happen|happens|consequence|consequences|penalty|punish\w*)\b")
 
 
 def is_release_question(message: str) -> bool:
@@ -62,6 +67,18 @@ def is_release_question(message: str) -> bool:
 def _bare(message: str) -> str:
     text = re.sub(r"\s+", " ", _EDGES.sub("", plain_text(message).replace("'", "").replace("’", "")))
     return _EDGES.sub("", _FILLER.sub("", text))
+
+
+def asks_what_a_miss_costs(message: str) -> str | None:
+    """"training", "task" or "check-in" when the message asks what skipping one does to the release; None otherwise."""
+    if not isinstance(message, str) or len(message) > 200:
+        return None
+    text = _bare(message).lower()
+    what = _WHAT.search(text)
+    if _SKIP.search(text) is None or what is None or _EFFECT.search(text) is None:
+        return None
+    word = what.group(1)
+    return "check-in" if word.startswith("check") else "task" if word in ("task", "lines") else "training"
 
 
 def asks_to_open_it_himself(message: str) -> bool:
@@ -75,7 +92,9 @@ class ReleaseStatus:
     def __init__(self, *, user_id: str, holds: Callable[[], tuple[list[str], int]], supervision_domains: Callable[[], list[str]],
                  supervision_end: Callable[[str, datetime, list[datetime]], datetime | None], window_config,
                  photo_mode: Callable[[], bool] = lambda: False, opens_weekend: Callable[[], bool] = lambda: False,
-                 token_day: Callable[[], date | None] = lambda: None) -> None:
+                 token_day: Callable[[], date | None] = lambda: None,
+                 token_day_if_missed: Callable[[bool], tuple[date | None, date | None]] | None = None) -> None:
+        self._if_missed = token_day_if_missed
         self._user = user_id
         self._token_day = token_day                                          # D181: DailyEvaluationTask.get_expected_release_token_day, the owner's own install
         self._opens_weekend = opens_weekend                                  # D169: their free weekend release, which they may open themselves
@@ -89,6 +108,10 @@ class ReleaseStatus:
     def answer(self, user_id: str, text: str, now: datetime) -> OutgoingMessage | None:
         if user_id == self._user and asks_to_open_it_himself(text):
             return OutgoingMessage(text=NOT_YOURSELF + (" The one you may open yourself is your free weekend release." if self._opens_weekend() else ""))
+        if user_id == self._user and self._if_missed is not None and (what := asks_what_a_miss_costs(text)) is not None:
+            said = self._miss_answer(what)
+            if said is not None:
+                return OutgoingMessage(text=said)
         if user_id != self._user or not is_release_question(text):
             return None
         held, tokens = self._holds()
@@ -108,6 +131,23 @@ class ReleaseStatus:
                     (" You still earn it on the day: the day's training or your release lines first." if tokens else ""))
             return OutgoingMessage(text=body)
         return OutgoingMessage(text="What holds your release right now:\n" + "\n".join(lines) + "\n\n" + token)
+
+    def _miss_answer(self, what: str) -> str | None:
+        training = what == "training"
+        try:
+            before, after = self._if_missed(training)
+        except Exception:
+            logger.exception("What a missed task would cost could not be read; the question goes on as usual.")
+            return None
+        if before is None:
+            return None
+        thing = "a full workout" if training else "a task" if what == "task" else "a check-in"
+        cost = ("that day earns nothing toward your token, and the missed workout takes one clean day's progress off on top" if training
+                else "that day earns nothing toward your token")
+        moved = f"from **{day_words(before)}** to **{day_words(after)}**" if after is not None else f"from **{day_words(before)}** to beyond a year"
+        lines = " It also brings lines, and lines you owe hold your release until they're written." if what != "check-in" else ""
+        return (f"Skipping {thing} without an explanation makes it a confirmed miss: {cost}. Your release token would move {moved}.{lines} "
+                "If you have plans, tell me and it moves at no cost; if you're unwell, ask for an exemption: health always comes first.")
 
     def _when_it_comes(self) -> str:
         """Only the day of the token, never the hour of the release."""
