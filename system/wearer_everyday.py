@@ -332,6 +332,29 @@ class Everyday:
         return OutgoingMessage(text=question, actions=(ActionSpec(action_id=f"wearer:meant_yes:{card}", label="Yes", style="primary"),
                                                              ActionSpec(action_id=f"wearer:meant_no:{card}", label="No")))
 
+    def ask_again(self, label: str, question: str, now: datetime) -> OutgoingMessage | None:
+        """A yes/no card asked again by code (a yes that was lost); None when it no longer applies."""
+        if label not in MEANT or not self._possible(label, now):
+            return None
+        card = f"{uuid4()}-{label.lower().replace('_', '-')}"
+        self._meant = (card, label)
+        decision("settings", "A question whose yes was lost is asked again.", label=label)
+        return OutgoingMessage(text=question, actions=(ActionSpec(action_id=f"wearer:meant_yes:{card}", label="Yes", style="primary"),
+                                                       ActionSpec(action_id=f"wearer:meant_no:{card}", label="No")))
+
+    def lost_yes(self, messages: list[tuple[datetime, str, str]]) -> str | None:
+        """The label of a yes/no card the wearer answered yes to in `messages` (role, text) while it was no longer open; None otherwise."""
+        asked = {MEANT[label][0]: label for label in ("TASKS_ON", "WORKOUTS_ON")}
+        label = None
+        for _at, role, text in messages:
+            if role == "assistant":
+                label = asked.get(text.strip(), label)
+            elif label is not None and len(text) <= 120:
+                folded = " ".join(plain_text(text).split())
+                if _YES.fullmatch(folded) is not None or re.search(r"\b(?:i do|i want (?:it|them|my)|yes)\b", folded) and _NO.search(folded) is None:
+                    return label
+        return None
+
     def _said_in_time(self, card: str) -> tuple[str, datetime] | None:
         """D203: (task id prefix, when the wearer said it was done) from a done card, when its task has been decided as missed since; else None."""
         tail = card[37:].split("-")

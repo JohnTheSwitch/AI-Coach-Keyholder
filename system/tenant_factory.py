@@ -516,6 +516,7 @@ class TenantFactory:
         self._read_again(runtime, core, db, tenant, now)
         self._new_kink_areas(runtime, core, db, tenant, now)
         self._listed_gear(runtime, core, db, tenant, now)
+        self._lost_yes(runtime, core, db, now)
         self._answer_again(runtime, core, now)
         runtime.application_service.answer_later = True                 # D205: a message the model can't answer now is answered later, never "I can't"
         runtime.extra_ticks.append(("answer later", runtime.application_service.answer_later_now))
@@ -779,6 +780,32 @@ class TenantFactory:
                                                                               actions=card.actions, now=now + timedelta(seconds=1)))
         except Exception:
             logger.exception("The question about the task photos could not be asked; erotic tasks stay off until it is.")
+
+    @staticmethod
+    def _lost_yes(runtime, core: CoreDatabase, db, now) -> None:
+        """Live, 2026-12-20: a new wearer said yes to "Do you want your erotic tasks to start?" after a question in between had closed the card
+        (fixed in D259); the yes was lost and the model denied asking. Once, within 3 days and while it still applies: asked again. Never raises."""
+        day = getattr(runtime, "everyday", None)
+        if day is None:
+            return
+        try:
+            from datetime import timedelta
+            from infrastructure.database import apply_transition
+            from notifications.queue import enqueue_in_transaction
+            key = "settings:lost_yes"
+            with core.transaction() as tx:
+                if tx.fetch_one("SELECT 1 FROM notifications WHERE dedupe_key = ?", (key,)) is not None:
+                    return
+            label = day.lost_yes(db.get_messages_between(now - timedelta(days=3), now))
+            if label is None:
+                return
+            what = "your erotic tasks" if label == "TASKS_ON" else "workouts from me"
+            asked = day.ask_again(label, f"Yesterday you said yes to {what}, and I missed it. Do you want them to start now?", now)
+            if asked is not None:
+                apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=runtime.wearer_user_id, kind="settings",
+                                                                                  dedupe_key=key, text=asked.text, actions=asked.actions, now=now))
+        except Exception:
+            logger.exception("A lost yes could not be asked again; the wearer can say it again.")
 
     @staticmethod
     def _listed_gear(runtime, core: CoreDatabase, db, tenant, now) -> None:

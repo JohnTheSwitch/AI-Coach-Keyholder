@@ -720,6 +720,12 @@ class Database:
                 found.append((at, r["content"] or ""))
         return found
 
+    def get_messages_between(self, start: datetime, end: datetime) -> list[tuple[datetime, str, str]]:
+        """(time, role, text) of every message in [start, end), oldest first. Read-only."""
+        with self._core.transaction() as tx:
+            rows = tx.fetch_all("SELECT created_at, role, content FROM conversation_messages ORDER BY created_at")
+        return [(at, r["role"], r["content"] or "") for r in rows if start <= (at := parse_iso(r["created_at"])) < end]
+
     def get_user_texts_since(self, since: datetime) -> list[str]:
         """Read-only (owner, 2026-11-15): what the user wrote since `since`, oldest first (an exemption request reuses its reason)."""
         with self._core.transaction() as tx:

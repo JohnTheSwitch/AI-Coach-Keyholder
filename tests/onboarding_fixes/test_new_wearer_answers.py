@@ -105,3 +105,13 @@ def test_dropped_hard_limits_are_recovered_even_when_kinks_were_saved(tmp_path) 
     assert "rooftops" in hard and "the office" in hard and "Rope" not in hard
     assert "rooftops" in said and "the office" in said
     assert recover_dropped(core, "w1", now + timedelta(minutes=1)) is None
+
+
+def test_a_lost_yes_is_found() -> None:
+    from system.wearer_everyday import Everyday
+    day = Everyday.__new__(Everyday)
+    msgs = [(None, "user", "will you give me tasks?"), (None, "assistant", "Do you want your erotic tasks to start?"),
+            (None, "user", "what other tasks are there"), (None, "assistant", "There aren't any right now."), (None, "user", "yes i am ready")]
+    assert day.lost_yes(msgs) == "TASKS_ON"
+    assert day.lost_yes(msgs[:3] + [(None, "user", "no thanks")]) is None
+    assert day.lost_yes([(None, "user", "yes")]) is None
