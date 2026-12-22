@@ -223,6 +223,8 @@ on those days, so nothing is planned, asked or assigned. Per wearer since D151 (
 his week from 7 Dec (D135) his erotic task days are Wednesday and Saturday; Monday and Thursday carry the optional short sessions and
 an optional erotic task (D137), Friday and Sunday the full sessions.
 
+D272: the same holds for a task Claude sets (`plan_claude_task` refuses a task-free weekday).
+
 ## Optional tasks on Monday and Thursday (D137, owner 2026-12-06)
 
 "Now there aren't that many obedience tasks. I would add 2 optional ones: for Mondays and Thursdays." `_plan_optional` files one erotic

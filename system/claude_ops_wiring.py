@@ -154,7 +154,7 @@ def build_claude_ops(core, *, owner_user_id: str, obedience=None, signals=None, 
                 raise CommandRefused("at needs its UTC offset")
             row_id = obedience.plan_claude_task(day, str(args["text"]), at, reason=reason, now=now)
             if row_id is None:
-                raise CommandRefused("empty text, or Claude already set a task that day")
+                raise CommandRefused("empty text, a task-free day, or Claude already set a task that day")
             return f"task {row_id} set for {day.isoformat()}"
         handlers["task-assign"] = task_assign
 

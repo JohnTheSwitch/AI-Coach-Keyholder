@@ -2859,9 +2859,9 @@ class ObedienceTasks:
     def plan_claude_task(self, day: date, text: str, planned_at: datetime, *, reason: str, now: datetime) -> str | None:
         """D224: a task Claude sets for `day` (slot CLAUDE_SLOT, one a day), started at `planned_at` like a board task: Chaster task, photo,
         community vote, the usual consequences. It waits in free time like every task; a wear exemption, a safeword or no free time takes
-        it off with no consequence. None when Claude already set one that day."""
+        it off with no consequence. None when Claude already set one that day, or on a task-free weekday (D272: D136 holds for Claude too)."""
         text = " ".join((text or "").split())
-        if not text:
+        if not text or day.weekday() in self.task_free_weekdays:
             return None
         row_id = str(uuid.uuid4())
 

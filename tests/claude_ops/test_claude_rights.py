@@ -22,6 +22,8 @@ def _row(w, row_id):
 def test_a_task_claude_sets_goes_to_chaster_at_its_time_and_counts(tmp_path) -> None:
     w = World(tmp_path)
     at = MORNING + timedelta(hours=2)
+    w.tasks.task_free_weekdays = frozenset({(MORNING + timedelta(days=2)).weekday()})
+    assert w.tasks.plan_claude_task(MORNING.date() + timedelta(days=2), "Not today.", at, reason="r", now=MORNING) is None  # D272: task-free day
     row_id = w.tasks.plan_claude_task(MORNING.date(), "30 push-ups.  Photo of the floor only.", at, reason="dodged two workouts", now=MORNING)
     assert row_id and w.tasks.plan_claude_task(MORNING.date(), "Another.", at, reason="r", now=MORNING) is None     # one a day
     assert w.tasks.plan_claude_task(MORNING.date() + timedelta(days=1), "  ", at, reason="r", now=MORNING) is None  # never empty
