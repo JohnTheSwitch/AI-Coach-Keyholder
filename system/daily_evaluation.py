@@ -29,7 +29,7 @@ ratio of 1.0.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -41,6 +41,7 @@ from infrastructure.outbox import DomainEvent, write_event
 from infrastructure.time_format import iso as _iso
 from release_engine.service import ReleaseEngine
 from release_engine.token_pool import TOKEN_SOURCE, apply_day
+from release_engine.token_workouts import CLEAN_FACTOR, LONGEST_WAIT, DayWorkouts, drop_day_in_transaction, paid_on_in_transaction
 from schedule_windows.windows import WindowConfig
 from trust_manager.clean_streak import advance, is_clean_day
 from trust_manager.repository import TrustManager
@@ -119,6 +120,8 @@ def get_daily_evaluations(core: CoreDatabase, user_id: str, start: date, end: da
 
 
 class DailyEvaluationTask:
+    workouts = None                         # D273: see __init__
+
     def __init__(
         self, db_path: str | Path, *, core: CoreDatabase | None = None, window_config: WindowConfig, user_id: str,
         trust_domain: str, engine: ReleaseEngine, trust: TrustManager, conditioning=None, paused_between=None,
@@ -148,6 +151,30 @@ class DailyEvaluationTask:
         self.first_day: date | None = None
         # D251 (owner, 2026-12-20, idea 8): the training-clean streak and its milestones. His install only; set by the wiring.
         self.training_milestones = False
+        # D273 (owner, 2026-12-22): release_engine.token_workouts.TokenWorkouts, a full upper-body and a full leg workout per token. His install only;
+        # set by the wiring, in force from the relock after his next release.
+        self.workouts = None
+
+    def _rate(self, tx: Transaction, day: date, trust: Decimal) -> Decimal:
+        """What a clean day adds, for the forecasts (D273: under the workout rule only its own days say so)."""
+        from system.release_token_forecast import clean_rate_in_transaction
+        row = tx.fetch_one("SELECT started_at FROM token_workout_rule WHERE user_id = ? AND started_at IS NOT NULL", (self._user,)) if self.workouts else None
+        if row is None:
+            return clean_rate_in_transaction(tx, self._user, day, trust)
+        from infrastructure.time_format import parse_iso
+        return clean_rate_in_transaction(tx, self._user, day, trust, since=self._cfg.local(parse_iso(row["started_at"])).date(), factor=CLEAN_FACTOR)
+
+    def get_token_waits_for(self, now: datetime) -> str | None:
+        """Read-only (D273): the workouts the next token still needs, in words; None when none or the rule is not in force."""
+        return self.workouts.waits_for(now) if self.workouts is not None else None
+
+    def _waited_long(self, tx: Transaction, day: date, threshold: Decimal) -> bool:
+        """D273: the points have been enough for a token for LONGEST_WAIT days, and none came."""
+        first = (day - timedelta(days=LONGEST_WAIT)).isoformat()
+        rows = tx.fetch_all("SELECT pool_after, tokens_earned FROM daily_evaluations WHERE user_id = ? AND local_date >= ? AND local_date < ?",
+                            (self._user, first, day.isoformat()))
+        before = tx.fetch_one("SELECT 1 FROM daily_evaluations WHERE user_id = ? AND local_date <= ?", (self._user, first))
+        return before is not None and all(Decimal(str(r["pool_after"])) >= threshold and not int(r["tokens_earned"] or 0) for r in rows)
 
     def _training_ok(self, day: date) -> bool:
         """D251: the day's planned full session was verified, or came off (plans, health, an exemption); a day without one is fine too.
@@ -165,6 +192,11 @@ class DailyEvaluationTask:
             self._look_again(now)
         except Exception:
             logger.exception("An evaluated day could not be looked at again; it stays as it was.")
+        if self.workouts is not None:
+            try:
+                self.workouts.start_if_relocked(now)
+            except Exception:
+                logger.exception("Whether he relocked after his release could not be read; the token rule waits.")
         for day in self._pending_days(now):
             if self._evaluate(day, now):
                 done.append(day.isoformat())
@@ -311,7 +343,6 @@ class DailyEvaluationTask:
         try:
             from infractions.signals import SignalKind, get_confirmed_subjects
             from obedience.service import get_task_keys
-            from system.release_token_forecast import clean_rate_in_transaction
             from trust_manager.repository import get_withdrawn_incidents
             counted = get_confirmed_subjects(self._core, self._user, lo, hi, kind=SignalKind.OBEDIENCE_MISSED)
             withdrawn = get_withdrawn_incidents(self._core, [i for _s, i in counted])
@@ -323,7 +354,7 @@ class DailyEvaluationTask:
             state = self._trust.get_domain_state(self._domain)
             trust = Decimal(str(min(1.0, max(0.0, state.score)))) if state is not None else Decimal(1)
             with self._core.transaction() as tx:
-                value = clean_rate_in_transaction(tx, self._user, day - timedelta(days=1), trust)
+                value = self._rate(tx, day - timedelta(days=1), trust)
             return (value * missed).quantize(Decimal("0.000001"))
         except Exception:
             logger.exception("Missed-workout costs could not be read; the day counts without them.")
@@ -387,7 +418,7 @@ class DailyEvaluationTask:
         if not self.release_forecast:
             return None
         from release_engine.ledger import balance
-        from system.release_token_forecast import clean_rate_in_transaction, expected_day
+        from system.release_token_forecast import expected_day
         state = self._trust.get_domain_state(self._domain)
         if state is None:
             return None
@@ -398,7 +429,7 @@ class DailyEvaluationTask:
             if last is None or pool is None:
                 return None
             threshold = self._conditioning.threshold_in(tx, self._user) if self._conditioning is not None else 1
-            rate = clean_rate_in_transaction(tx, self._user, date.fromisoformat(last), score)
+            rate = self._rate(tx, date.fromisoformat(last), score)
             return expected_day(date.fromisoformat(last) + timedelta(days=1), Decimal(pool["pool"]), balance(tx, self._user), Decimal(str(threshold)), rate)
 
     def get_token_day_if_missed(self, *, training: bool) -> tuple[date | None, date | None]:
@@ -408,7 +439,7 @@ class DailyEvaluationTask:
         if not self.release_forecast:
             return None, None
         from release_engine.ledger import balance
-        from system.release_token_forecast import clean_rate_in_transaction, expected_day
+        from system.release_token_forecast import expected_day
         state = self._trust.get_domain_state(self._domain)
         if state is None:
             return None, None
@@ -419,7 +450,7 @@ class DailyEvaluationTask:
             if last is None or pool is None:
                 return None, None
             threshold = Decimal(str(self._conditioning.threshold_in(tx, self._user) if self._conditioning is not None else 1))
-            rate = clean_rate_in_transaction(tx, self._user, date.fromisoformat(last), score)
+            rate = self._rate(tx, date.fromisoformat(last), score)
             have, start = balance(tx, self._user), date.fromisoformat(last) + timedelta(days=1)
             now_day = expected_day(start, Decimal(pool["pool"]), have, threshold, rate)
             cost = rate if training and self.training_miss_cost else Decimal(0)
@@ -432,16 +463,17 @@ class DailyEvaluationTask:
             return False
         score = Decimal(str(min(1.0, max(0.0, state.score))))
         facts = self._facts(day)
+        counted = self.workouts.for_day(day, week_complete=facts.week_complete) if self.workouts is not None and self.workouts.in_force(day) else None
         if self._paused_between is not None and self._paused_between(*self._bounds(day)):
             self._log_facts(day, facts, "paused (vacation or no lock)")
-            return self._record_paused(day, facts, score, now)
+            return self._record_paused(day, facts, score, now, counted)
         # Owner, 2026-11-29 ("Streak kept, no token"): a day whose task came off for his plans is a paused day, unless something else went
         # wrong that day (a violation is never hidden by a date).
         if (self.plans_on is not None and self._plans_day(day)
                 and is_clean_day(violations=facts.violations, goals_assigned=facts.goals_assigned, goals_met=facts.goals_met,
                                  check_ins_due=facts.check_ins_due, check_ins_ok=facts.check_ins_ok)):
             self._log_facts(day, facts, "paused (plans)")
-            return self._record_paused(day, facts, score, now)
+            return self._record_paused(day, facts, score, now, counted)
         clean = is_clean_day(
             violations=facts.violations, goals_assigned=facts.goals_assigned, goals_met=facts.goals_met,
             check_ins_due=facts.check_ins_due, check_ins_ok=facts.check_ins_ok,
@@ -470,8 +502,16 @@ class DailyEvaluationTask:
                                     "ORDER BY local_date DESC LIMIT 1", (self._user,))
                 t_streak = (int(prev["training_streak_after"]) if prev else 0) + 1 if clean and trained and facts.any_violations == 0 else 0
                 reward = milestone_reward(t_streak)
-            result = apply_day(pool_before, done, total, score, threshold, earning=facts.any_violations == 0, bonus=facts.training_bonus + reward,
-                               cost=facts.cost, scale=facts.caged)
+            if counted is None:
+                result = apply_day(pool_before, done, total, score, threshold, earning=facts.any_violations == 0, bonus=facts.training_bonus + reward,
+                                   cost=facts.cost, scale=facts.caged)
+            else:                                                # D273: workout points always count; a token needs its pair
+                pays = counted.waits_for is None or self._waited_long(tx, day, Decimal(str(threshold)))
+                rest = replace(facts, training_full=0, training_short=0, week_complete=False)
+                result = apply_day(pool_before + counted.points, done, total, score, threshold, earning=facts.any_violations == 0,
+                                   bonus=rest.training_bonus + reward, cost=facts.cost, scale=facts.caged * CLEAN_FACTOR, pay=int(pays))
+                result = replace(result, progress=result.progress + counted.points)
+                self.workouts.record_in_transaction(tx, day, counted, token=result.tokens_earned > 0)
             if facts.caged < 1 and facts.any_violations == 0:
                 decision("daily_evaluation", "The clean-day progress was scaled by the hours locked (an exemption opened the lock).",
                          local_date=day.isoformat(), locked_share=str(facts.caged))
@@ -507,15 +547,19 @@ class DailyEvaluationTask:
             if self.release_forecast:
                 from release_engine.ledger import balance
                 from system.release_token_forecast import notify_if_moved_in_transaction
+                waits = counted.waits_for if counted is not None and not result.tokens_earned else None
                 notify_if_moved_in_transaction(
                     tx, user_id=self._user, day=day, now=now, pool_before=pool_before, pool_after=Decimal(result.pool_after),
                     balance_after=balance(tx, self._user), tokens_earned=result.tokens_earned, threshold=Decimal(str(threshold)), trust=score,
-                    violations=facts.any_violations, check_ins_due=facts.check_ins_due, check_ins_ok=facts.check_ins_ok, cost=Decimal(str(facts.cost)))
+                    violations=facts.any_violations, check_ins_due=facts.check_ins_due, check_ins_ok=facts.check_ins_ok, cost=Decimal(str(facts.cost)),
+                    rate=self._rate(tx, day - timedelta(days=1), score), waits_for=waits)
             write_event(tx, DomainEvent(
                 event_type="daily_evaluation.completed", source_module="system",
                 payload={"local_date": day.isoformat(), "tokens_earned": result.tokens_earned, "clean": clean,
                          "streak": step.streak, "trust_domain": self._domain, "check_ins_due": facts.check_ins_due,
                          "check_ins_ok": facts.check_ins_ok,
+                         **({"token_waits_for": counted.waits_for} if counted is not None and result.pool_after >= Decimal(str(threshold)) and counted.waits_for
+                            and not result.tokens_earned else {}),
                          **({"training_streak": t_streak, "milestone_bonus": str(reward) if reward else None} if t_streak is not None else {})},
                 occurred_at=now))
             return True
@@ -565,6 +609,7 @@ class DailyEvaluationTask:
             tx.execute("INSERT INTO clean_streak_state (user_id, streak, updated_at) VALUES (?, ?, ?) "
                        "ON CONFLICT(user_id) DO UPDATE SET streak = excluded.streak, updated_at = excluded.updated_at",
                        (self._user, int(before["streak_after"]) if before else 0, _iso(now)))
+            drop_day_in_transaction(tx, self._user, row["local_date"])
             tx.execute("DELETE FROM daily_evaluations WHERE user_id = ? AND local_date = ?", (self._user, row["local_date"]))
             write_event(tx, DomainEvent(event_type="daily_evaluation.looked_again", source_module="system", occurred_at=now,
                                         payload={"local_date": row["local_date"], "was": {k: row[k] for k in ("check_ins_due", "check_ins_ok", "progress", "pool_after",
@@ -598,24 +643,28 @@ class DailyEvaluationTask:
                                    now=now, text=f"{EARN_BACK_DAYS} clean days without another slip since you came on {slip:%A} {slip.day} {slip:%b}: "
                                                  "one of the two tokens it cost comes back.")
 
-    def _record_paused(self, day: date, facts: DayFacts, score: Decimal, now: datetime) -> bool:
+    def _record_paused(self, day: date, facts: DayFacts, score: Decimal, now: datetime, counted: DayWorkouts | None = None) -> bool:
+        points = counted.points if counted is not None else Decimal(0)       # D273: a workout counts on a paused day too; a token waits for the next day
+
         def write(tx: Transaction, _s: object) -> bool:
             if tx.fetch_one("SELECT 1 FROM daily_evaluations WHERE user_id = ? AND local_date = ?", (self._user, day.isoformat())):
                 return False
             pool_row = tx.fetch_one("SELECT pool FROM token_pool_state WHERE user_id = ?", (self._user,))
             streak_row = tx.fetch_one("SELECT streak FROM clean_streak_state WHERE user_id = ?", (self._user,))
             pool = Decimal(str(pool_row["pool"])) if pool_row else Decimal(0)
-            if facts.cost:                                   # audit 2026-11-30: a paused day earns nothing, but its costs still count
-                pool = max(Decimal(0), pool - Decimal(str(facts.cost))).quantize(Decimal("0.000001"))
+            if counted is not None:
+                self.workouts.record_in_transaction(tx, day, counted, token=False)
+            if facts.cost or points:                         # audit 2026-11-30: a paused day earns nothing, but its costs still count
+                pool = max(Decimal(0), pool + points - Decimal(str(facts.cost))).quantize(Decimal("0.000001"))
                 tx.execute("INSERT INTO token_pool_state (user_id, pool, updated_at) VALUES (?, ?, ?) "
                            "ON CONFLICT(user_id) DO UPDATE SET pool = excluded.pool, updated_at = excluded.updated_at", (self._user, str(pool), _iso(now)))
                 pool_row = {"pool": str(pool)}
             tx.execute(
                 "INSERT INTO daily_evaluations (user_id, local_date, goals_assigned, goals_met, check_ins_due, check_ins_ok, "
                 "violations, trust_used, progress, pool_after, tokens_earned, clean, streak_after, bonus, created_at, paused) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, '0', ?, 0, 0, ?, '0', ?, 1)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, '0', ?, 1)",
                 (self._user, day.isoformat(), facts.goals_assigned, facts.goals_met, facts.check_ins_due, facts.check_ins_ok, facts.violations,
-                 str(score), pool_row["pool"] if pool_row else "0", int(streak_row["streak"]) if streak_row else 0, _iso(now)))
+                 str(score), str(points) if points else "0", pool_row["pool"] if pool_row else "0", int(streak_row["streak"]) if streak_row else 0, _iso(now)))
             self._earn_back_in_transaction(tx, now)
             write_event(tx, DomainEvent(
                 event_type="daily_evaluation.completed", source_module="system",
@@ -648,7 +697,8 @@ def correct_days_as_paused(core: CoreDatabase, user_id: str, days: list[date], *
         todo = [r for r in rows if not r["paused"]]
         if not todo or any(int(r["tokens_earned"] or 0) for r in todo):
             return []
-        taken = sum((Decimal(str(r["progress"] or 0)) for r in todo), Decimal(0))
+        kept = {r["local_date"]: paid_on_in_transaction(tx, user_id, r["local_date"]) for r in todo}      # D273: workout points stay his
+        taken = sum((Decimal(str(r["progress"] or 0)) - kept[r["local_date"]] for r in todo), Decimal(0))
         pool_row = tx.fetch_one("SELECT pool FROM token_pool_state WHERE user_id = ?", (user_id,))
         pool = Decimal(pool_row["pool"]) if pool_row else Decimal(0)
         new_pool = max(Decimal(0), pool - taken)
@@ -656,9 +706,9 @@ def correct_days_as_paused(core: CoreDatabase, user_id: str, days: list[date], *
                               (user_id, wanted[0]))
         streak = int(before["streak_after"]) if before is not None else 0
         for r in todo:
-            tx.execute("UPDATE daily_evaluations SET paused = 1, progress = '0', clean = 0, bonus = '0', pool_after = ?, streak_after = ?, "
+            tx.execute("UPDATE daily_evaluations SET paused = 1, progress = ?, clean = 0, bonus = '0', pool_after = ?, streak_after = ?, "
                        "training_streak_after = NULL, milestone_bonus = NULL "
-                       "WHERE user_id = ? AND local_date = ?", (str(new_pool), streak, user_id, r["local_date"]))
+                       "WHERE user_id = ? AND local_date = ?", (str(kept[r["local_date"]] or 0), str(new_pool), streak, user_id, r["local_date"]))
             withdraw_in_transaction(tx, f"release_token_forecast:{user_id}:{r['local_date']}")
         tx.execute("INSERT INTO token_pool_state (user_id, pool, updated_at) VALUES (?, ?, ?) "
                    "ON CONFLICT(user_id) DO UPDATE SET pool = excluded.pool, updated_at = excluded.updated_at", (user_id, str(new_pool), _iso(now)))

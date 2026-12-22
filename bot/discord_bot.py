@@ -1225,7 +1225,8 @@ def main() -> None:
             photo_mode=lambda w=wiring: getattr(w, "check_ins", None) is not None and w.check_ins.photos_on(),
             token_day=lambda w=wiring: w.daily.get_expected_release_token_day() if getattr(w, "daily", None) is not None else None,       # D181
             token_day_if_missed=lambda training, w=wiring: (w.daily.get_token_day_if_missed(training=training)
-                                                             if getattr(w, "daily", None) is not None else (None, None))).answer
+                                                             if getattr(w, "daily", None) is not None else (None, None)),
+            token_waits_for=lambda w=wiring: w.daily.get_token_waits_for(clock.now()) if getattr(w, "daily", None) is not None else None).answer      # D273
     from features.service import Features
     features = Features(core)                     # owner, 2026-11-16: per-wearer feature switches (`features`, `<feature> off|on`)
     # Owner, 2026-11-25: `schedule`: his own end of the school day per weekday (schedule_settings/).
@@ -1908,6 +1909,7 @@ def main() -> None:
                     today_tasks=lambda d: get_obedience_today(core, notice_user, d, clock=_hhmm),
                     opening=lambda now: get_opening_for_context(core, notice_user, now, _hhmm),
                     planned=lambda d: get_planned_sessions(core, notice_user, d, d).get(d))
+                summary.token_waits_for = lambda now, w=wiring: w.daily.get_token_waits_for(now) if getattr(w, "daily", None) is not None else None   # D273
                 set_deferral(fold_until(_ez, user_id=notice_user))
                 bot.evening_summary_loop = summary.loop(now=clock.now)
                 bot.evening_summary = summary

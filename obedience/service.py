@@ -848,6 +848,13 @@ def get_training_outcomes(core: CoreDatabase, user_id: str, start: str, end: str
     return {r["local_date"]: {"catalog_key": r["catalog_key"], "status": r["status"], "outcome": r["outcome"]} for r in rows}
 
 
+def get_training_rows(core: CoreDatabase, user_id: str, start: str, end: str) -> list[dict]:
+    """Read-only (D273): every training task from `start` to `end` (inclusive local dates), with its id and when it was decided."""
+    with core.transaction() as tx:
+        return [dict(r) for r in tx.fetch_all("SELECT id, local_date, catalog_key, status, outcome, decided_at FROM obedience_tasks WHERE user_id = ? "
+                                              "AND local_date BETWEEN ? AND ? AND catalog_key LIKE 'training:%' ORDER BY local_date", (user_id, start, end))]
+
+
 def get_task_keys(core: CoreDatabase, user_id: str, task_ids: list[str]) -> dict[str, str]:
     """Read-only (owner, 2026-12-06): obedience task id -> its catalogue key, for the given ids."""
     if not task_ids:

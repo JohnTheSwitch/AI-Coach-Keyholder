@@ -140,3 +140,10 @@ themselves refresh the reading when they need it and treat an old one as unknown
 `partner.py`: a SPEND of 1 (2 during a Penalty Window), `reason_code` `partner_release`, allowed while the balance stays at or above minus the
 cost (one advance). Every check elsewhere is `balance >= TOKEN_COST`, so a negative balance simply waits for earned tokens; `release_status`
 says the advance is paid back first.
+
+## A workout pair per token (D273, owner 2026-12-22; `token_workouts.py`, migration 145)
+
+On the owner's own install every token needs one verified full upper-body and one verified full leg workout since the last token. The pool keeps
+filling meanwhile, and one pair pays one token. In force only from the relock after the first release confirmed after the rule was armed
+(`token_workout_rule`). The numbers and limits are the constants in the module; `system/daily_evaluation.py` applies them. The pair is waived while
+health has kept the wearer from full workouts for 7 days, and once the points have been ready for 28 days.

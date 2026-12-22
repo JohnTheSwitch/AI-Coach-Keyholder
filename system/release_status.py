@@ -93,7 +93,9 @@ class ReleaseStatus:
                  supervision_end: Callable[[str, datetime, list[datetime]], datetime | None], window_config,
                  photo_mode: Callable[[], bool] = lambda: False, opens_weekend: Callable[[], bool] = lambda: False,
                  token_day: Callable[[], date | None] = lambda: None,
-                 token_day_if_missed: Callable[[bool], tuple[date | None, date | None]] | None = None) -> None:
+                 token_day_if_missed: Callable[[bool], tuple[date | None, date | None]] | None = None,
+                 token_waits_for: Callable[[], str | None] = lambda: None) -> None:
+        self._waits_for = token_waits_for                                    # D273: the workouts the next token still needs
         self._if_missed = token_day_if_missed
         self._user = user_id
         self._token_day = token_day                                          # D181: DailyEvaluationTask.get_expected_release_token_day, the owner's own install
@@ -125,7 +127,7 @@ class ReleaseStatus:
         token = ("You have a token ready." if tokens == 1 else f"You have {tokens} tokens ready." if tokens > 1
                  # owner, 2026-11-29: a partner release may be an advance; the next tokens pay it back first
                  else "You owe a token: the next one you earn pays it back first." if tokens < 0
-                 else "You don't have a token yet; it builds with clean days.") + (self._when_it_comes() if tokens < 1 else "")
+                 else "You don't have a token yet; it builds with clean days.") + (self._when_it_comes() + self._what_it_needs() if tokens < 1 else "")
         if not lines:
             body = ("Nothing holds your release right now. " + token +
                     (" You still earn it on the day: the day's training or your release lines first." if tokens else ""))
@@ -146,8 +148,17 @@ class ReleaseStatus:
                 else "that day earns nothing toward your token")
         moved = f"from **{day_words(before)}** to **{day_words(after)}**" if after is not None else f"from **{day_words(before)}** to beyond a year"
         lines = " It also brings lines, and lines you owe hold your release until they're written." if what != "check-in" else ""
+        lines += self._what_it_needs()
         return (f"Skipping {thing} without an explanation makes it a confirmed miss: {cost}. Your release token would move {moved}.{lines} "
                 "If you have plans, tell me and it moves at no cost; if you're unwell, ask for an exemption: health always comes first.")
+
+    def _what_it_needs(self) -> str:
+        try:
+            needs = self._waits_for()
+        except Exception:
+            logger.exception("What the next token needs could not be read; the answer leaves it out.")
+            return ""
+        return f" It also needs **{needs}** first; your points wait until then." if needs else ""
 
     def _when_it_comes(self) -> str:
         """Only the day of the token, never the hour of the release."""

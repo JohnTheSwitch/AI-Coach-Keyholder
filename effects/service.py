@@ -233,6 +233,8 @@ class EffectsRecord:
         earned = int(float(p.get("tokens_earned") or 0))
         if earned > 0:
             self._add(tx, event, cause_key=key, effect=f"+{earned} release token" + ("s" if earned > 1 else ""))
+        if p.get("token_waits_for"):                                  # D273: enough points, the workout pair is missing
+            self._add(tx, _Sub(event, "token"), cause_key=key, effect=f"your points are ready; the token needs {p['token_waits_for']}")
         if p.get("streak") is not None:
             streak = int(p["streak"])
             if streak > 0:

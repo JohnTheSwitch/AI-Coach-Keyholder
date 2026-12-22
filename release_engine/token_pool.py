@@ -54,12 +54,13 @@ def daily_progress(completed: int, total: int, trust: float | Decimal) -> Decima
 
 def apply_day(pool: float | Decimal, completed: int, total: int, trust: float | Decimal,
               threshold: float | Decimal = _ONE, *, earning: bool = True, bonus: float | Decimal = 0, cost: float | Decimal = 0,
-              scale: float | Decimal = _ONE) -> PoolDay:
+              scale: float | Decimal = _ONE, pay: int | None = None) -> PoolDay:
     """One day's progress. A token is paid each time the pool reaches `threshold` (1.0 by default; Phase F4 Progressive Conditioning uses
     base(mode) * factor) and the threshold is subtracted. A stored pool above a lowered threshold simply pays out.
     `earning=False` (owner, 2026-11-13: a day with a confirmed incident) adds nothing. `bonus` (owner, 2026-11-15: verified training
     sessions) is added to an earning day's progress. `scale` (D140, owner 2026-12-07: "Scale by caged hours, but not the part of the tokens
-    that I deserved") multiplies only the clean-day progress, never the bonus: the share of the day he was locked (0..1)."""
+    that I deserved") multiplies only the clean-day progress, never the bonus: the share of the day he was locked (0..1).
+    `pay` (D273): at most this many tokens are paid out; the rest of the pool waits. None: no limit."""
     p = _dec(pool)
     t = _dec(threshold)
     s = _dec(scale)
@@ -75,7 +76,7 @@ def apply_day(pool: float | Decimal, completed: int, total: int, trust: float | 
     p += progress
     p = max(Decimal(0), p - _dec(cost)).quantize(_QUANT)      # owner, 2026-11-16 (B7): accepted temptations; never below 0
     earned = 0
-    while p >= t:
+    while p >= t and (pay is None or earned < pay):
         p -= t
         earned += 1
     return PoolDay(progress=progress, pool_after=p, tokens_earned=earned)

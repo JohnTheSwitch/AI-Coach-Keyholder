@@ -96,7 +96,7 @@ def test_a_plans_day_is_a_paused_day_unless_something_else_went_wrong() -> None:
     paused = []
     task._trust = SimpleNamespace(get_domain_state=lambda d: SimpleNamespace(score=0.8))
     task._domain, task._paused_between = "routine", None
-    task._record_paused = lambda day, facts, score, now: paused.append(day) or True
+    task._record_paused = lambda day, facts, score, now, counted=None: paused.append(day) or True
     task.plans_on = lambda day: True
     task._facts = lambda day: SimpleNamespace(violations=0, goals_assigned=0, goals_met=0, check_ins_due=1, check_ins_ok=1)
     assert task._evaluate(date(2026, 11, 28), MORNING) and paused == [date(2026, 11, 28)]

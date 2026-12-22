@@ -69,6 +69,7 @@ class EveningSummary:
         self.user_id = user_id
         self._zone = zone
         self._effects, self._lines, self._tasks, self._opening, self._planned, self._clock = effects, lines_owed, today_tasks, opening, planned, clock_text
+        self.token_waits_for = None                # D273: `(now) -> str | None`, the workouts the next token still needs
         self._ratchet = ratchet                    # D254: `(now) -> str | None`, what this week can do to the ratchet
 
     def _read(self, name: str, call, default):
@@ -102,6 +103,9 @@ class EveningSummary:
         if owed.get("owed"):
             sets = len(owed.get("sets") or [])
             open_items.append(f"{owed['owed']} lines owed ({sets} {'set' if sets == 1 else 'sets'})")
+        needs = self._read("what the next token needs", lambda: self.token_waits_for(now), None) if self.token_waits_for is not None else None
+        if needs:
+            open_items.append(f"your next token needs {needs}")
         opening = self._read("an opening", lambda: self._opening(now), None)
         if opening:
             open_items.append("your cage is off and its time is over: relock now" if opening.get("overdue") else

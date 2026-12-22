@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from chaster.lock_client import ChasterLockClient
@@ -37,7 +37,7 @@ from system.managed_lock_source import PROVIDER, LockCheck, _time, _user_id
 
 logger = logging.getLogger("ai_coach_keyholder.system.keyholder_lock_source")
 
-__all__ = ["KeyholderLockObservationSource", "check_keyholder_lock", "check_own_lock", "get_lock_stayed_locked", "get_unlocked_throughout", "get_reads_between", "describe_records"]
+__all__ = ["KeyholderLockObservationSource", "check_keyholder_lock", "check_own_lock", "get_lock_stayed_locked", "get_relocked_since", "get_unlocked_throughout", "get_reads_between", "describe_records"]
 
 SOURCE = "keyholder_search"
 
@@ -97,6 +97,22 @@ def get_lock_stayed_locked(core: CoreDatabase, since: datetime, until: datetime)
     if any(r["lock_id"] == before["lock_id"] and r["status"] != "locked" for r in rows) or later[-1]["lock_id"] != before["lock_id"]:
         return False
     return True
+
+
+RELEASE_OVER = timedelta(hours=24)       # still the same lock, locked, this long after a release: it is over, opened or not
+
+
+def get_relocked_since(core: CoreDatabase, release_at: datetime) -> datetime | None:
+    """D273: when he was locked again after a release: the first reading of a new lock, or of the same lock RELEASE_OVER later. None: not known
+    yet. Read-only."""
+    with core.transaction() as tx:
+        before = tx.fetch_one("SELECT lock_id FROM managed_lock_observations WHERE outcome = 'observed' AND fetched_at <= ? "
+                              "ORDER BY fetched_at DESC, rowid DESC LIMIT 1", (_iso(release_at),))
+        row = tx.fetch_one("SELECT fetched_at FROM managed_lock_observations WHERE outcome = 'observed' AND status = 'locked' AND fetched_at > ? "
+                           "AND ((? IS NOT NULL AND lock_id != ?) OR fetched_at >= ?) ORDER BY fetched_at, rowid LIMIT 1",
+                           (_iso(release_at), before["lock_id"] if before else None, before["lock_id"] if before else None,
+                            _iso(release_at + RELEASE_OVER)))
+    return None if row is None else _parse_iso(row["fetched_at"])
 
 
 def get_unlocked_throughout(core: CoreDatabase, start: datetime, end: datetime) -> bool:

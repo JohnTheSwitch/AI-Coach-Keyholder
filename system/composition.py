@@ -601,6 +601,14 @@ def build_rules_and_execution(
                 out.daily.release_forecast = is_his_install(getattr(config, "owner_user_id", None))   # owner, 2026-12-06: his rule
                 out.daily.training_miss_cost = out.daily.release_forecast          # owner, 2026-12-06: "1 clean day" per missed workout
                 out.daily.training_milestones = out.daily.release_forecast         # D251 (owner, 2026-12-20, idea 8): his install
+                if out.daily.release_forecast:                                     # D273 (owner, 2026-12-22): his install, from the relock after his next release
+                    from obedience.service import get_training_rows
+                    from release_engine.token_workouts import TokenWorkouts
+                    from system.keyholder_lock_source import get_relocked_since
+                    out.daily.workouts = TokenWorkouts(
+                        core, user_id=wearer_id, local=window_cfg.local, sessions=lambda a, b, u=wearer_id: get_training_rows(core, u, a, b),
+                        last_release=lambda e=engine, u=wearer_id: e.last_confirmed_release(u), relocked_since=lambda at: get_relocked_since(core, at))
+                    out.daily.workouts.arm(clock.now())
                 out.notes.append(f"Daily evaluation enabled at local midnight (token pool and clean-day streak; Trust domain {daily_domain!r}).")
                 out.notes.append("Release engine enabled ("
                                  + ("live barrier release" if out.executor is not None else "planning only, nothing is spent")

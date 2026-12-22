@@ -41,13 +41,17 @@ def expected_day(start: date, pool: Decimal, balance: int, threshold: Decimal, r
     return None
 
 
-def clean_rate_in_transaction(tx: Transaction, user_id: str, day: date, trust: Decimal) -> Decimal:
+def clean_rate_in_transaction(tx: Transaction, user_id: str, day: date, trust: Decimal, *, since: date | None = None,
+                              factor: Decimal = Decimal(1)) -> Decimal:
+    """`since`, `factor` (D273): only days after `since` say what a clean day is worth now; without one, a plain clean day times `factor`."""
+    first = day - timedelta(days=RATE_DAYS)
+    first = first if since is None else max(first, since)
     rows = tx.fetch_all("SELECT progress FROM daily_evaluations WHERE user_id = ? AND local_date > ? AND local_date <= ? AND clean = 1 "
-                        "AND COALESCE(paused, 0) = 0", (user_id, (day - timedelta(days=RATE_DAYS)).isoformat(), day.isoformat()))
+                        "AND COALESCE(paused, 0) = 0", (user_id, first.isoformat(), day.isoformat()))
     values = [Decimal(str(r["progress"])) for r in rows if r["progress"] is not None and Decimal(str(r["progress"])) > 0]
     if values:
         return sum(values) / len(values)
-    return daily_progress(0, 0, trust)
+    return daily_progress(0, 0, trust) * factor
 
 
 def day_words(d: date) -> str:
@@ -76,11 +80,13 @@ def _reason(*, violations: int, check_ins_due: int, check_ins_ok: int, cost: Dec
 
 def notify_if_moved_in_transaction(tx: Transaction, *, user_id: str, day: date, now: datetime, pool_before: Decimal, pool_after: Decimal,
                                    balance_after: int, tokens_earned: int, threshold: Decimal, trust: Decimal, violations: int,
-                                   check_ins_due: int, check_ins_ok: int, cost: Decimal) -> bool:
+                                   check_ins_due: int, check_ins_ok: int, cost: Decimal, rate: Decimal | None = None,
+                                   waits_for: str | None = None) -> bool:
     """Compares 'this day had been clean' with what happened; True when a notice was queued."""
     if balance_after >= 1:
         return False                    # the day earned the token (found 2026-12-11 in a rehearsal: that read as "moved to beyond a year")
-    rate = clean_rate_in_transaction(tx, user_id, day - timedelta(days=1), trust)
+    if rate is None:
+        rate = clean_rate_in_transaction(tx, user_id, day - timedelta(days=1), trust)
     before = expected_day(day, pool_before, balance_after - tokens_earned, threshold, rate)
     if before is None:
         return False
@@ -89,4 +95,4 @@ def notify_if_moved_in_transaction(tx: Transaction, *, user_id: str, day: date, 
         return False
     reason = _reason(violations=violations, check_ins_due=check_ins_due, check_ins_ok=check_ins_ok, cost=cost)
     return enqueue_in_transaction(tx, user_id=user_id, kind=KIND, dedupe_key=f"release_token_forecast:{user_id}:{day.isoformat()}",
-                                  text=moved_notice(day, reason, before, after), now=now)
+                                  text=moved_notice(day, reason, before, after) + (f" It also needs {waits_for}." if waits_for else ""), now=now)
