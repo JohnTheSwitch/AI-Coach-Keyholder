@@ -45,7 +45,7 @@ from infrastructure.time_format import iso as _iso
 from infrastructure.time_format import parse_iso
 from infractions.excuses import Excuses
 from infractions.judge import ExplanationJudge, Judgement, Verdict
-from notifications.queue import enqueue_in_transaction, get_held_keys
+from notifications.queue import withdraw_in_transaction, enqueue_in_transaction, get_held_keys
 from trust_manager.models import BreachDirectness, EvidenceConfidenceLevel, ImpactLevel, IncidentEvidence, IntentAssessment, RepetitionEvidence
 
 logger = logging.getLogger("ai_coach_keyholder.infractions")
@@ -654,6 +654,8 @@ class InfractionSignals:
         counts as SYSTEM_TAMPERING after the usual two hours. None when there is no open tamper finding with that id; else what happened."""
         row = self._row(signal_id)
         review = row["claude_review"] if row is not None and "claude_review" in row.keys() else None
+        if confirmed and row is not None and row["cleared_reason"] == "claude_confirmed":
+            return "cleared" if self._take_back_verdict(signal_id) else None        # D270: confirmed again, to pull back a notice
         if row is None or (row["kind"] != SignalKind.TAMPERING.value and not review) or row["status"] not in ("waiting", "open", "decided"):
             return None
         reason = _whole_sentences(reason)
@@ -669,6 +671,7 @@ class InfractionSignals:
         if confirmed:
             if not self._clear(signal_id, "claude_confirmed", now, note=f"Claude: {reason}"):
                 return None
+            self._take_back_verdict(signal_id)
             if not tamper:                                   # owner, 2026-12-06: a confirmed tamper finding sends nothing
                 self._tell(signal_id, "claude", OutgoingMessage(text=f"Claude reviewed it: {reason} It doesn't count."), now)
             return "cleared"
@@ -677,6 +680,10 @@ class InfractionSignals:
         lead = f"{row['detail']}\n" if tamper else ""
         self._tell(signal_id, "claude", OutgoingMessage(text=f"{lead}Claude reviewed it and did not confirm it: {reason} It counts as an incident in two hours."), now)
         return "counts"
+
+    def _take_back_verdict(self, signal_id: str) -> bool:
+        """D270: a rejection corrected by a confirmation before its notice went out takes that notice back."""
+        return bool(apply_transition(self._core, write=lambda tx, _s: withdraw_in_transaction(tx, f"infraction:claude:{signal_id}")))
 
     def clear_by_claude(self, signal_id: str, *, reason: str, now: datetime) -> bool:
         """Owner, 2026-12-01 (claude_ops `finding-clear`): any open finding closes without consequence, and he is told why."""

@@ -27,6 +27,8 @@ nothing for them until they pull. Wearers inside the owner's bot (multi-wearer) 
 
 Leave it unset on the owner's own install: trusting his own remote would let a change through by pushing it and pulling it back.
 
+Lines owed are compared by the amount first assigned (D270): the growth after a day without lines is the bot's own write. A rejection made by mistake can be confirmed before its notice goes out; the notice is taken back.
+
 ## Claude reviews, not the wearer (owner, 2026-11-30)
 
 "These should be handled by you ... it will be an incident if Claude doesn't approve a mistake" / "Claude reviews, 48 h". A finding goes out as

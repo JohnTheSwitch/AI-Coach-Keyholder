@@ -166,3 +166,38 @@ def test_a_waiting_sheet_steps_aside_unless_a_photo_is_in(tmp_path) -> None:
     assert rows(core, "SELECT text FROM notifications WHERE dedupe_key LIKE 'lines:yielded:%'") == []   # owner, 2026-12-06: no DM
     assert rows(core, "SELECT task_id, status FROM line_assignments")[0] == {"task_id": None, "status": "open"}
     assert lines.open_lines("wearer") == 20                                            # still owed
+
+
+def test_a_rejection_corrected_before_its_notice_went_out_takes_it_back(tmp_path) -> None:
+    """D270: a review rejected by mistake and then confirmed leaves no "it counts" notice waiting."""
+    from infractions.signals import get_open_tamper_findings
+    w = World(tmp_path)
+    w.signals.raise_signal(user_id=USER, kind=SignalKind.TAMPERING, subject_id="history:2", trust_domain=DOMAIN, now=NOW,
+                           detail="The bot's stored history changed while it was not running.", wearer_text="Did you edit my database?", facts="f")
+    sid = get_open_tamper_findings(w.core)[0]["id"]
+    assert w.signals.review_by_claude(sid, confirmed=False, reason="Picked in error.", now=NOW) == "counts"
+    assert w.signals.review_by_claude(sid, confirmed=True, reason="It was the bot's own write.", now=NOW) == "cleared"
+    assert rows(w.core, "SELECT text FROM notifications WHERE dedupe_key LIKE 'infraction:%'") == []
+    assert w.signals.review_by_claude(sid, confirmed=True, reason="Again.", now=NOW) is None
+
+
+def test_lines_the_bot_grew_itself_are_not_tampering_and_a_lowered_count_is(tmp_path) -> None:
+    """D270: the growth after a day without lines, then a restart before the next fingerprint, was reported as edited history."""
+    from tamper_watch.service import TamperWatch
+    from tests.lines.test_lines import core as make_core
+    core = make_core(tmp_path)
+    watch = TamperWatch(core, repo=tmp_path, git=lambda *a: None, raise_finding=lambda f, n: None)
+    with core.raw_connection() as conn:
+        conn.execute("INSERT INTO line_assignments (id, user_id, incident_id, sentence, required, status, created_at) "
+                     "VALUES ('l1', 'u', 'i1', 's', 40, 'open', '2026-12-01T00:00:00Z')")
+        conn.commit()
+    watch.snapshot(NOW)
+    with core.raw_connection() as conn:
+        conn.execute("UPDATE line_assignments SET required = required + 10, grown = 10")
+        conn.commit()
+    assert watch._findings(NOW) == []
+    with core.raw_connection() as conn:
+        conn.execute("UPDATE line_assignments SET required = 5")
+        conn.commit()
+    found = watch._findings(NOW)
+    assert found and "lines owed" in found[0].facts

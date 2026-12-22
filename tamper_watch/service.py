@@ -77,11 +77,13 @@ _TABLES = {"events": ("domain_events", "rowid, id, event_type, source_module, pa
 _EXTRA = {"tokens": ("token_ledger", "rowid, id, user_id, delta, entry_type, reason_code, source_event_id, reverses_entry_id, created_at"),
           "findings": ("infraction_signals", "rowid, id, kind, subject_id, incident_id, created_at"),
           "incidents": ("incidents", "rowid, id, rule_group_id, trust_domain, created_at"),
-          "lines": ("line_assignments", "rowid, id, incident_id, required, created_at"),
+          # D270: a day with no line written adds to `required` while the bot runs (D221, counted in `grown`), so what is compared is the
+          # amount first assigned. The key changed with the columns: a fingerprint taken the old way is skipped once, never misread.
+          "owed": ("line_assignments", "rowid, id, incident_id, required - COALESCE(grown, 0), created_at"),
           "tasks": ("obedience_tasks", "rowid, id, local_date, catalog_key, created_at"),
           "operator": ("operator_actions", "rowid, id, command, argv_json, exit_code, created_at"),
           "downtime": ("bot_downtime", "rowid, id, down_since, back_at, minutes, deadlines_moved, created_at")}
-_EXTRA_NAMES = {"tokens": "the token ledger", "findings": "the detector findings", "incidents": "the incidents", "lines": "the lines owed",
+_EXTRA_NAMES = {"tokens": "the token ledger", "findings": "the detector findings", "incidents": "the incidents", "owed": "the lines owed",
                 "tasks": "the tasks", "operator": "the owner command log", "downtime": "the downtime log"}
 OFF_MARGIN = timedelta(minutes=3)            # writes in the last moments before a shutdown are the bot's own
 
