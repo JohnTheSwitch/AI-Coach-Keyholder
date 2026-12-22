@@ -598,7 +598,7 @@ def build_rules_and_execution(
                     paused_between=lambda start, end, u=wearer_id: vacation.covers(u, start, end) or get_unlocked_throughout(core, start, end),
                 )
                 from system.his_install import is_his_install
-                out.daily.release_forecast = is_his_install(getattr(config, "owner_user_id", None))   # owner, 2026-12-06: his rule
+                out.daily.release_forecast = is_his_install(wearer_id)      # owner, 2026-12-06: his rule. D274: the wearer, not whose computer it is
                 out.daily.training_miss_cost = out.daily.release_forecast          # owner, 2026-12-06: "1 clean day" per missed workout
                 out.daily.training_milestones = out.daily.release_forecast         # D251 (owner, 2026-12-20, idea 8): his install
                 if out.daily.release_forecast:                                     # D273 (owner, 2026-12-22): his install, from the relock after his next release

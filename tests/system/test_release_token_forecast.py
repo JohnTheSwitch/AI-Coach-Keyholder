@@ -72,7 +72,7 @@ class TestTheNotice:
     def test_his_install_only(self) -> None:
         from pathlib import Path
         text = (Path(__file__).parent.parent.parent / "system" / "composition.py").read_text(encoding="utf-8")
-        assert "out.daily.release_forecast = is_his_install(" in text
+        assert "out.daily.release_forecast = is_his_install(wearer_id)" in text
 
 
 class TestOnRequest:
