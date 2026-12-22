@@ -194,6 +194,7 @@ class DailyEvaluationTask:
             logger.exception("An evaluated day could not be looked at again; it stays as it was.")
         if self.workouts is not None:
             try:
+                self.workouts.arm(now)
                 self.workouts.start_if_relocked(now)
             except Exception:
                 logger.exception("Whether he relocked after his release could not be read; the token rule waits.")

@@ -174,4 +174,15 @@ def test_the_relock_is_a_new_lock_or_the_same_one_a_day_later(w) -> None:
 
 def test_his_install_only() -> None:
     text = (Path(__file__).parent.parent.parent / "system" / "composition.py").read_text(encoding="utf-8")
-    assert "if out.daily.release_forecast:                                     # D273" in text and "out.daily.workouts.arm(clock.now())" in text
+    assert "if out.daily.release_forecast:                                     # D273" in text and "clock.now()" not in text[text.index("# D273"):]
+
+
+def test_the_first_evaluation_pass_arms_it(tmp_path) -> None:
+    """Live, 2026-12-23: armed in the wiring, where the clock may be None, it stopped the bot at startup."""
+    world = World(tmp_path)
+    world.task.workouts = rule(world)
+    world.task.run(local(MON, 8))
+    assert not world.task.workouts.in_force(day(1))
+    world.task.workouts = rule(world, release=("r", local(MON, 9)), relock=local(MON, 20))
+    world.task.run(local(MON, 21))
+    assert world.task.workouts.in_force(day(1)) and not world.task.workouts.in_force(day(0))

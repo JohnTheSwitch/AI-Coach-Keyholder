@@ -608,7 +608,6 @@ def build_rules_and_execution(
                     out.daily.workouts = TokenWorkouts(
                         core, user_id=wearer_id, local=window_cfg.local, sessions=lambda a, b, u=wearer_id: get_training_rows(core, u, a, b),
                         last_release=lambda e=engine, u=wearer_id: e.last_confirmed_release(u), relocked_since=lambda at: get_relocked_since(core, at))
-                    out.daily.workouts.arm(clock.now())
                 out.notes.append(f"Daily evaluation enabled at local midnight (token pool and clean-day streak; Trust domain {daily_domain!r}).")
                 out.notes.append("Release engine enabled ("
                                  + ("live barrier release" if out.executor is not None else "planning only, nothing is spent")
