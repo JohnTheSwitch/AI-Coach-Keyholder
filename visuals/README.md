@@ -22,12 +22,14 @@ Owner, 2026-11-17 ("I want all of these"): how the bot looks on Discord. Pure: n
 - **Not the bot's profile.** Its Discord avatar and banner are the owner's own design; code never sets them (owner, 2026-11-18: an avatar
   and banner drawn here replaced his once and were taken out).
 
-- **The look** (D121, owner 2026-12-05, "Improve the graphics"): every card is drawn at 3x and saved at 1.5x (1,350 pixels wide), with
-  a plum gradient, soft glows, rounded glass panels and an icon per kind (obedience task padlock, temptation flame, task board checklist,
-  recovery task arrows, training dumbbell, milestone medal). Charts follow the dataviz rules: hairline gridlines, thin columns with a gap
+- **Lines card** (type `lines`, D276): a lines assignment shows its sentence in handwriting on ruled paper, and how many times.
+- **The look** (D276, owner 2026-12-23, "Update the graphics"): drawn after his own avatar, a gold heart key on a chain over black. The
+  icon of the kind hangs from that chain as a medallion, the key itself hangs on a milestone and on the week. Surfaces are flat and nearly
+  black; gold is for the chain, tokens and what was earned. Every card is drawn at 3x and saved at 1.5x (1,350 pixels wide), with an icon per kind (obedience task padlock, temptation flame, task board checklist,
+  recovery task arrows, training dumbbell). Charts follow the dataviz rules: hairline gridlines, thin columns with a gap
   between stacked parts, values on the caps, a legend wherever colour means something, and an icon on each day (check, cross, sun) so its
   state never rests on colour alone. The status colours (good, warning, critical, neutral) were checked for colour-blind separation and
-  contrast on the plum surface. A task card's headline shrinks to fit up to three lines before it is cut.
+  contrast on the plum surface of D121; the surface is darker now, so their contrast is higher. A task card's headline shrinks to fit up to three lines before it is cut.
 - **Fonts**: Segoe UI on Windows, DejaVu on Linux, Arial on macOS, else Pillow's built-in font. Another PC without them draws the same
   content in a plainer face.
 

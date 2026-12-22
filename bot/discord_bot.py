@@ -1319,7 +1319,8 @@ def main() -> None:
             check_in_sender_factory=tenant_check_in_sender, check_in_complete=check_in_complete,
             notification_delivery_factory=lambda wearer_id, discord_id, **chaster: _styled_delivery(
                 discord=discord_adapter, discord_id_for=lambda user_id, w=wearer_id, d=discord_id: d if user_id == w else None, **chaster),
-            notify_owner=_about_a_wearer)
+            notify_owner=_about_a_wearer,
+            discord_app_id=lambda: str(bot.application_id or (bot.user.id if bot.user else "")) or None)
         bot.tenant_supervisor = TenantLoopSupervisor(
             registry=platform.registry, factory=TenantFactory(registry=platform.registry, shared=shared, tenant_dir=platform.tenant_dir),
             interval_seconds=config.chaster_execution_interval_seconds,
@@ -1392,6 +1393,7 @@ def main() -> None:
             tenant_dir=platform.tenant_dir, clock=clock,
             pairing=lock_pairing)
         bot.gateway.notify_owner = _about_a_wearer
+        bot.gateway.discord_app_id = shared.discord_app_id
         bot.invitations = InvitationNotifier(registry=platform.registry, send=discord_adapter.send_message, clock=clock)
         # A wearer's gateway commands over Chaster (halt, resume, leave, timezone, lock, ...; owner 2026-11-28) never depend on the inbox
         # watch below (2026-12-05: `halt` must always work).
@@ -2073,7 +2075,8 @@ def main() -> None:
                 training_today=(lambda now, tp=training_for_release: tp.is_training_day_now(now)) if training_for_release is not None else (lambda now: False),
                 release_lines_done_since=line_service.release_done_since, assign_release_lines=line_service.assign_release,
                 remind=(lambda now, ob=obedience, ls=line_service, q=notification_queue, u=notice_user: _remind_release_lines(now, ob, ls, q, u))
-                if obedience is not None else None)
+                if obedience is not None else None,
+                out_now=lambda now, b=bot, u=notice_user: b.exemptions is not None and b.exemptions.in_force_kind(u) is not None)
             release_task.release_earned = earning.hold
             # The release window (owner, 2026-11-16; P4, queue B3): 2 hours to relock and send a picture; none = asked to explain.
             if relock_pictures_fn is not None and detectors.signals is not None:

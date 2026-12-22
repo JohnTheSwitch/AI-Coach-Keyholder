@@ -178,3 +178,25 @@ class TestTheLook:
                 "training": [{"label": "1 Dec"}], "sleep": [{"label": "Mon", "score": None, "hours": None}],
                 "lifts": [{"name": "bench", "points": [["1 Dec", 60], ["2 Dec", 60]]}]}
         assert render(week).startswith(PNG)
+
+
+class TestTheChainAndTheKey:
+    """D276 (owner, 2026-12-23, "Update the graphics"): his avatar's gold key and chain, and a card for lines."""
+
+    LINES = 'Lines: write this 40 times, by hand on paper. A Chaster task will ask for a photo:\n"I keep my word."\nUntil tomorrow.'
+
+    def test_a_lines_offer_gets_the_sheet_of_paper_and_a_reminder_does_not(self) -> None:
+        card = style_for("lines", self.LINES, offer=True).card
+        assert card == {"type": "lines", "times": 40, "sentence": "I keep my word."} and render(card).startswith(PNG)
+        assert style_for("lines", self.LINES).card is None
+        assert style_for("lines", 'No lines written on Monday, so "I keep my word." grew by 10.', offer=True).card is None
+
+    def test_odd_lines_cards_are_still_drawn(self) -> None:
+        for card in ({"type": "lines"}, {"type": "lines", "times": 1, "sentence": "word " * 200}, {"type": "lines", "times": 9999, "sentence": "Yes."}):
+            assert render(card).startswith(PNG)
+
+    def test_the_headline_does_not_repeat_the_label_and_the_time_is_shown_once(self) -> None:
+        card = style_for("temptation", "Temptation: 20 minutes of edging. Reward: +0.05 toward your next token.", offer=True).card
+        assert card["headline"] == "20 minutes of edging." and card["time"] == "" and card["note"] == "+0.05 toward your next token"
+        assert style_for("obedience_task", "Today's task: kneel by the bed. Stay for 10 minutes.", offer=True).card["time"] == "10 minutes"
+        assert style_for("obedience_task", "Kneel by the bed. 10 minutes, or 5 minutes with weights.", offer=True).card["time"] == ""

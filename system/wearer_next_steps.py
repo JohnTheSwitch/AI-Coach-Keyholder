@@ -45,7 +45,7 @@ class WearerNextSteps:
         tenant = self._registry.get(rt.tenant_id)
         if tenant is not None and not tenant.lock_id:
             steps.append("Your lock: nothing to do. Once you are locked in this account's lock, I connect it by myself within ten minutes."
-                         if tenant.discord_id is None else
+                         if tenant.joined_over_chaster else
                          "Your lock: your keyholder pairs it with you, then you confirm it here. Until then nothing acts on it.")
         elif tenant is not None and tenant.pairing_confirmed_at is None:
             steps.append("Confirm your lock: `confirm lock`.")

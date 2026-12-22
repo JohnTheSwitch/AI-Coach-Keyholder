@@ -42,6 +42,7 @@ KIND_STYLE: dict[str, Style] = {
     "temptation": Style("rose", "\U0001F48B", "Temptation"),
     "protocol": Style("rose", "\U0001F4DC", "Protocol"),
     # owner, 2026-12-01: several notices of different kinds sent as one message (notifications/combine.py)
+    "discord_move": Style("rose", "\U0001F5DD️", "Discord"),                # D275
     "digest": Style("lilac", "📬", "From your keyholder"),
     "claude_coach": Style("purple", "🧭", "From Claude"),     # owner, 2026-12-01: Claude's evening review (cli claude-note)
     # tasks and training
@@ -98,6 +99,9 @@ MAX_CARD_TEXT = 4000           # Discord's embed description limit is 4096
 _DECLINED = re.compile(r"^\s*(declined|not passed|rejected|failed)\b", re.IGNORECASE)
 _GOOD = re.compile(r"^\s*(approved|verified|your task was verified|board task verified|accepted|good)\b", re.IGNORECASE)
 _BOLD = re.compile(r"\*\*([^*]{4,}?)\*\*")          # "**1.**" is a list number, not a name
+_LEAD = re.compile(r"^(?:today's (?:task|training)|temptation|training|recovery task)\s*:\s*", re.IGNORECASE)      # the card's label says it already
+_TIME = re.compile(r"\b(\d{1,3}) (?:min\b|minutes?\b)", re.IGNORECASE)
+_LINES = re.compile(r"write this (\d{1,4}) times\b.*?\"([^\"\n]{3,200})\"", re.IGNORECASE | re.DOTALL)
 _REWARD = re.compile(r"\+\d+(?:\.\d+)? toward your next token", re.IGNORECASE)
 
 
@@ -124,7 +128,8 @@ def _headline(text: str) -> str:
         lines = [line.strip() for line in text.strip().splitlines() if line.strip()]
         body = lines[1] if len(lines) > 1 and lines[0].endswith(":") else (lines[0] if lines else "")
         first = re.split(r"(?<=[.!?])\s", body, maxsplit=1)[0]
-    first = first.replace("**", "").strip()
+    first = _LEAD.sub("", first.replace("**", "").strip())
+    first = first[:1].upper() + first[1:]
     return first if len(first) <= 90 else first[:87].rstrip() + "..."
 
 
@@ -135,14 +140,26 @@ def task_card(kind: str, text: str) -> dict:
         return {"type": "task", "kind": kind, "label": style.title.upper(), "color": style.color, "headline": "This week's task board",
                 "note": f"{len(rewards)} tasks, each with a reward" if len(rewards) > 1 else ""}
     return {"type": "task", "kind": kind, "label": style.title.upper(), "color": style.color, "headline": _headline(text),
-            "note": rewards[0] if len(rewards) == 1 else ""}
+            "note": rewards[0] if len(rewards) == 1 else "", "time": _time(text)}
+
+
+def _time(text: str) -> str:
+    """How long it takes, when the task's name does not say it and the text names exactly one length."""
+    lengths = {m for m in _TIME.findall(text)}
+    return f"{lengths.pop()} minutes" if len(lengths) == 1 and not _TIME.search(_headline(text)) else ""
+
+
+def lines_card(text: str) -> dict | None:
+    """D276: "write this 40 times ... "the sentence"" as a sheet of paper; None when the notice asks for something else."""
+    m = _LINES.search(text)
+    return None if m is None else {"type": "lines", "times": int(m[1]), "sentence": m[2].strip()}
 
 
 def style_for(kind: str, text: str, *, offer: bool = False) -> EmbedSpec | None:
     style = KIND_STYLE.get(kind)
     if style is None or not isinstance(text, str) or not text.strip() or len(text) > MAX_CARD_TEXT:
         return None
-    card = task_card(kind, text) if offer and kind in TASK_KINDS else None
+    card = task_card(kind, text) if offer and kind in TASK_KINDS else lines_card(text) if offer and kind == "lines" else None
     return EmbedSpec(title=f"{style.icon} {style.title}", description=text, color=_color(style, text), card=card)
 
 

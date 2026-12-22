@@ -38,7 +38,8 @@ WAIT_LINES = "release_waiting_for_lines"
 class ReleaseEarning:
     def __init__(self, *, user_id: str, last_spend_at: Callable[[], str | None], training_verified_since: Callable[[str], bool],
                  training_today: Callable[[datetime], bool], release_lines_done_since: Callable[[str], bool],
-                 assign_release_lines: Callable[[str, datetime], bool], remind: Callable[[datetime], None] | None = None) -> None:
+                 assign_release_lines: Callable[[str, datetime], bool], remind: Callable[[datetime], None] | None = None,
+                 out_now: Callable[[datetime], bool] = lambda now: False) -> None:
         """`last_spend_at()`: ISO time of the last token spent on a release that was not refunded (None: never). `assign_release_lines(since, now)`:
         assigns the release lines unless some were already assigned since then (True when it assigned them now)."""
         self.user_id = user_id
@@ -50,6 +51,9 @@ class ReleaseEarning:
         # Owner, 2026-11-25 (proposal 2): his lines were assigned at 05:29 and nothing reminded him for 39 hours while the token waited. While
         # the release waits only on lines, `remind(now)` may say so (once a day, in free time: the wiring decides).
         self._remind = remind
+        # D277 (live, 2026-12-22): the lines for the NEXT release were asked for three minutes after a release had opened. While the cage is
+        # off, nothing is asked for; the release still waits, and the lines come once they are locked again.
+        self._out = out_now
 
     def hold(self, now: datetime) -> str | None:
         """None: the release is earned (or this could not be read). Otherwise why it waits."""
@@ -59,6 +63,8 @@ class ReleaseEarning:
                 return None
             if self._training_today(now):
                 return WAIT_TRAINING
+            if self._out(now):
+                return WAIT_LINES
             if self._assign(since, now):
                 decision("release_earning", "A token is ready: 20 release lines assigned before the release is planned.")
             elif self._remind is not None:

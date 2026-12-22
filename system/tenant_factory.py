@@ -95,6 +95,7 @@ class SharedServices:
     # Owner, 2026-11-28: a wearer on Chaster has the gateway's commands too (halt, resume, leave, timezone, holidays, lock, experience).
     # Filled by the wiring once the gateway exists: {"fn": (tenant_id, text) -> reply | None}.
     chaster_pre: dict = field(default_factory=dict)
+    discord_app_id: Callable[[], str | None] = lambda: None        # D275: the bot's own application id, for the links to it
     # D159: `(key, text)` -> the owner's own notification queue, for what only the person with the keyholder account can do by hand.
     notify_owner: Callable[[str, str], None] | None = None
 
@@ -292,8 +293,11 @@ class TenantFactory:
 
         # 2. The wearer's local account inside THIS database (idempotent).
         # Owner, 2026-11-28: a wearer who joined over Chaster has a Chaster identity only (they never need Discord).
-        wearer = (UserService(path, core=core).get_or_create_user("discord", tenant.discord_id, now=now) if tenant.discord_id else
-                  UserService(path, core=core).get_or_create_user("chaster", tenant.chaster_account_id, now=now))
+        users = UserService(path, core=core)
+        wearer = (users.get_or_create_user("chaster", tenant.chaster_account_id, now=now) if tenant.joined_over_chaster else
+                  users.get_or_create_user("discord", tenant.discord_id, now=now))
+        if tenant.moved_to_discord_at is not None and tenant.discord_id:            # D275: the same person, now also on Discord
+            users.link_identity(wearer.id, "discord", tenant.discord_id, now=now)
 
         # 2b. Owner, 2026-11-13: the Trust domains this tenant's configuration names, created once with consent: the accepted invitation names
         # the wearer's trust records. Without them the daily evaluation, the check-in level and supervision never ran for an additional wearer.
@@ -343,6 +347,8 @@ class TenantFactory:
                 return _a.send_now(route.chaster_conversation_id, text)
 
             sender.chaster_send = _checkin_on_chaster
+            sender.chaster_fallback = lambda user_id, text, _r=routes, _a=adapter, _w=wearer.id: (
+                user_id == _w and (conversation := _r.get_reading_conversation(user_id)) is not None and _a.send_now(conversation, text))
         queue = dispatcher = None
         if s.notification_delivery_factory is not None:
             queue, dispatcher = self._notifications(path, core, cfg, wearer.id, tenant.discord_id, chaster_parts=chaster_parts)
@@ -368,7 +374,7 @@ class TenantFactory:
 
         # D161: a wearer who joined over Chaster has no connection of their own: the status tool would only tell the model to send them to
         # `chaster connect`. The keyholder's view of their lock is in the context above instead.
-        by_keyholder = bool(tenant.chaster_account_id) and not tenant.discord_id
+        by_keyholder = tenant.joined_over_chaster
         from system.self_report_wiring import opening_reader
         providers = providers + (HeldLockContextProvider(get_latest=source.get_latest, opening=opening_reader(cfg, core)),
                                  ObedienceTodayContextProvider(read=todays_tasks))
@@ -498,6 +504,9 @@ class TenantFactory:
             chat[3]["service"] = service
             chat[3]["runtime"] = runtime
             runtime.chat_adapter, runtime.chat_poller = chat[1], chat[2]
+        if tenant.joined_over_chaster:                                               # D275: the answers to the offer to continue on Discord
+            from system.discord_move import DiscordMoveDm
+            runtime.dm_actions["discord"] = DiscordMoveDm(self._registry, tenant.id, app_id=s.discord_app_id, now=s.clock.now)
         from system.wearer_next_steps import WearerNextSteps
         service.next_steps = WearerNextSteps(runtime, self._registry)                # D157: what is still open, said by code
         runtime.extra_ticks.append(("lock pairing", self._pairing_notice(tenant.id, wearer.id, core)))
@@ -1310,7 +1319,8 @@ class TenantFactory:
                 user_id=wearer_id, last_spend_at=lambda rt=release_task: rt.engine.get_last_spend_at(rt.user_id),
                 training_verified_since=lambda since: get_training_verified_since(core, wearer_id, since),
                 training_today=(lambda now, tp=training: tp.is_training_day_now(now)) if training is not None else (lambda now: False),
-                release_lines_done_since=runtime.lines.release_done_since, assign_release_lines=runtime.lines.assign_release)
+                release_lines_done_since=runtime.lines.release_done_since, assign_release_lines=runtime.lines.assign_release,
+                out_now=lambda now, rt=runtime: (rt.exemptions is not None and rt.exemptions.in_force_kind(wearer_id) is not None) or rt.wiring.known_unlocked(now))
             release_task.release_earned = earning.hold
         if tokens is None or connections is None or runtime.detectors is None or runtime.detectors.signals is None:
             return
@@ -1555,6 +1565,8 @@ class TenantFactory:
                         pc.get_open_check() is not None or (rt is not None and rt.has_open_task())
                         or (ob is not None and (ob.has_open_task() or ob.due_now(s.clock.now())))))
                 runtime.extra_ticks.append(("lines on paper", runtime.lines.paper_tick))
+                if ob is not None:                       # D277: as for the owner (2026-11-30), a waiting sheet steps aside for their task
+                    ob.yield_slot = lambda lock, current, now, ls=runtime.lines: ls.yield_sheet(lock, (current or {}).get("id"), now)
         from system.weekly_review_wiring import build_weekly_review
         review = build_weekly_review(core, coach_dm=coach_dm, proof_checks=checks, vacation=wiring.vacation, window_cfg=window, notes=runtime.notes)
         if review is None:
@@ -1774,6 +1786,10 @@ class TenantFactory:
         from messaging.typed_actions import TypedActions
         channel, adapter, poller, holder = chat
         routes = holder["routes"]
+        if tenant.moved_to_discord_at is not None:
+            from system.discord_move import settle
+            if settle(routes, wearer_id, now):
+                logger.info("Tenant %s: their messages go to Discord now; their Chaster chat stays readable.", tenant.id)
         if not tenant.discord_id and routes.get_route(wearer_id).channel is not ChannelType.CHASTER:
             try:
                 result = channel.opt_in_chaster(wearer_id, now)
@@ -1806,6 +1822,9 @@ class TenantFactory:
             from messaging.router import MessageRouter
             routes, typed, adapter = chaster_parts
             extra = {"chaster_router": MessageRouter(routes=routes, adapters=[adapter]), "typed": typed, "now": self._shared.clock.now}
+            if discord_id and routes.get_reading_conversation(wearer_id) is not None:
+                from messaging.routes import ReadingRoutes
+                extra["chaster_fallback"] = MessageRouter(routes=ReadingRoutes(routes), adapters=[adapter])
         from notifications.dispatcher import SETTLE
         from visuals.style import heading_for
         return queue, NotificationDispatcher(queue, deliver=self._shared.notification_delivery_factory(wearer_id, discord_id, **extra),
@@ -1835,7 +1854,7 @@ class TenantFactory:
             if user_id != wearer_id:
                 return None                                       # only this tenant's wearer has a Chaster identity here
             tenant = registry.get(tenant_id)
-            if tenant is not None and (tenant.lock_ready or (chaster_account and not tenant.discord_id)):
+            if tenant is not None and (tenant.lock_ready or (chaster_account and tenant.joined_over_chaster)):
                 return tenant.chaster_account_id          # owner, 2026-11-28: a wearer who joined over Chaster is that account
             own = wearer_connections.get(user_id) if wearer_connections is not None else None
             return None if own is None else own.chaster_account_id

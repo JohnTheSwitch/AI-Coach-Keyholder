@@ -34,6 +34,9 @@ def _require(value: str | None, name: str) -> str:
     return value.strip()
 
 
+READING = "reading"
+
+
 class MessageRouteRepository:
     def __init__(self, db_path: str | Path, *, core: CoreDatabase | None = None) -> None:
         self.db_path = Path(db_path)
@@ -79,6 +82,17 @@ class MessageRouteRepository:
                                         chaster_conversation_id=row["chaster_conversation_id"])
         return MessageRoute(user_id=user_id, channel=ChannelType.DISCORD)
 
+    # D275: a wearer who moved to Discord still has their Chaster chat read (what they write there counts and is answered there); it is kept as a
+    # second row, so `get_route` stays the place their messages go to.
+    def keep_reading(self, user_id: str, conversation_id: str, now: datetime) -> None:
+        self.set_route(user_id=user_id, channel=ChannelType.CHASTER, chaster_lock_id=READING, chaster_conversation_id=conversation_id, now=now)
+
+    def get_reading_conversation(self, user_id: str) -> str | None:
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT chaster_conversation_id FROM message_routes WHERE user_id = ? AND lock_key = ? AND channel = 'chaster'",
+                               (user_id, READING))
+        return None if row is None else row["chaster_conversation_id"]
+
     def list_chaster_conversations(self) -> list[tuple[str, str]]:
         """(user id, conversation id) of every opted-in Chaster route, one entry per conversation."""
         with self._core.transaction() as tx:
@@ -98,3 +112,17 @@ class MessageRouteRepository:
             row = tx.fetch_one(
                 "SELECT external_id FROM user_channel_identities WHERE user_account_id = ? AND channel = 'discord'", (user_id,))
         return None if row is None else row["external_id"]
+
+
+class ReadingRoutes:
+    """D275: the same person, reached in the Chaster chat that is only read since they moved to Discord (when Discord refuses a message)."""
+
+    def __init__(self, routes: MessageRouteRepository) -> None:
+        self._routes = routes
+
+    def get_route(self, user_id: str, chaster_lock_id: str | None = None) -> MessageRoute:
+        conversation = self._routes.get_reading_conversation(user_id)
+        return MessageRoute(user_id=user_id, channel=ChannelType.CHASTER, chaster_lock_id=None, chaster_conversation_id=conversation)
+
+    def discord_id_for(self, user_id: str) -> str | None:
+        return self._routes.discord_id_for(user_id)

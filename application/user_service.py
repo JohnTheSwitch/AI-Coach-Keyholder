@@ -57,6 +57,22 @@ class UserService:
 
         return apply_transition(self._core, write=write)
 
+    def link_identity(self, user_account_id: str, channel: str, external_id: str, *, now: datetime) -> bool:
+        """D275: another channel of the SAME person (a Chaster wearer who continues on Discord). Their earlier account on that channel is
+        replaced; an account that belongs to someone else in this database is refused. True when something changed."""
+        def write(tx: Transaction, _state: object) -> bool:
+            row = tx.fetch_one("SELECT user_account_id FROM user_channel_identities WHERE channel = ? AND external_id = ?", (channel, external_id))
+            if row is not None:
+                if row["user_account_id"] != user_account_id:
+                    raise ValueError("that account already belongs to another user")
+                return False
+            tx.execute("DELETE FROM user_channel_identities WHERE user_account_id = ? AND channel = ?", (user_account_id, channel))
+            tx.execute("INSERT INTO user_channel_identities (id, user_account_id, channel, external_id, created_at) VALUES (?, ?, ?, ?, ?)",
+                       (new_id(), user_account_id, channel, external_id, _iso(now)))
+            return True
+
+        return bool(apply_transition(self._core, write=write))
+
     def get_user(self, user_account_id: str) -> UserAccount | None:
         with self._core.transaction() as tx:
             row = tx.fetch_one("SELECT * FROM user_accounts WHERE id = ?", (user_account_id,))

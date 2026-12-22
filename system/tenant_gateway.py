@@ -28,7 +28,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Awaitable, Callable
 
 from application.models import EmbedSpec, IncomingMessage, OutgoingMessage
@@ -40,6 +40,7 @@ from database.database import Database
 from database.models import ConsentAction, ConsentRecord, ConsentTargetType
 from infrastructure.clock import Clock
 from infrastructure.database import Database as CoreDatabase
+from system.discord_move import TEXTS as MOVE_TEXTS, asks_for_discord, code_in, directions
 from system.tenant_loops import TenantLoopSupervisor
 from system.wearer_locale import WearerLocaleStore, normalize_country, valid_timezone
 from system.wearer_settings import apply_settings
@@ -211,6 +212,8 @@ class TenantGateway:
         # so the person with the keyholder account is told to release it by hand.
         self.notify_owner: Callable[[str, str], None] | None = None
         self._clock = clock
+        self.discord_app_id: Callable[[], str | None] = lambda: None          # D275
+        self._wrong_codes: dict[str, list[datetime]] = {}
 
     async def handle(self, incoming: IncomingMessage) -> GatewayReply:
         route = self._router.route_discord(incoming.external_user_id)
@@ -221,6 +224,9 @@ class TenantGateway:
     async def _handle(self, incoming: IncomingMessage, route) -> GatewayReply:
         command = (incoming.text or "").strip().lower()
         if route.kind is RouteKind.UNKNOWN:
+            code = code_in(incoming.text)
+            if code is not None:
+                return await self._move_to_discord(code, incoming)
             return GatewayReply(TEXTS["stranger"])
         tenant = route.tenant
         if route.kind is RouteKind.INVITED:
@@ -268,6 +274,24 @@ class TenantGateway:
         outgoing = await asyncio.to_thread(runtime.handle_message, incoming)
         return _reply(outgoing, log_db)
 
+    # ------------------------------------------------------------------ D275: a Chaster wearer continues on Discord
+
+    async def _move_to_discord(self, code: str, incoming: IncomingMessage) -> GatewayReply:
+        now, sender = self._clock.now(), incoming.external_user_id
+        tries = [t for t in self._wrong_codes.get(sender, []) if now - t < timedelta(hours=1)]
+        if len(tries) >= 5:
+            return GatewayReply(TEXTS["stranger"])
+        tenant = self._registry.move_to_discord(code=code, discord_id=sender, now=now)
+        if tenant is None:
+            self._wrong_codes[sender] = [*tries, now]
+            decision("join", "Someone sent a code for moving to Discord that is not valid.")
+            return GatewayReply(MOVE_TEXTS["wrong"])
+        decision("join", "A wearer who joined over Chaster continues on Discord.", tenant=tenant.id)
+        await self._supervisor.stop_tenant(tenant.id)                        # rebuilt with their Discord account and their new route
+        if await self._supervisor.get_or_build(tenant.id) is None:
+            logger.error("Tenant %s: could not be started right after moving to Discord; the loop tries again.", tenant.id)
+        return GatewayReply(MOVE_TEXTS["moved"], log_db=await self._log_db(tenant))
+
     # ------------------------------------------------------------------ invited
 
     async def _invited(self, tenant: Tenant, command: str, incoming: IncomingMessage) -> GatewayReply:
@@ -313,6 +337,8 @@ class TenantGateway:
         experience = await self._experience_command(tenant, command)
         if experience is not None:
             return experience
+        if not tenant.discord_id and asks_for_discord(text):
+            return directions(self._registry, tenant.id, app_id=self.discord_app_id(), now=self._clock.now())
         done = await self._settings(tenant, text or "")
         return done if done is None or done[1] else done[0]
 

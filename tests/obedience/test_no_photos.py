@@ -119,7 +119,7 @@ def test_the_owners_command(tmp_path, monkeypatch) -> None:
     with w.core.transaction() as tx:
         tx.execute("INSERT INTO user_accounts (id, created_at, last_seen_at) VALUES ('fox', 'x', 'x')")
         tx.execute("INSERT INTO user_channel_identities (id, user_account_id, channel, external_id, created_at) VALUES ('i', 'fox', 'chaster', 'c1', 'x')")
-    tenant = SimpleNamespace(id="tenant_fox", status=SimpleNamespace(value="active"), is_tenant_zero=False, discord_id=None, chaster_account_id="c1")
+    tenant = SimpleNamespace(id="tenant_fox", status=SimpleNamespace(value="active"), is_tenant_zero=False, discord_id=None, chaster_account_id="c1", joined_over_chaster=True)
     services = SimpleNamespace(registry=SimpleNamespace(get=lambda _id: tenant), tenant_dir=tmp_path)
     monkeypatch.setattr(tenancy.registry, "resolve_db_path", lambda t, d: w.core.db_path)
     for flags, state in (({"off": True}, False), ({}, False), ({"on": True}, True)):

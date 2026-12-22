@@ -2,11 +2,14 @@
 visuals/cards.py
 
 Owner, 2026-11-17 ("I want all of these"): the pictures, drawn locally with Pillow; nothing is sent anywhere to be drawn.
-Owner, 2026-12-05 ("Improve the graphics", chose "Picture cards"): redrawn with soft gradients and glows, rounded glass panels, an icon
-per kind, smoother (supersampled) edges, and clearer charts (gridlines, thin columns with a gap between parts, values on the caps, a
+Owner, 2026-12-05 ("Improve the graphics", chose "Picture cards"): an icon per kind, smoother (supersampled) edges, and clearer charts (gridlines, thin columns with a gap between parts, values on the caps, a
 legend wherever colour carries meaning, and an icon on every day so its state never rests on colour alone).
 
-- `render(card)`: PNG bytes for a card spec from an EmbedSpec (`{"type": "task", ...}`, `"week"` or `"milestone"`); None for anything
+D276 (owner, 2026-12-23, "Update the graphics"): redrawn after his own avatar, a gold heart key on a chain over black. The kind's icon hangs as a
+pendant on that chain, the surfaces are flat and nearly black, and gold is kept for the chain, the tokens and what was earned. Lines get their
+own card: the sentence in handwriting on ruled paper.
+
+- `render(card)`: PNG bytes for a card spec from an EmbedSpec (`{"type": "task", ...}`, `"week"`, `"milestone"` or `"lines"`); None for anything
   it cannot draw, so a bad spec costs the picture, never the message.
 - Everything is drawn at SS times its size and scaled down to OUT, so edges are smooth; coordinates below are in the logical
   900-pixel-wide frame.
@@ -32,10 +35,10 @@ logger = logging.getLogger("ai_coach_keyholder.visuals")
 
 SS, OUT = 3, 1.5                    # drawn at 3x, saved at 1.5x: smooth edges, sharp on a phone
 
-BG_TOP, BG_BOTTOM = (56, 30, 52), (22, 13, 23)          # owner, 2026-11-23: a dark plum, her look (was a dark navy)
+BG_TOP, BG_BOTTOM = (30, 19, 29), (17, 11, 17)          # D276: nearly black, with a trace of her plum (owner, 2026-11-23)
 TEXT, MUTED, FAINT = (244, 240, 246), (178, 166, 184), (120, 106, 124)
-GLASS, EDGE, TRACK = (255, 255, 255, 13), (255, 255, 255, 30), (255, 255, 255, 26)
-GOLD, GOLD_DEEP = (247, 201, 72), (214, 140, 30)
+PANEL, TRACK = (39, 27, 38), (255, 255, 255, 30)
+GOLD, GOLD_DEEP = (238, 184, 76), (178, 122, 36)          # the avatar's gold
 # Status colours, checked on the plum surface with the dataviz validator (2026-12-05): good/neutral/critical and good/warning/critical
 # pass the colour-blind separation (worst 9.2) and 3:1 contrast. Each is shown with a legend or an icon too.
 GOOD, WARN, BAD, NEUTRAL = (52, 211, 153), (245, 185, 66), (242, 84, 91), (142, 154, 175)
@@ -49,6 +52,7 @@ _FONT_FILES = {
     "regular": ("segoeui.ttf", "DejaVuSans.ttf", "Arial.ttf"),
     "semibold": ("seguisb.ttf", "DejaVuSans-Bold.ttf", "Arial Bold.ttf"),
     "bold": ("segoeuib.ttf", "DejaVuSans-Bold.ttf", "Arial Bold.ttf"),
+    "hand": ("segoepr.ttf", "Inkfree.ttf", "DejaVuSans-Oblique.ttf", "Bradley Hand Bold.ttf", "Arial Italic.ttf"),
     "black": ("seguibl.ttf", "segoeuib.ttf", "DejaVuSans-Bold.ttf", "Arial Black.ttf", "Arial Bold.ttf"),
 }
 
@@ -139,55 +143,9 @@ class _Pen:
             cx += self.draw.textlength(ch, font=font) / SS + spacing
         return total
 
-    # -- effects -------------------------------------------------------------------------------------------------------------------
-
-    def glow(self, cx: float, cy: float, r: float, color, strength: float = 0.45) -> None:
-        """A soft light behind something: a blurred disc, drawn small and scaled up, only over the area it reaches."""
-        from PIL import Image, ImageDraw, ImageFilter
-        reach = r * 2.4                                      # the disc plus about three blur radii
-        x0, y0 = max(0, int((cx - reach) * SS)), max(0, int((cy - reach) * SS))
-        x1, y1 = min(self.image.width, int((cx + reach) * SS) + 1), min(self.image.height, int((cy + reach) * SS) + 1)
-        if x1 <= x0 or y1 <= y0:
-            return
-        k = 8                                               # the glow is drawn at 1/k and scaled up
-        q, ox, oy = SS / k, x0 / SS, y0 / SS
-        mask = Image.new("L", (max(1, (x1 - x0) // k), max(1, (y1 - y0) // k)), 0)
-        ImageDraw.Draw(mask).ellipse([(cx - r - ox) * q, (cy - r - oy) * q, (cx + r - ox) * q, (cy + r - oy) * q],
-                                     fill=round(255 * strength))
-        mask = mask.filter(ImageFilter.GaussianBlur(r * q * 0.45)).resize((x1 - x0, y1 - y0), Image.Resampling.BICUBIC)
-        self.image.paste(Image.new("RGB", (x1 - x0, y1 - y0), tuple(color[:3])), (x0, y0), mask)
-
-    def gradient(self, box, top, bottom, *, shape: str = "rect", radius: float = 0, diagonal: bool = True) -> None:
-        """A shape filled with a two-colour gradient (top-left light to bottom-right dark when diagonal)."""
-        from PIL import Image, ImageDraw
-        x0, y0, x1, y1 = (round(v * SS) for v in box)
-        w, h = max(1, x1 - x0), max(1, y1 - y0)
-        ramp = Image.linear_gradient("L")
-        if diagonal:
-            ramp = ramp.resize((256, 256)).rotate(-40, resample=Image.Resampling.BICUBIC).crop((50, 50, 206, 206))
-        fill = Image.composite(Image.new("RGB", (w, h), tuple(bottom[:3])), Image.new("RGB", (w, h), tuple(top[:3])), ramp.resize((w, h)))
-        mask = Image.new("L", (w, h), 0)
-        if shape == "ellipse":
-            ImageDraw.Draw(mask).ellipse([0, 0, w - 1, h - 1], fill=255)
-        else:
-            ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius=radius * SS, fill=255)
-        self.image.paste(fill, (x0, y0), mask)
-
-    def gradient_text(self, x: float, y: float, text: str, size: float, top, bottom, *, weight: str = "black") -> float:
-        from PIL import Image, ImageDraw
-        font = _font(size, weight)
-        left, upper, right, lower = self.draw.textbbox((x * SS, y * SS), text, font=font, anchor="la")
-        w, h = max(1, round(right - left)), max(1, round(lower - upper))
-        mask = Image.new("L", (w, h), 0)
-        ImageDraw.Draw(mask).text((x * SS - left, y * SS - upper), text, font=font, fill=255, anchor="la")
-        ramp = Image.linear_gradient("L").resize((w, h))
-        fill = Image.composite(Image.new("RGB", (w, h), tuple(bottom)), Image.new("RGB", (w, h), tuple(top)), ramp)
-        self.image.paste(fill, (round(left), round(upper)), mask)
-        return w / SS
-
     def panel(self, box, radius: float = 18) -> None:
-        """A rounded glass panel: a light wash and a hairline edge."""
-        self.rect(box, radius, fill=GLASS, outline=EDGE, width=1)
+        """A flat panel, one step lighter than the card."""
+        self.rect(box, radius, fill=PANEL)
 
     def png(self) -> bytes:
         from PIL import Image
@@ -325,18 +283,66 @@ def _sun(pen: _Pen, cx, cy, s, c, hole=None) -> None:
                  c, max(1.5, s * 0.07))
 
 
+def _heart(cx, cy, s, n=72) -> list:
+    pts = []
+    for i in range(n):
+        t = 2 * math.pi * i / n
+        x = 16 * math.sin(t) ** 3
+        y = -(13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t))
+        pts.append((cx + x * s / 34, cy + y * s / 34))
+    return pts
+
+
+def _heart_key(pen: _Pen, cx, cy, s, c, hole) -> None:
+    """The key of the avatar: a ring, an open heart, a shaft with two teeth. `s` is its height, (cx, cy) its middle."""
+    top = cy - s / 2
+    pen.circle(cx, top + s * 0.06, s * 0.06, fill=c)
+    pen.circle(cx, top + s * 0.06, s * 0.032, fill=hole)
+    w = s * 0.1
+    pen.rect((cx - w / 2, top + s * 0.4, cx + w / 2, top + s), radius=w / 2, fill=c)
+    for y in (0.77, 0.88):
+        pen.rect((cx, top + s * y, cx + s * 0.125, top + s * (y + 0.06)), fill=c)
+    heart = top + s * 0.29
+    pen.polygon(_heart(cx, heart, s * 0.5), c)
+    pen.polygon(_heart(cx, heart - s * 0.005, s * 0.355), hole)
+
+
 ICONS = {"obedience_task": _padlock, "temptation": _flame, "task_board": _checklist, "recovery_task": _renew, "training": _dumbbell,
          "milestone": _medal}
 
 
-def _badge(pen: _Pen, cx, cy, r, accent, icon) -> None:
-    """The kind's icon on a glowing gradient disc."""
-    light = sum(accent[:3]) / 765 > 0.55                  # a light accent (gold) floods the card at the same strength
-    pen.glow(cx, cy, r * 1.8, accent, 0.2 if light else 0.5)
-    pen.circle(cx, cy, r + 7, outline=tuple(accent) + (90,), width=2)
-    light, deep = _mix(accent, (255, 255, 255), 0.25), _mix(accent, (0, 0, 0), 0.35)
-    pen.gradient((cx - r, cy - r, cx + r, cy + r), light, deep, shape="ellipse")
-    icon(pen, cx, cy, r * 1.05, TEXT, _mix(accent, (0, 0, 0), 0.2))
+def _chain(pen: _Pen, x0, y0, x1, y1, link: float = 11) -> None:
+    """A fine gold chain from (x0, y0) to (x1, y1): links in turn seen from the front and from the side."""
+    length = math.hypot(x1 - x0, y1 - y0)
+    n = max(1, round(length / (link * 0.72)))
+    dx, dy = (x1 - x0) / length, (y1 - y0) / length
+    for i in range(n):
+        t = (i + 0.5) / n
+        cx, cy, half = x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, link * 0.46
+        a, b = (cx - dx * half, cy - dy * half), (cx + dx * half, cy + dy * half)
+        if i % 2:
+            pen.line([a, b], GOLD_DEEP, 2.2)
+        else:
+            pen.line([a, b], GOLD, 5)
+            pen.line([(cx - dx * half * 0.55, cy - dy * half * 0.55), (cx + dx * half * 0.55, cy + dy * half * 0.55)], BG_BOTTOM, 1.5)
+
+
+def _pendant(pen: _Pen, cx, cy, r, accent, icon) -> None:
+    """The kind's icon as a medallion on the chain."""
+    ring = cy - r - 9
+    _chain(pen, cx - 46, -6, cx - 4, ring - 7)
+    _chain(pen, cx + 46, -6, cx + 4, ring - 7)
+    pen.circle(cx, ring, 9, outline=GOLD, width=4)
+    pen.circle(cx, cy, r, fill=GOLD)
+    pen.circle(cx, cy, r - 4, fill=_mix(accent, BG_BOTTOM, 0.78))
+    icon(pen, cx, cy, r * 1.05, _mix(accent, (255, 255, 255), 0.3), _mix(accent, BG_BOTTOM, 0.78))
+
+
+def _key_on_chain(pen: _Pen, cx, y0, height, spread: float = 40) -> None:
+    ring = y0 + height * 0.06
+    _chain(pen, cx - spread, -6, cx - 3, ring - 3)
+    _chain(pen, cx + spread, -6, cx + 3, ring - 3)
+    _heart_key(pen, cx, y0 + height / 2, height, GOLD, BG_BOTTOM)
 
 
 def _wrap(pen: _Pen, text: str, size: float, width: float, max_lines: int, weight: str = "bold") -> list[str]:
@@ -379,24 +385,66 @@ def _chip(pen: _Pen, x, y, text: str, *, color=GOLD, icon=_coin) -> None:
 
 # ---------------------------------------------------------------------------------------------------------------------- task card
 
+def _clock(pen: _Pen, cx, cy, s, c, hole) -> None:
+    pen.circle(cx, cy, s * 0.42, outline=c, width=s * 0.1)
+    pen.line([(cx, cy - s * 0.2), (cx, cy), (cx + s * 0.15, cy + s * 0.08)], c, s * 0.09)
+
+
+def _chips(pen: _Pen, card: dict, y: float) -> None:
+    x = 44
+    for key, icon, color in (("time", _clock, MUTED), ("note", _coin, GOLD)):
+        text = str(card.get(key) or "")[:60]
+        if text:
+            icon(pen, x + 12, y, 24, color, BG_BOTTOM)
+            x += 34 + pen.text(x + 34, y, text, 20, weight="semibold", fill=TEXT, anchor="lm") + 30
+
+
 def _task(card: dict) -> bytes:
     width, height = 900, 300
     pen = _Pen(width, height)
     accent = _rgb(card.get("color"))
-    pen.glow(140, 330, 260, _rgb("lilac"), 0.16)
-    pen.rect((0, 0, 6, height), fill=accent)
-    label = str(card.get("label") or "TASK")[:40].upper()
-    pen.circle(52, 46, 5, fill=accent)
-    pen.text(66, 46, label, 17, weight="bold", fill=_mix(accent, (255, 255, 255), 0.3), anchor="lm", spacing=2.2)
-    size, lines = _fit(pen, str(card.get("headline") or ""), 590)
+    pen.text(44, 46, str(card.get("label") or "Task")[:40].capitalize(), 20, weight="semibold", fill=_mix(accent, (255, 255, 255), 0.3), anchor="lm")
+    size, lines = _fit(pen, str(card.get("headline") or ""), 610)
     y = 74
     for line in lines:
         pen.text(44, y, line, size, fill=TEXT)
         y += size * 1.22
-    note = str(card.get("note") or "")[:60]
-    if note:
-        _chip(pen, 44, height - 70, note)
-    _badge(pen, 760, height / 2, 78, accent, ICONS.get(str(card.get("kind") or ""), _padlock))
+    _chips(pen, card, height - 42)
+    _pendant(pen, 768, 172, 78, accent, ICONS.get(str(card.get("kind") or ""), _padlock))
+    return pen.png()
+
+
+# ---------------------------------------------------------------------------------------------------------------------- lines card
+
+PAPER, RULE, MARGIN, INK = (246, 240, 226), (188, 204, 222), (222, 128, 134), (38, 44, 92)
+
+
+def _lines(card: dict) -> bytes:
+    """D276: the sentence as it will look on the sheet, and how many times."""
+    width, height = 900, 300
+    pen = _Pen(width, height)
+    times = max(1, int(card.get("times") or 1))
+    pen.text(44, 46, "Lines", 20, weight="semibold", fill=_mix(GOLD, (255, 255, 255), 0.3), anchor="lm")
+    number = f"{times}\u00d7"
+    pen.text(40, 78, number, 92, weight="black", fill=TEXT)
+    pen.text(44, 214, "by hand, on paper", 20, weight="semibold", fill=MUTED)
+    x0, x1, top, step = 330, 868, 26, 36
+    pen.rect((x0, top, x1, height + 20), radius=8, fill=PAPER)
+    rows = [top + 48 + step * i for i in range(7)]
+    for y in rows:
+        pen.rect((x0, y, x1, y + 1.4), fill=RULE)
+    pen.rect((x0 + 46, top, x0 + 47.6, height), fill=MARGIN)
+    size, room = 20, x1 - x0 - 46 - 32
+    sentence = _wrap(pen, str(card.get("sentence") or ""), size, room, 3, "hand")
+    row, count = 0, 0
+    while row + len(sentence) <= len(rows) and count < times:
+        fade = 0.0 if count == 0 else min(0.86, 0.45 + 0.2 * count)          # the first one is written, the rest is still to come
+        for i, line in enumerate(sentence):
+            if i == 0:
+                pen.text(x0 + 36, rows[row] - 9, str(count + 1), 14, weight="semibold", fill=_mix(INK, PAPER, max(fade, 0.35)), anchor="rm")
+            pen.text(x0 + 60, rows[row] - 7, line, size, weight="hand", fill=_mix(INK, PAPER, fade), anchor="ls")
+            row += 1
+        count += 1
     return pen.png()
 
 
@@ -406,24 +454,20 @@ def _milestone(card: dict) -> bytes:
     """D116 (owner, 2026-12-05): the number, what it counts, one line."""
     width, height = 900, 300
     pen = _Pen(width, height)
-    pen.glow(150, 150, 240, GOLD, 0.1)
-    pen.rect((0, 0, 6, height), fill=GOLD)
-    for sx, sy, r in ((600, 44, 7), (636, 250, 5), (470, 34, 4), (840, 262, 6), (560, 270, 3)):
-        pen.polygon(_star_points(sx, sy, r, r * 0.3, n=4), GOLD + (150,))
     number = str(card.get("number") or "")[:5]
     size = 132
     while size > 80 and pen.length(number, size, "black") > 300:
         size -= 6
-    pen.text(44, 34, "MILESTONE", 17, fill=GOLD, spacing=2.2)
-    w = pen.gradient_text(42, 64, number, size, (255, 226, 140), GOLD_DEEP)
+    pen.text(44, 46, "Milestone", 20, weight="semibold", fill=GOLD, anchor="lm")
+    w = pen.text(42, 58, number, size, weight="black", fill=GOLD)
     x = 44 + w + 30
-    text_w = 650 - x
-    pen.text(x, 96, str(card.get("unit") or "")[:24], 30, fill=TEXT)
-    y = 142
+    text_w = 670 - x
+    pen.text(x, 100, str(card.get("unit") or "")[:24], 30, fill=TEXT)
+    y = 146
     for line in _wrap(pen, str(card.get("line") or ""), 22, text_w, 3, "regular"):
         pen.text(x, y, line, 22, weight="regular", fill=MUTED)
         y += 30
-    _badge(pen, 770, height / 2, 74, GOLD, _medal)
+    _key_on_chain(pen, 778, 78, 196)
     return pen.png()
 
 
@@ -451,9 +495,8 @@ def _legend(pen: _Pen, right: float, y: float, items) -> None:
 def _panel_head(pen: _Pen, box, title: str, icon, legend=()) -> None:
     x0, y0, x1, _ = box
     pen.panel(box)
-    pen.circle(x0 + 34, y0 + 32, 16, fill=tuple(_rgb("rose")) + (50,))
-    icon(pen, x0 + 34, y0 + 32, 20, _mix(_rgb("rose"), (255, 255, 255), 0.45), BG_BOTTOM)
-    pen.text(x0 + 60, y0 + 32, title, 16, fill=MUTED, anchor="lm", spacing=1.6)
+    icon(pen, x0 + 34, y0 + 34, 24, GOLD, PANEL)
+    pen.text(x0 + 60, y0 + 33, title, 20, fill=TEXT, anchor="lm")
     if legend:
         _legend(pen, x1 - 22, y0 + 32, legend)
 
@@ -466,20 +509,14 @@ def _week(card: dict) -> bytes:
     top = 274 + (TILE_H + PANEL_GAP if tiles else 0)
     height = top + sum(PANEL_H[k] + PANEL_GAP for k, _fn in panels) + 18
     pen = _Pen(width, height)
-    rose = _rgb("rose")
-    pen.glow(820, -40, 300, rose, 0.3)
-    pen.glow(60, height + 40, 320, _rgb("lilac"), 0.12)
-    pen.gradient((0, 0, width, 6), rose, _rgb("lilac"))
-
-    pen.circle(68, 58, 26, fill=tuple(rose) + (60,))
-    _calendar(pen, 68, 58, 30, _mix(rose, (255, 255, 255), 0.5), BG_TOP)
-    pen.text(110, 42, str(card.get("title") or "Your week")[:60], 30, fill=TEXT, anchor="lm")
+    _key_on_chain(pen, width - 72, 14, 84, spread=20)
+    pen.text(34, 42, str(card.get("title") or "Your week")[:60], 32, fill=TEXT, anchor="lm")
     counts = {}
     for day in days:
         counts[day.get("state")] = counts.get(day.get("state"), 0) + 1
     summary = "  \u00b7  ".join(f"{n} {STATE_WORDS[s]}" for s, n in counts.items() if s in STATE_WORDS)
     if summary:
-        pen.text(110, 78, summary, 17, weight="semibold", fill=MUTED, anchor="lm")
+        pen.text(34, 78, summary, 17, weight="semibold", fill=MUTED, anchor="lm")
 
     pen.panel((30, 110, width - 30, 256))
     step = (width - 100) / 7
@@ -490,8 +527,7 @@ def _week(card: dict) -> bytes:
         if color is None:
             pen.circle(cx, cy, r, outline=TRACK, width=3)
         else:
-            pen.glow(cx, cy, r * 1.05, color, 0.16)
-            pen.gradient((cx - r, cy - r, cx + r, cy + r), _mix(color, (255, 255, 255), 0.2), _mix(color, (0, 0, 0), 0.12), shape="ellipse")
+            pen.circle(cx, cy, r, fill=color)
             icon, ink = DAY_ICONS.get(state, (None, None))
             if icon:
                 icon(pen, cx, cy, r * 1.1, ink)
@@ -504,7 +540,7 @@ def _week(card: dict) -> bytes:
         for i, tile in enumerate(tiles):
             x = 30 + i * (tile_w + gap)
             pen.panel((x, y0, x + tile_w, y0 + TILE_H), radius=16)
-            pen.text(x + 18, y0 + 26, str(tile.get("label") or "")[:16].upper(), 13, fill=MUTED, anchor="lm", spacing=1.2)
+            pen.text(x + 18, y0 + 26, str(tile.get("label") or "")[:16], 16, weight="semibold", fill=MUTED, anchor="lm")
             done, total = tile.get("done"), tile.get("total")
             value = str(tile.get("value") if tile.get("value") is not None else f"{done}/{total}")[:10]
             value_w = pen.text(x + 18, y0 + 70, value, 36, fill=TEXT, anchor="lm")
@@ -557,7 +593,7 @@ def _column(pen: _Pen, cx, half, parts, floor, unit) -> float:
 def _training_panel(pen: _Pen, weeks: list, box) -> None:
     x0, y0, x1, y1 = box
     weeks = weeks[-8:]
-    _panel_head(pen, box, f"TRAINING, LAST {len(weeks)} WEEKS", _dumbbell, (("Done", GOOD), ("Moved", EXCUSED), ("Missed", BAD)))
+    _panel_head(pen, box, f"Training, last {len(weeks)} weeks", _dumbbell, (("Done", GOOD), ("Moved", EXCUSED), ("Missed", BAD)))
     totals = [int(w.get("done") or 0) + int(w.get("excused") or 0) + int(w.get("missed") or 0) for w in weeks]
     most = max([3] + totals)
     left, right, floor, room = x0 + 56, x1 - 24, y1 - 46, y1 - 46 - (y0 + 92)
@@ -576,7 +612,7 @@ def _training_panel(pen: _Pen, weeks: list, box) -> None:
 
 def _lifts_panel(pen: _Pen, lifts: list, box) -> None:
     x0, y0, x1, y1 = box
-    _panel_head(pen, box, "TOP WEIGHTS", _trend)
+    _panel_head(pen, box, "Top weights", _trend)
     lifts = [lift for lift in lifts if len(lift.get("points") or []) >= 2][:3]
     gap = 16
     box_w = (x1 - x0 - 40 - gap * (max(1, len(lifts)) - 1)) / max(1, len(lifts))
@@ -585,7 +621,7 @@ def _lifts_panel(pen: _Pen, lifts: list, box) -> None:
         bx1, by1 = bx0 + box_w, y1 - 18
         pen.rect((bx0, by0, bx1, by1), radius=14, fill=(255, 255, 255, 10))
         points = [(str(d), float(kg)) for d, kg in lift["points"]]
-        pen.text(bx0 + 16, by0 + 22, str(lift.get("name") or "").replace("_", " ").upper()[:18], 13, fill=MUTED, anchor="lm", spacing=1)
+        pen.text(bx0 + 16, by0 + 22, str(lift.get("name") or "").replace("_", " ").capitalize()[:18], 15, weight="semibold", fill=MUTED, anchor="lm")
         first, last = points[0][1], points[-1][1]
         pen.text(bx0 + 16, by0 + 54, f"{first:g} \u2192 {last:g} kg", 22, fill=TEXT, anchor="lm")
         delta = last - first
@@ -605,7 +641,7 @@ def _lifts_panel(pen: _Pen, lifts: list, box) -> None:
         pen.line(xy, GOLD, 3)
         for j, (px, py) in enumerate(xy):
             end = j in (0, len(xy) - 1)
-            pen.circle(px, py, 7 if end else 5.5, fill=(40, 24, 38))
+            pen.circle(px, py, 7 if end else 5.5, fill=PANEL)
             pen.circle(px, py, 5 if end else 3.5, fill=GOLD)
         pen.text(left, bottom + 16, points[0][0][:7], 12, weight="semibold", fill=FAINT, anchor="lm")
         pen.text(right, bottom + 16, points[-1][0][:7], 12, weight="semibold", fill=FAINT, anchor="rm")
@@ -613,7 +649,7 @@ def _lifts_panel(pen: _Pen, lifts: list, box) -> None:
 
 def _sleep_panel(pen: _Pen, nights: list, box) -> None:
     x0, y0, x1, y1 = box
-    _panel_head(pen, box, "SLEEP SCORE", _moon, (("85+", GOOD), ("70+", WARN), ("Under 70", BAD)))
+    _panel_head(pen, box, "Sleep score", _moon, (("85+", GOOD), ("70+", WARN), ("Under 70", BAD)))
     nights = nights[:7]
     left, right, floor, room = x0 + 56, x1 - 24, y1 - 50, y1 - 50 - (y0 + 92)
     _grid(pen, left, right, floor, room, (0, 70, 85), 100)
@@ -633,7 +669,7 @@ def _sleep_panel(pen: _Pen, nights: list, box) -> None:
             pen.text(cx, floor + 36, f"{hours:.1f} h", 13, weight="semibold", fill=FAINT, anchor="mm")
 
 
-_RENDERERS = {"task": _task, "week": _week, "milestone": _milestone}
+_RENDERERS = {"task": _task, "lines": _lines, "week": _week, "milestone": _milestone}
 
 
 def render(card: dict | None) -> bytes | None:

@@ -244,3 +244,9 @@ kink. The model gets the saved profile read-only (`wearer_profile`) with who giv
   switched them on before that was asked once, and the tasks were off until the answer.
 - **The lock of a wearer who joined over Chaster** is read by the keyholder: they have no connection of their own, need none, and the model gets no
   status tool that would send them to `chaster connect` (`lock_read_by_keyholder`).
+
+## Moving from Chaster to Discord (D275)
+
+A wearer who joined over Chaster can continue on Discord with the same tenant, database and user (`system/discord_move.py`). `chaster_account_id`
+stays who they are for the lock (`Tenant.joined_over_chaster`), `moved_to_discord_at` marks the move, and `discord_moves` holds the one-time code
+as a hash. `py -m cli tenants offer-discord <tenant> --owner-id <you>` shows the offer, `--yes` sends it.

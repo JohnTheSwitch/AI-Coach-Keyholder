@@ -49,6 +49,12 @@ class Tenant:
     pairing_confirmed_at: datetime | None = None
     archived_at: datetime | None = None
     archive_file: str | None = None
+    moved_to_discord_at: datetime | None = None
+
+    @property
+    def joined_over_chaster(self) -> bool:
+        """They are their Chaster account: it accepted the invitation and proves the lock is theirs. Still true after a move to Discord (D275)."""
+        return bool(self.chaster_account_id) and (not self.discord_id or self.moved_to_discord_at is not None)
 
     @property
     def is_managed(self) -> bool:

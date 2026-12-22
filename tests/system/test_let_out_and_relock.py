@@ -299,5 +299,5 @@ class TestANewLock:
 def test_the_owner_is_wired_unchanged() -> None:
     from pathlib import Path
     bot = Path("bot/discord_bot.py").read_text(encoding="utf-8")
-    assert "release_opener" not in bot and "notify_owner=_about_a_wearer)" in bot and "bot.gateway.notify_owner = _about_a_wearer" in bot
+    assert "release_opener" not in bot and "notify_owner=_about_a_wearer," in bot and "bot.gateway.notify_owner = _about_a_wearer" in bot
     assert parse_iso("2026-10-17T14:00:00Z") == EVENING

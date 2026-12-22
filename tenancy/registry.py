@@ -13,6 +13,7 @@ Cap:        at most `cap` non-removed tenants (tenant zero included); an invitat
 
 from __future__ import annotations
 
+import hashlib
 import re
 import uuid
 from datetime import datetime, timedelta
@@ -155,6 +156,44 @@ class TenantRegistry:
             return None
         return self.get(row["id"])
 
+    # -- D275 (owner, 2026-12-23): a wearer who joined over Chaster continues on Discord
+
+    def open_discord_move(self, tenant_id: str, *, code: str, expires_at: datetime, now: datetime) -> bool:
+        """Stores a one-time code (its hash) for an active wearer who has no Discord account here yet; an earlier code stops working."""
+        def write(tx: Transaction, _s: object) -> bool:
+            row = tx.fetch_one("SELECT id FROM tenants WHERE id = ? AND status = 'active' AND is_tenant_zero = 0 AND discord_id IS NULL "
+                               "AND chaster_account_id IS NOT NULL", (tenant_id,))
+            if row is None:
+                return False
+            tx.execute("INSERT INTO discord_moves (tenant_id, code_hash, expires_at, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(tenant_id) DO UPDATE "
+                       "SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, created_at = excluded.created_at",
+                       (tenant_id, _code_hash(code), _iso(expires_at), _iso(now)))
+            self._audit(tx, tenant_id, "discord_move_code", "wearer", "", now)
+            return True
+
+        return bool(apply_transition(self._core, write=write))
+
+    def move_to_discord(self, *, code: str, discord_id: str, now: datetime) -> Tenant | None:
+        """The code came from this Discord account: it is this wearer's from now on. None when the code is unknown, used or expired, or when
+        the account already belongs to someone here."""
+        discord = self._discord(discord_id)
+
+        def write(tx: Transaction, _s: object) -> str | None:
+            row = tx.fetch_one("SELECT m.tenant_id, m.expires_at FROM discord_moves m JOIN tenants t ON t.id = m.tenant_id WHERE m.code_hash = ? "
+                               "AND t.status = 'active' AND t.discord_id IS NULL AND t.chaster_account_id IS NOT NULL", (_code_hash(code),))
+            if row is None or _parse_iso(row["expires_at"]) <= now:
+                return None
+            if tx.fetch_one("SELECT 1 FROM tenants WHERE discord_id = ? AND status != 'removed'", (discord,)) is not None:
+                return None
+            tx.execute("UPDATE tenants SET discord_id = ?, moved_to_discord_at = ?, updated_at = ? WHERE id = ?",
+                       (discord, _iso(now), _iso(now), row["tenant_id"]))
+            tx.execute("DELETE FROM discord_moves WHERE tenant_id = ?", (row["tenant_id"],))
+            self._audit(tx, row["tenant_id"], "moved_to_discord", f"wearer:{discord}", "", now)
+            return row["tenant_id"]
+
+        tenant_id = apply_transition(self._core, write=write)
+        return None if tenant_id is None else self.get(tenant_id)
+
     @staticmethod
     def _chaster(value: str) -> str:
         text = str(value).strip() if value is not None else ""
@@ -229,7 +268,7 @@ class TenantRegistry:
             row = tx.fetch_one("SELECT lock_id FROM tenants WHERE id = ? AND lock_id IS NOT NULL", (tenant_id,))
             if row is None:
                 return False
-            tx.execute("UPDATE tenants SET lock_id = NULL, chaster_account_id = CASE WHEN discord_id IS NULL THEN chaster_account_id END, "
+            tx.execute("UPDATE tenants SET lock_id = NULL, chaster_account_id = CASE WHEN discord_id IS NULL OR moved_to_discord_at IS NOT NULL THEN chaster_account_id END, "
                        "pairing_confirmed_at = NULL, updated_at = ? WHERE id = ?", (_iso(now), tenant_id))
             self._audit(tx, tenant_id, "unpaired", actor, row["lock_id"], now)
             return True
@@ -361,6 +400,10 @@ class TenantRegistry:
         return text
 
 
+def _code_hash(code: str) -> str:
+    return hashlib.sha256(code.strip().upper().encode("utf-8")).hexdigest()
+
+
 def _opt(value: str | None) -> datetime | None:
     return None if value is None else _parse_iso(value)
 
@@ -376,4 +419,5 @@ def _row_to_tenant(row) -> Tenant:
         pairing_confirmed_at=_opt(row["pairing_confirmed_at"]) if "pairing_confirmed_at" in row.keys() else None,
         archived_at=_opt(row["archived_at"]) if "archived_at" in row.keys() else None,
         archive_file=row["archive_file"] if "archive_file" in row.keys() else None,
+        moved_to_discord_at=_opt(row["moved_to_discord_at"]) if "moved_to_discord_at" in row.keys() else None,
     )

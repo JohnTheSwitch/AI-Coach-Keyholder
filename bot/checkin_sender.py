@@ -41,12 +41,24 @@ class DiscordCheckInSender:
         # The Chaster channel in full (owner, 2026-11-28): `(user_id, text) -> True/False` when the user reads on Chaster (delivered or not),
         # None when they read on Discord.
         self.chaster_send = None
+        self.chaster_fallback = None              # D275: same shape; tried when Discord refuses the message of someone who moved from Chaster
 
     def attach(self, client) -> None:
         """The Discord client does not exist yet when the wiring is built; it is attached afterwards."""
         self._client = client
 
     def send(self, *, user_id: str, text: str) -> SendOutcome:
+        outcome = self._send_there(user_id=user_id, text=text)
+        if outcome is SendOutcome.UNDELIVERABLE and self.chaster_fallback is not None:
+            try:
+                if self.chaster_fallback(user_id, text):
+                    logger.warning("Discord did not take a check-in; it went to their Chaster chat.")
+                    return SendOutcome.DELIVERED
+            except Exception:
+                logger.exception("Check-in delivery over Chaster, after Discord refused it, failed.")
+        return outcome
+
+    def _send_there(self, *, user_id: str, text: str) -> SendOutcome:
         if self.chaster_send is not None:
             try:
                 sent = self.chaster_send(user_id, text)

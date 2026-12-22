@@ -103,7 +103,7 @@ class LockPairingService:
             return PairResult(PairOutcome.NOT_MANAGED)
         now = self._clock.now()
         own_account = self._proven_account(tenant)                     # read BEFORE the pairing writes the lock's wearer into the same column
-        if tenant.discord_id is None and own_account != lock.wearer_chaster_id:
+        if tenant.joined_over_chaster and own_account != lock.wearer_chaster_id:
             return PairResult(PairOutcome.SOMEONE_ELSES, lock.title, lock.wearer_username)     # it would replace who this wearer is
         try:
             self._registry.pair_lock(tenant_id, lock_id=lock_id, chaster_account_id=lock.wearer_chaster_id, actor=actor, now=now)
@@ -112,7 +112,7 @@ class LockPairingService:
         except InvalidTenantInput:
             return PairResult(PairOutcome.INVALID)
         if own_account is not None and own_account == lock.wearer_chaster_id:
-            self._registry.confirm_pairing(tenant_id, actor="wearer_oauth" if tenant.discord_id else "wearer_chaster_account", now=now)
+            self._registry.confirm_pairing(tenant_id, actor="wearer_chaster_account" if tenant.joined_over_chaster else "wearer_oauth", now=now)
             return PairResult(PairOutcome.PAIRED_CONFIRMED, lock.title, lock.wearer_username)
         return PairResult(PairOutcome.PAIRED_AWAITING_WEARER, lock.title, lock.wearer_username)
 
@@ -127,7 +127,7 @@ class LockPairingService:
 
     def _proven_account(self, tenant: Tenant) -> str | None:
         """The Chaster account this wearer proved to be theirs: the one they accepted from over Chaster, else their own connected one."""
-        return tenant.chaster_account_id if tenant.discord_id is None else self._safe_wearer_account(tenant)
+        return tenant.chaster_account_id if tenant.joined_over_chaster else self._safe_wearer_account(tenant)
 
     def describe(self, tenant: Tenant) -> PairResult | None:
         """What the wearer is asked to confirm: the paired lock's title and Chaster username, read live. None if nothing is paired."""

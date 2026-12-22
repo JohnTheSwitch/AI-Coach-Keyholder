@@ -30,6 +30,14 @@ class TestTheRule:
         assigned = []
         assert earning(spent="2026-11-10T10:00:00Z", assigned=assigned).hold(NOW) == WAIT_LINES and assigned == ["2026-11-10T10:00:00Z"]
 
+    def test_nothing_is_asked_for_while_the_cage_is_off(self) -> None:
+        assigned = []
+        rule = earning(spent="2026-11-10T10:00:00Z", assigned=assigned)
+        rule._out = lambda now: True
+        assert rule.hold(NOW) == WAIT_LINES and assigned == []
+        rule._out = lambda now: False
+        assert rule.hold(NOW) == WAIT_LINES and len(assigned) == 1
+
     def test_a_read_failure_holds_nothing(self) -> None:
         broken = ReleaseEarning(user_id=U, last_spend_at=lambda: 1 / 0, training_verified_since=lambda s: False, training_today=lambda n: False,
                                 release_lines_done_since=lambda s: False, assign_release_lines=lambda s, n: True)

@@ -1320,12 +1320,25 @@ def _tenant_custom_tasks(args, services, out, now) -> int:
         return 3
     core = CoreDatabase(path)
     # D152: a wearer who joined over Chaster has a Chaster identity only (before, they were refused here).
-    channel, external = ("discord", tenant.discord_id) if tenant.discord_id else ("chaster", tenant.chaster_account_id)
+    channel, external = ("chaster", tenant.chaster_account_id) if tenant.joined_over_chaster else ("discord", tenant.discord_id)
     with core.transaction() as tx:
         row = tx.fetch_one("SELECT user_account_id FROM user_channel_identities WHERE channel = ? AND external_id = ?", (channel, external))
     if row is None:
         print("That wearer has not written to the bot yet.", file=out)
         return 3
+    if args.tenant_command == "offer-discord":        # D275 (owner, 2026-12-23): continue the same lock on Discord
+        from notifications.queue import NotificationQueue
+        from system.discord_move import OFFER, OFFER_ACTIONS
+        if tenant.discord_id or not tenant.is_managed:
+            print("They are on Discord already, or not active.", file=out)
+            return 3
+        if not args.yes:
+            print(f"{OFFER}\n\nNothing was sent. Add --yes to send it.", file=out)
+            return 0
+        sent = NotificationQueue(path, core=core).enqueue(user_id=row["user_account_id"], kind="discord_move", text=OFFER, now=now(),
+                                                          dedupe_key=f"discord-offer:{now().date().isoformat()}", actions=OFFER_ACTIONS)
+        print("The offer goes out at the end of their quiet hours at the latest." if sent else "It was already offered today.", file=out)
+        return 0
     if args.tenant_command == "partner-weekend":      # D153 (owner, 2026-12-09): their weekend with their partner is assured
         from exemptions.service import get_partner_weekend, set_partner_weekend
         user = row["user_account_id"]
@@ -1874,6 +1887,9 @@ def main(argv: list[str], *, out: TextIO | None = None,
     group.add_argument("--status", action="store_true")
     lim = tsub.add_parser("limits", help="Owner, 2026-11-17: READ-ONLY: a wearer's limits, gear and their own tasks with each one's status.")
     lim.add_argument("tenant_id")
+    od = tsub.add_parser("offer-discord", help="LIVE, owner only (D275): offers a wearer who joined over Chaster to continue the same lock on Discord.")
+    od.add_argument("tenant_id")
+    od.add_argument("--yes", action="store_true", help="Send it; without this only the text is shown.")
     pw = tsub.add_parser("partner-weekend", help="D153, D166 (owner, 2026-12-10): one partner release of 3 hours each weekend (Saturday or Sunday in "
                                                  "their time zone) is free, also during a Penalty Window.")
     pw.add_argument("tenant_id")
@@ -1971,7 +1987,7 @@ def main(argv: list[str], *, out: TextIO | None = None,
                 print(_PAIR_TEXT[paired.outcome.value] + (f" Lock: '{paired.title}' of Chaster user {paired.wearer_username}."
                                                           if paired.title or paired.wearer_username else ""), file=out)
                 return 0 if paired.outcome.value.startswith("paired") else 3
-        elif cmd in ("limits", "task-propose", "training-propose", "partner-weekend", "task-photos"):
+        elif cmd in ("limits", "task-propose", "training-propose", "partner-weekend", "task-photos", "offer-discord"):
             refusal = admin.authorize(args.owner_id, cmd.replace("-", "_"))
             if refusal is not None:
                 result = refusal
