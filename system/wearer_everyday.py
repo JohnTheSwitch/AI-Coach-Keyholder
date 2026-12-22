@@ -38,7 +38,7 @@ from system.wearer_rules import rule_answer, rule_question
 from system.wearer_intent import may_be_a_request
 from system.wearer_words import gym_from_words
 from obedience.naming import task_name
-from system.wearer_requests import (AloneWords, alone_from_words, hours_alone, safeword, says_back, never_again, says_done, says_no_time, says_session_done, says_unwell, explains, about_the_plan, says_not_alone, switch_request, wants_a_task, wants_to_stop,
+from system.wearer_requests import (finds_tasks_light, wants_more_tasks, AloneWords, alone_from_words, hours_alone, safeword, says_back, never_again, says_done, says_no_time, says_session_done, says_unwell, explains, about_the_plan, says_not_alone, switch_request, wants_a_task, wants_to_stop,
                                     work_hours_from_words)
 
 logger = logging.getLogger("ai_coach_keyholder.system.wearer_everyday")
@@ -428,8 +428,10 @@ class Everyday:
         switch = switch_request(text)
         if switch is not None:
             return self.command(user_id, f"{switch[0]} {switch[1]}", now)
-        if wants_a_task(text):
+        if wants_a_task(text) or wants_more_tasks(text):
             return self._a_task(user_id, now)
+        if finds_tasks_light(text) and self.obedience is not None and self._on("erotic_tasks") and (offer := self.obedience.door_now(now)) is not None:
+            return offer                                            # D271: only ever an optional one
         if self.custom is not None and self.custom.waiting_plan() is not None and (answer := about_the_plan(text)) is not None:
             return self._about_the_plan(answer, now, text)
         if (sets := self._sets(user_id, text, now)) is not None:
@@ -554,9 +556,11 @@ class Everyday:
                 said = f"{said}\n\n{held.text}"
         return said
 
-    def _a_task(self, user_id: str, now: datetime) -> str | None:
+    def _a_task(self, user_id: str, now: datetime) -> str | OutgoingMessage | None:
         if self.obedience is None or not self._on("erotic_tasks"):
             return self._own.about_tasks() if self._own is not None else None
+        if (offer := self.obedience.door_now(now)) is not None:              # D271: they aren't alone today: a quiet one, optional
+            return offer
         today = self.obedience.task_now(now)
         if today.startswith("Only in your free time"):              # a work day: possible all the same while they are alone
             self._asked_at = now

@@ -138,7 +138,7 @@ never "unlocked". The daily evaluation records a day as paused when the lock had
 ## The morning report (owner, 2026-11-15; roadmap "Approved, not built yet" item 5, protocol rung 1)
 
 A check-in row in slot `MORNING_SLOT` (90), switched on by the bot (`morning_on`). Planned once quiet hours are over; due by 12:00 on a workday
-and 13:00 on a weekend or public holiday, or 2 hours after the bot came back that morning (`online_since`), whichever is later. The bot **asks
+(or the wearer's own time, D271: `py -m cli morning-due`) and 13:00 on a weekend or public holiday, or 2 hours after the bot came back that morning (`online_since`), whichever is later. The bot **asks
 by itself** at a random moment between 08:00 and 10:00 local (`MORNING_ASK_FROM`, fixed per report from its id; a bot that was off then asks
 when it comes back), or earlier on his first message of the day (that message is not the report). Owner, 2026-11-18: until then it was asked
 only on his first message, which he never asked for. What he sends after the question is the report: any content, no model (`answered`,

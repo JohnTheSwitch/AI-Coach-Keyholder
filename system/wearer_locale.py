@@ -12,7 +12,7 @@ holidays). Only the wearer's own DM commands (`timezone ...`, `holidays ...`, ha
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, time
 from functools import lru_cache
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
@@ -28,6 +28,7 @@ class WearerLocale:
     timezone: str | None = None          # None: not set (the owner's applies)
     holiday_country: str | None = None   # None: not set; "": no public holidays
     check_in_answer_minutes: int | None = None   # D218: None: the configured time to answer a check-in applies
+    morning_due_workday: str | None = None       # D271: "HH:MM" local; None: 12:00 applies
 
 
 def valid_timezone(name: str) -> str | None:
@@ -64,6 +65,7 @@ def normalize_country(code: str) -> str | None:
     return upper if upper in holidays.list_supported_countries() else None
 
 
+MORNING_DUE_FIRST, MORNING_DUE_LAST = time(12, 0), time(20, 0)
 CHECK_IN_ANSWER_MIN, CHECK_IN_ANSWER_MAX = 30, 12 * 60
 
 
@@ -73,8 +75,8 @@ class WearerLocaleStore:
 
     def get(self) -> WearerLocale:
         with self._core.transaction() as tx:
-            row = tx.fetch_one("SELECT timezone, holiday_country, check_in_answer_minutes FROM wearer_locale WHERE id = 1")
-        return WearerLocale() if row is None else WearerLocale(row["timezone"], row["holiday_country"], row["check_in_answer_minutes"])
+            row = tx.fetch_one("SELECT timezone, holiday_country, check_in_answer_minutes, morning_due_workday FROM wearer_locale WHERE id = 1")
+        return WearerLocale() if row is None else WearerLocale(row["timezone"], row["holiday_country"], row["check_in_answer_minutes"], row["morning_due_workday"])
 
     def set_timezone(self, name: str, *, now: datetime) -> None:
         self._write("timezone", name, now)
@@ -88,8 +90,15 @@ class WearerLocaleStore:
             raise ValueError(f"between {CHECK_IN_ANSWER_MIN} and {CHECK_IN_ANSWER_MAX} minutes")
         self._write("check_in_answer_minutes", int(minutes), now)
 
+    def set_morning_due_workday(self, at: str, *, now: datetime) -> None:
+        """D271 (owner, 2026-12-22): this wearer's own workday deadline of the morning report."""
+        due = time.fromisoformat(at)
+        if not MORNING_DUE_FIRST <= due <= MORNING_DUE_LAST:
+            raise ValueError(f"between {MORNING_DUE_FIRST:%H:%M} and {MORNING_DUE_LAST:%H:%M}")
+        self._write("morning_due_workday", due.strftime("%H:%M"), now)
+
     def _write(self, column: str, value, now: datetime) -> None:
-        assert column in ("timezone", "holiday_country", "check_in_answer_minutes")
+        assert column in ("timezone", "holiday_country", "check_in_answer_minutes", "morning_due_workday")
 
         def write(tx: Transaction, _s: object) -> None:
             tx.execute(f"INSERT INTO wearer_locale (id, {column}, updated_at) VALUES (1, ?, ?) "

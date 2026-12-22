@@ -83,6 +83,18 @@ def build_obedience(config, core, *, proof_checks, signals, window_cfg, notes: l
             return classify(window_cfg, at) is WindowKind.DISCRETIONARY
         return classify(window_cfg, at) is not WindowKind.QUIET and alone.covers(window_cfg.local(at))
 
+    def door_time():
+        """D271: when a closed-door task may be offered: inside their own check-in hours (the bot runs then), without them in free time."""
+        from supervision.check_in_window import get_check_in_window
+        own = get_check_in_window(core, user_id)
+
+        def fits(at: datetime) -> bool:
+            kind = classify(window_cfg, at)
+            if own is None:
+                return kind is WindowKind.DISCRETIONARY
+            return kind is not WindowKind.QUIET and own[0] <= window_cfg.local(at).time().replace(tzinfo=None) <= own[1]
+        return fits
+
     def alone_until(at: datetime) -> datetime | None:
         local = window_cfg.local(at)
         if not alone.covers(local):
@@ -115,6 +127,7 @@ def build_obedience(config, core, *, proof_checks, signals, window_cfg, notes: l
     tasks = ObedienceTasks(core, user_id=user_id, chaster=proof_checks.chaster,
                            ports=Ports(lock_id=p.lock_id, halted=p.halted, paused=p.paused, free_time=free_time, today=p.today,
                                        task_time=None if alone is None else task_time,
+                                       door_time=None if alone is None else door_time,
                                        workout_time=None if training_plan is None else (lambda at: classify(window_cfg, at) is not WindowKind.QUIET),
                                        alone_until=(lambda at: None) if alone is None else alone_until,
                                        only_alone=lambda at: alone is not None and alone.settled(window_cfg.local(at).date()),

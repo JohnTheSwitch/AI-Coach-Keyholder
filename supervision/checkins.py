@@ -236,6 +236,7 @@ class CheckInService:
         # The morning report (owner, 2026-11-15; roadmap item 5, protocol rung 1). Off unless the wiring switches it on. `morning_suspended(now)`:
         # a wear exemption or the runtime halt (a vacation pauses everything anyway). `online_since`: when this process started.
         self.morning_on = False
+        self.morning_due_workday: time | None = None         # D271: a wearer's own workday deadline (local); None: MORNING_DUE
         self.morning_suspended: Callable[[datetime], bool] = lambda now: False
         self.morning_enabled: Callable[[], bool] = lambda: True      # owner, 2026-11-16 (features/): off = no report, never a miss
         # Bug fix 2026-11-15: a photo check-in was sent while the cage was off for a wear exemption and then counted as missed. While
@@ -573,7 +574,7 @@ class CheckInService:
             return True
 
     def _morning_base(self, day) -> datetime:
-        return self._cfg.to_utc(day, MORNING_DUE[1] if is_non_working_day(self._cfg, day) else MORNING_DUE[0])
+        return self._cfg.to_utc(day, MORNING_DUE[1] if is_non_working_day(self._cfg, day) else self.morning_due_workday or MORNING_DUE[0])
 
     def _morning_due(self, day) -> datetime:
         # Bug fix 2026-11-16: only a bot that came back BEFORE the normal time moves it (every restart used to push it 2 hours later).

@@ -71,6 +71,9 @@ not. Anything else goes on as usual.
 
 **No writing on his body (owner, 2026-11-15):** the "'locked' written on your thigh" add-on was removed.
 
+**Behind a closed door (owner, 2026-12-22; D271).** A wearer with hours alone set, on a day with none left: one quiet task (`DOOR_KEYS`) is offered in
+their own check-in hours and shown before they choose (slot 7), one more when they ask (`door_now`, slot 8). Skipped or unanswered: no consequence.
+
 **Limits talk (owner, 2026-11-15).** His own hard limits are unchanged (nothing public, nothing identifying, no strong pain); the
 safety rules were agreed with him: blindfolded in cuffs only with the cuffs in front, 20 minutes at most (`blind_cuffs_vibe`: cuffs,
 blindfold and the vibrating Deep Diver); behind the back (`cuffs_back`) only in the fluffy cuffs with the release lever tested first, and

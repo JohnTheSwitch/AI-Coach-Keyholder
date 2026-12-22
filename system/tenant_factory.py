@@ -22,7 +22,7 @@ import dataclasses
 import logging
 import uuid
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, time as datetime_time
 from pathlib import Path
 from typing import Callable
 
@@ -1276,6 +1276,9 @@ class TenantFactory:
         wearer, features = runtime.wearer_user_id, runtime.features
         window = window_config_from(cfg)
         checks.morning_on = True
+        from system.wearer_locale import WearerLocaleStore
+        own_due = WearerLocaleStore(core).get().morning_due_workday          # D271
+        checks.morning_due_workday = datetime_time.fromisoformat(own_due) if own_due else None
         checks.online_since = self._shared.clock.now()
         # Not the execution halt: a new wearer starts halted (no lock actions) while the bot already talks to them.
         checks.morning_suspended = lambda now, rt=runtime: rt.exemptions is not None and rt.exemptions.wear_exemption_in_force(wearer)

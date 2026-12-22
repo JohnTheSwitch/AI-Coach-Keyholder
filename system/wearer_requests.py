@@ -259,6 +259,24 @@ def wants_a_task(text: str) -> bool:
     return any(_WANTS_TASK.fullmatch(said) is not None for said in _clauses(text))
 
 
+# D271: "I want more tasks", "the tasks feel too easy".
+_MORE_TASKS = re.compile(r"\b(?:give|send|assign|set|get|have|want|need|like|love|take|handle|do|for|about)\b(?: \w+){0,3} (?:more|extra|additional)(?: \w+){0,2} tasks\b"
+                         r"|^(?:more|extra) tasks\b|\btasks more often\b")
+_LIGHT_TASKS = re.compile(r"\btasks?\b(?: \w+){0,6} (?:light|easy)\b|\b(?:can|could)(?: \w+){0,2} do more\b.*\btasks?\b|\btasks?\b.*\b(?:can|could)(?: \w+){0,2} do more\b")
+_NOT_MORE = re.compile(r"\b(?:not|no|never|less|fewer|without|too (?:many|much|hard)|enough|work|boss|\w+n't|dont|cant|wont|why|if (?:i|you) (?:had|gave|give)|(?:to|my) (?:others|subs?))\b")
+
+
+def wants_more_tasks(text: str) -> bool:
+    """They ask for more tasks in general, not for one now."""
+    return any(_MORE_TASKS.search(said) and not _NOT_MORE.search(said) for said in _clauses(text))
+
+
+def finds_tasks_light(text: str) -> bool:
+    """They say their tasks are light, or that they could do more: only ever a reason to offer an optional one."""
+    folded = " ".join(plain_text(text or "").split()) if isinstance(text, str) and len(text) <= 400 else ""
+    return any(_LIGHT_TASKS.search(said) and not _NOT_MORE.search(said) for said in _clauses(folded))
+
+
 def wants_to_stop(text: str) -> bool:
     """Leaving, or ending all of it; "I want to stop" alone counts too."""
     return _whole(_STOPS, text)
