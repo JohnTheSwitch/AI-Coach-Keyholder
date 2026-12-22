@@ -125,3 +125,14 @@ def test_release_lines_never_grow(tmp_path) -> None:
     db, s = growing(tmp_path, rule="RELEASE")
     day_done(s, db)
     assert owed(db)[0]["required"] == 40
+
+
+def test_a_day_corrected_to_paused_takes_its_lines_off_once(tmp_path) -> None:
+    """D268: a paused day never grows lines, so a day corrected to one gives them back."""
+    db, s = growing(tmp_path)
+    day_done(s, db)
+    for _ in range(2):
+        with db.transaction() as tx:
+            s.consumers()["daily_evaluation.corrected"](tx, SimpleNamespace(payload={"days": [{"local_date": "2026-11-18"}]}, occurred_at=EVALUATED))
+        assert owed(db) == [{"required": 40, "done": 0, "grown": 0}]
+    assert rows(db, "SELECT text FROM notifications WHERE dedupe_key = 'lines:grown:2026-11-18'") == []

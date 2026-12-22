@@ -120,3 +120,43 @@ def test_the_weekly_review_shows_each_use() -> None:
     from weekly_review.service import WeekFacts, render_week
     facts = WeekFacts(start=date(2026, 11, 23), end=date(2026, 11, 29), plans_days=(date(2026, 11, 28),))
     assert "Tasks off for your plans: 1" in render_week(facts)
+
+
+def test_the_paused_day_is_promised_only_while_it_can_be_kept(tmp_path) -> None:
+    """Live, 2026-12-21: "today counts as a paused day (your streak stays)" was said after two check-ins had been missed that day."""
+    from obedience.service import PAUSED_DAY, SPOILED_DAY
+    w = World(tmp_path)
+    w.tasks.tick(MORNING)
+    w.start()
+    assert "unless something else is missed today" in w.tasks.plans_offer(U, w.due()).text
+    w.tasks.day_spoiled = lambda day: True
+    offer = w.tasks.plans_offer(U, w.due()).text
+    reply = w.tasks.press(user_id=U, row_id=w.row()["id"], action="plans", now=w.due() + timedelta(minutes=3))
+    for text in (offer, reply):
+        assert SPOILED_DAY in text and PAUSED_DAY not in text
+    assert w.row()["outcome"] == "plans"                                       # the task itself still costs nothing
+
+
+def test_every_promise_has_its_spoiled_wording(tmp_path) -> None:
+    from obedience.service import PAUSED_DAY, PLANS_DONE_TRAINING, SPOILED_DAY
+    w = World(tmp_path)
+    w.tasks.day_spoiled = lambda day: True
+    for text in (PLANS_DONE, PLANS_DONE_TRAINING, f"I move it: no consequence, {PAUSED_DAY}."):
+        said = w.tasks._honest_day(text, MORNING)
+        assert SPOILED_DAY in said and "your streak stays" not in said and "o consequence" not in said
+
+    def broken(day):
+        raise RuntimeError("unreadable")
+    w.tasks.day_spoiled = broken
+    assert w.tasks._honest_day(PLANS_DONE, MORNING) == PLANS_DONE
+
+
+def test_the_wiring_asks_the_daily_evaluation() -> None:
+    from system.daily_evaluation import DailyEvaluationTask
+    from system.plans_wiring import wire_plans
+    daily = DailyEvaluationTask.__new__(DailyEvaluationTask)
+    obedience = SimpleNamespace(user_id=U)
+    wire_plans(obedience, None, SimpleNamespace(), daily)
+    for ok, spoiled in ((1, False), (0, True)):
+        daily._facts = lambda day, ok=ok: SimpleNamespace(violations=0, goals_assigned=0, goals_met=0, check_ins_due=1, check_ins_ok=ok)
+        assert obedience.day_spoiled(date(2026, 11, 28)) is spoiled

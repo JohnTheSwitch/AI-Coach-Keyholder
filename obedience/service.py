@@ -65,11 +65,15 @@ HEALTH_AFTERWARDS = True
 # Owner, 2026-11-29 11:18: not on the task card ("It leads me to use it"): offered only when he mentions plans himself.
 PLANS_LABEL = "I have plans (date, friends)"
 PLANS_CARRY_DAYS = 7
-PLANS_DONE = ("Enjoy it. No consequence: the task comes off, today counts as a paused day (your streak stays, no token), and the task comes "
-              "back on another day.")
+# Live, 2026-12-21: "today counts as a paused day (your streak stays)" was promised after two check-ins of that day had been missed, and the
+# day was not clean at midnight. The promise names its condition, and a day already spoiled gets SPOILED_DAY instead (`day_spoiled`).
+PAUSED_DAY = "today counts as a paused day (your streak stays, no token) unless something else is missed today"
+SPOILED_DAY = ("today still won't be a clean day, because something else already went wrong (a missed check-in, for example), so your streak "
+               "doesn't stay")
+PLANS_DONE = f"Enjoy it. No consequence: the task comes off, {PAUSED_DAY}, and the task comes back on another day."
 # D114 (owner, 2026-12-05, "Plans move it"): a full training session is not dropped for plans; it moves (training.service, make-ups).
-PLANS_DONE_TRAINING = ("Enjoy it. No consequence: today counts as a paused day (your streak stays, no token), and the workout moves to your "
-                       "next free day. It keeps moving until it's done, for up to a week.")
+PLANS_DONE_TRAINING = (f"Enjoy it. No consequence: {PAUSED_DAY}, and the workout moves to your next free day. It keeps moving until it's "
+                       "done, for up to a week.")
 # Owner, 2026-12-06 ("when I move a training because of plans, I want it to remind me the last day I can do it before I would get a not clean
 # day and that works for other things making that day not clean as well"; chose "Bot picks the day, names it"): whatever moves says the day it
 # lands on, and that day brings one reminder MOVED_REMIND_BEFORE its deadline.
@@ -1161,9 +1165,24 @@ class ObedienceTasks:
         if row["deadline"]:
             lead += f"You have until {self._ports.local_clock(_parse_iso(row['deadline']))}. "
         return OutgoingMessage(
-            text=(f"{lead}If today really leaves no room for it, I move it: no consequence, today counts as a paused day (your streak stays, no token). "
-                  f"{moved_line(self._landing(row))}"),
+            text=self._honest_day(f"{lead}If today really leaves no room for it, I move it: no consequence, {PAUSED_DAY}. "
+                                  f"{moved_line(self._landing(row))}", now),
             actions=(ActionSpec(action_id=f"obedience:move:{row['id']}", label="Move it"),))
+
+    day_spoiled: Callable[[date], bool] | None = None      # (local day) -> it can no longer be clean (system/plans_wiring.py)
+
+    def _honest_day(self, text: str, now: datetime) -> str:
+        """The paused-day promise only while today can still keep it. Unreadable: the conditional promise stays."""
+        try:
+            spoiled = self.day_spoiled is not None and self.day_spoiled(self._ports.today(now))
+        except Exception:
+            logger.exception("Whether today can still be a paused day could not be read.")
+            spoiled = False
+        if not spoiled:
+            return text
+        return (text.replace(f"No consequence: the task comes off, {PAUSED_DAY}", f"The task itself costs nothing and comes off, but {SPOILED_DAY}")
+                .replace(f"No consequence: {PAUSED_DAY}", f"The workout itself costs nothing, but {SPOILED_DAY}")
+                .replace(f"no consequence, {PAUSED_DAY}", f"that itself costs nothing, but {SPOILED_DAY}"))
 
     def _ratchet_extra(self) -> bool:
         try:
@@ -2379,10 +2398,10 @@ class ObedienceTasks:
         decision("obedience", "A task came off for the wearer's plans; no consequence.", task=row["catalog_key"])
         full_training = row["catalog_key"].startswith("training:") and not row["catalog_key"].startswith("training:short:")
         if full_training:
-            return f"{PLANS_DONE_TRAINING} {moved_line(self._landing(row))}"
+            return self._honest_day(f"{PLANS_DONE_TRAINING} {moved_line(self._landing(row))}", now)
         if row["catalog_key"] in (ASK_KEY, "") or row["catalog_key"].startswith(("workout_", "board:")):
-            return PLANS_DONE
-        return f"{PLANS_DONE} {moved_line(None, erotic=True)}"
+            return self._honest_day(PLANS_DONE, now)
+        return self._honest_day(f"{PLANS_DONE} {moved_line(None, erotic=True)}", now)
 
     def _skip_optional(self, row: dict, now: datetime) -> str:
         """D137: Skip on the optional task, only before he took it (answered whether he is alone)."""
@@ -2510,8 +2529,8 @@ class ObedienceTasks:
             return None
         what = "Today's task isn't out yet" if row["status"] != "assigned" else "Today's task is still open"
         return OutgoingMessage(
-            text=(f"Sounds good, enjoy it. {what}. If your plans leave no time for it, press **{PLANS_LABEL}**: no consequence, your streak stays, "
-                  "and the task comes back on another day."),
+            text=self._honest_day(f"Sounds good, enjoy it. {what}. If your plans leave no time for it, press **{PLANS_LABEL}**: no consequence, "
+                                  f"{PAUSED_DAY}, and the task comes back on another day.", now),
             actions=(ActionSpec(action_id=f"obedience:plans:{row['id']}", label=PLANS_LABEL),))
 
     def correct_to_plans(self, local_date: str, *, reason: str, now: datetime) -> bool:

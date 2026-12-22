@@ -971,6 +971,29 @@ def run_check_in_excuse(args, *, out, now, sources=None) -> int:
     return 0
 
 
+def run_day_paused(args, *, out, now, sources=None) -> int:
+    """D268 (owner, 2026-12-22: "honour what the bot told me"): the newest evaluated day becomes a paused day (streaks back, no progress)."""
+    from datetime import date
+    if not args.reason or not args.yes:
+        print("Refused: give a --reason and --yes.", file=out)
+        return 3
+    try:
+        day = date.fromisoformat(args.date)
+    except ValueError:
+        print("Refused: --date is YYYY-MM-DD.", file=out)
+        return 3
+    found = _wearer_db(args, out, sources)
+    if found is None:
+        return 3
+    db, user, label = found
+    from system.daily_evaluation import correct_days_as_paused
+    if not correct_days_as_paused(db, user, [day], reason=args.reason, now=now(), tell=args.tell):
+        print("Nothing changed: only the newest evaluated day, not paused yet and without a token earned, can be corrected.", file=out)
+        return 3
+    print(f"{label}: {day} is a paused day now ({args.reason}). Lines it had added come off in the next cycle.", file=out)
+    return 0
+
+
 def run_check_in_time(args, *, out, now, sources=None) -> int:
     """D218 (owner, 2026-12-17: "give him 3 hours"): another wearer's own time to answer a check-in. Applies from the bot's next start."""
     if not args.yes or getattr(args, "tenant", None) in (None, "tenant_0"):
@@ -1759,6 +1782,13 @@ def main(argv: list[str], *, out: TextIO | None = None,
     ce.add_argument("--reason")
     ce.add_argument("--yes", action="store_true", help="confirm")
     ce.add_argument("--tenant", help="another wearer's tenant id, as `tamper-review` lists it (default: your own, tenant_0)")
+    dp = sub.add_parser("day-paused", help="D268, LIVE, owner only: the newest evaluated day becomes a paused day (streaks back, no progress).")
+    dp.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
+    dp.add_argument("--date", required=True, help="the local day, YYYY-MM-DD")
+    dp.add_argument("--reason")
+    dp.add_argument("--tell", help="a notice to the wearer (default: none)")
+    dp.add_argument("--yes", action="store_true", help="confirm")
+    dp.add_argument("--tenant", help="another wearer's tenant id, as `tamper-review` lists it (default: your own, tenant_0)")
     cw = sub.add_parser("check-in-window", help="D187, LIVE, owner only: a wearer's own check-in hours (their local time).")
     cw.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
     cw.add_argument("--from", dest="starts", help="HH:MM")
@@ -2048,6 +2078,8 @@ def main(argv: list[str], *, out: TextIO | None = None,
         return run_tamper_review(args, out=out, now=now)
     if args.command == "check-in-excuse":
         return run_check_in_excuse(args, out=out, now=now)
+    if args.command == "day-paused":
+        return run_day_paused(args, out=out, now=now)
     if args.command == "check-in-window":
         return run_check_in_window(args, out=out, now=now)
     if args.command == "release-test-override":

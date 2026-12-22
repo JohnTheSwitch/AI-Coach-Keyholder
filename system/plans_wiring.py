@@ -29,6 +29,7 @@ def wire_plans(obedience, core, application_service, daily, weekly_review=None) 
     application_service.alone_answer = lambda user_id, text, now, o=obedience: o.alone_answer(user_id, text, now)    # D216
     if daily is not None:
         daily.plans_on = lambda day, c=core, u=user: bool(get_plans_days(c, u, day.isoformat(), day.isoformat()))
+        obedience.day_spoiled = lambda day, d=daily: d.is_spoiled(day)      # D268: no paused-day promise the evening cannot keep
     if weekly_review is not None:
         wire_weekly(weekly_review, core, user)
 

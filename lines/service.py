@@ -36,7 +36,7 @@ from infrastructure.outbox import DomainEvent, write_event
 from infrastructure.time_format import iso as _iso
 from infrastructure.time_format import parse_iso as _parse_iso
 from application.models import ActionSpec
-from notifications.queue import enqueue_in_transaction, get_waiting_keys
+from notifications.queue import enqueue_in_transaction, get_waiting_keys, withdraw_in_transaction
 
 from infrastructure.pass_errors import log_fallback, log_pass_failure
 
@@ -192,7 +192,23 @@ class LineService:
             "respect.repeated": lambda tx, event: self._assign(tx, event, LINES_WARNING),       # D186 (protocol/respect.py)
             "incident.withdrawn": self._withdraw,
             "daily_evaluation.completed": self._grow,                                            # D221
+            "daily_evaluation.corrected": self._ungrow,                                          # D268
         }
+
+    def _ungrow(self, tx: Transaction, event) -> None:
+        """D268: a day corrected to a paused day never grew any lines, so what it added comes off again: only from an assignment still open as
+        plain lines and not on Chaster (the task there names its count), and never below what is written."""
+        for day in (event.payload or {}).get("days") or ():
+            for g in tx.fetch_all("SELECT g.line_assignment_id AS id, g.added, a.required, a.done FROM line_growth g JOIN line_assignments a ON a.id = "
+                                  "g.line_assignment_id WHERE g.user_id = ? AND g.local_date = ? AND a.status = 'open' AND a.mode IS NULL AND a.task_id IS NULL",
+                                  (self.user_id, day["local_date"])):
+                if int(g["required"]) - int(g["added"]) <= int(g["done"]):
+                    continue
+                tx.execute("UPDATE line_assignments SET required = required - ?, grown = MAX(0, COALESCE(grown, 0) - ?) WHERE id = ?",
+                           (g["added"], g["added"], g["id"]))
+                tx.execute("DELETE FROM line_growth WHERE user_id = ? AND local_date = ? AND line_assignment_id = ?", (self.user_id, day["local_date"], g["id"]))
+                withdraw_in_transaction(tx, f"lines:grown:{day['local_date']}")
+                decision("lines", "Lines a day had added came off: it was corrected to a paused day.", line_assignment_id=g["id"], local_date=day["local_date"])
 
     def _grow(self, tx: Transaction, event) -> None:
         """D221: after an evaluated day with no line written (typed, a sheet photo sent, a sheet verified), while lines he was told about
