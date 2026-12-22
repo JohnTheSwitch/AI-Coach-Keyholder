@@ -117,6 +117,8 @@ _ALONE_WORDS = re.compile(
 # say that". A message about the task (not about finishing one) gets the open question again, in code.
 _ABOUT_TASK = re.compile(r"\b(?:tasks?|aufgaben?|[uú]kol\w*)\b", re.IGNORECASE)
 _ASKS_TASK = re.compile(r"\b(?:ready|where|when|what|which|said|told|waiting|wait for|get my|have my|bereit|wo|wann|welche|was|kde|kdy|jak[yý])\b", re.IGNORECASE)
+_TASK_FINISHED = re.compile(r"\b(?:i'?m|i am|i have|i've|i)\s+(?:\w+\s+)?(?:done|finished|completed|did)\b|\b(?:task|tasks)\s+(?:is |are )?(?:done|finished|completed)\b|"
+                            r"\b(?:fertig|erledigt|hotov[oýá]?|splnil\w*)\b", re.IGNORECASE)
 _OTHER_MATTER = re.compile(r"\b(?:done|finished|completed|fertig|erledigt|hotov\w*|splnil\w*|can'?t|cannot|skip|won'?t|not going to|no time|busy|late|later|move|"
                            r"sick|ill|unwell|tired|hurt\w*|pain\w*|sore|injur\w*|bleed\w*|numb\w*|yesterday\w*|tomorrow\w*|if i)\b", re.IGNORECASE)
 
@@ -126,6 +128,13 @@ def asks_about_task(text: str) -> bool:
     text = (text or "").replace("\u2019", "'")
     return (len(text) <= 160 and _ABOUT_TASK.search(text) is not None and _ASKS_TASK.search(text) is not None
             and _OTHER_MATTER.search(text) is None and not is_plans_mention(text))
+
+
+def reports_task_done(text: str) -> bool:
+    """A short plain "I am done with the task" (D269: caught up hours later, code's own verdict on the task answers it)."""
+    text = text or ""
+    return (len(text) <= 160 and "?" not in text and _ABOUT_TASK.search(text) is not None and _TASK_FINISHED.search(text) is not None
+            and re.search(r"\b(?:not|can'?t|cannot|won'?t|didn'?t|never|hurt\w*|pain\w*|sick|ill)\b", text.replace("\u2019", "'"), re.IGNORECASE) is None)
 
 
 def alone_in_words(text: str) -> str | None:

@@ -385,6 +385,12 @@ class ApplicationService:
             now = clock()
             if now - incoming.received_at < LATE_AFTER or not late_in_quiet(now):
                 return reply
+            from obedience.service import reports_task_done
+            if reply.from_model and reports_task_done(incoming.text):
+                # Live, 2026-12-22: "I am done with the Task" from the evening got "I don't see a photo yet" in the morning, after "Your task was
+                # verified." The verdict on the task answers it.
+                decision("conversation", "A caught-up report of a finished task gets no late reply; the task's own result answers it.")
+                return OutgoingMessage(text="", held=True)
             key = f"conversation:morning:{user.id}:{incoming.external_message_id or incoming.received_at.isoformat()}"
             _apply_transition(self._core, write=lambda tx, _s: _enqueue(tx, user_id=user.id, kind="settings", dedupe_key=key, text=reply.text,
                                                                          embed=reply.embed, actions=reply.actions, now=now))
@@ -400,7 +406,7 @@ class ApplicationService:
         the working memory. Never raises."""
         from application.reply_guard import reveals_internals
         from conversation_engine.structured_output import hints_at_release
-        from conversation_engine.voice import NOTICE_NOTE, QUESTION_NOTE, keeps_the_facts, keeps_the_question
+        from conversation_engine.voice import NOTICE_NOTE, QUESTION_NOTE, adds_a_remark, keeps_the_facts, keeps_the_question
         if self._conversation_engine is None or not isinstance(text, str) or not text.strip():
             return None
         try:
@@ -419,7 +425,7 @@ class ApplicationService:
         if (not said or said == render_fallback(FallbackReason.GENERATION_UNAVAILABLE).text or reveals_internals(said)
                 or (hints_at_release(said) and not hints_at_release(text))):
             return None
-        if not (keeps_the_question(text, said) if question else keeps_the_facts(text, said)):
+        if not (keeps_the_question(text, said) if question else keeps_the_facts(text, said) and not adds_a_remark(text, said)):
             decision("voice", "Her words did not keep the facts; the original goes.", question=question)
             return None
         return said

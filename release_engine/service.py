@@ -17,6 +17,7 @@ model, Discord command or conversation path (AST-guarded).
 
 from __future__ import annotations
 
+import logging
 import os
 import uuid
 from dataclasses import dataclass
@@ -33,7 +34,9 @@ from infrastructure.time_format import iso as _iso
 from infrastructure.time_format import parse_iso as _parse_iso
 from release_engine.ledger import LedgerEntryType, balance, insert_entry, reverse_entry
 from release_engine.scheduler import plan_target, validate_offsets
-from schedule_windows.windows import WindowConfig, WindowKind, classify
+from schedule_windows.windows import WindowConfig, WindowKind, classify, is_non_working_day
+
+logger = logging.getLogger("ai_coach_keyholder.release_engine")
 
 __all__ = ["ReleaseEngine", "ReleaseGates", "CommitStatus", "CommitOutcome", "ProviderState", "TOKEN_COST", "OWNER_TEST_VALIDITY", "adjust_tokens_by_claude", "CLAUDE_ADJUST_REASON"]
 
@@ -159,7 +162,7 @@ class ReleaseEngine:
             if self._open_authorization(tx, user_id):
                 return False
             seed = self._seed_factory()
-            target = plan_target(now, seed, self._cfg, self._lo, self._hi)
+            target = plan_target(now, seed, self._cfg, self._lo, self._hi, self._until())
             if target is None:
                 return False
             plan_id = str(uuid.uuid4())
@@ -190,7 +193,7 @@ class ReleaseEngine:
             if (self._cfg.local(_parse_iso(plan["requirement_met_at"])).date() != today
                     or self._cfg.local(_parse_iso(plan["target_at"])).date() <= today):
                 return False
-            target = plan_target(now, bytes(plan["seed"]), self._cfg, self._lo, self._hi)
+            target = plan_target(now, bytes(plan["seed"]), self._cfg, self._lo, self._hi, self._until())
             if target is None or self._cfg.local(target).date() != today:
                 return False
             tx.execute("UPDATE release_plans SET target_at = ?, updated_at = ? WHERE id = ?", (_iso(target), _iso(now), plan["id"]))
@@ -202,6 +205,44 @@ class ReleaseEngine:
         done = apply_transition(self._core, write=write)
         if done:
             release_decision("Release moved to later today (owner, 2026-11-17: same-day rule).", new_planned_unfreeze_at=_iso(moved[-1]))
+        return done
+
+    until: Callable[[], object] | None = None      # D269: () -> the end of the wearer's own hours on a workday, or None (system/composition.py)
+
+    def _until(self):
+        try:
+            return self.until() if self.until is not None else None
+        except Exception:
+            logger.exception("The wearer's own hours could not be read; the usual release hours apply.")
+            return None
+
+    def into_own_hours(self, *, user_id: str, now: datetime) -> bool:
+        """D269: a planned workday release whose secret target lies after the wearer's own hours is drawn again inside them, never later than it
+        was. True when it moved. Reveals nothing."""
+        until = self._until()
+        if until is None:
+            return False
+
+        def write(tx: Transaction, _s: object) -> bool:
+            plan = tx.fetch_one("SELECT * FROM release_plans WHERE user_id = ? AND status = 'planned'", (user_id,))
+            if plan is None:
+                return False
+            old = _parse_iso(plan["target_at"])
+            at = self._cfg.local(old)
+            if now >= old or is_non_working_day(self._cfg, at.date()) or at.time().replace(tzinfo=None) < until:
+                return False
+            target = plan_target(now, bytes(plan["seed"]), self._cfg, self._lo, self._hi, until)
+            if target is None or target >= old:
+                return False
+            tx.execute("UPDATE release_plans SET target_at = ?, updated_at = ? WHERE id = ?", (_iso(target), _iso(now), plan["id"]))
+            moved.append(target)
+            self._emit(tx, "release_plan.retargeted", {"plan_id": plan["id"]}, now)
+            return True
+
+        moved: list[datetime] = []
+        done = apply_transition(self._core, write=write)
+        if done:
+            release_decision("Release moved into the wearer's own hours, while the bot runs.", new_planned_unfreeze_at=_iso(moved[-1]))
         return done
 
     def cancel_plan(self, *, user_id: str, reason: str, now: datetime) -> bool:
@@ -292,7 +333,7 @@ class ReleaseEngine:
             if not gates.lock_barrier_confirmed:
                 return CommitOutcome(status=CommitStatus.GATE_NOT_MET, reason="lock_state_not_confirmed")
             if classify(self._cfg, now) is not WindowKind.DISCRETIONARY:
-                new_target = plan_target(now, bytes(plan["seed"]), self._cfg, self._lo, self._hi)
+                new_target = plan_target(now, bytes(plan["seed"]), self._cfg, self._lo, self._hi, self._until())
                 if new_target is None:
                     return CommitOutcome(status=CommitStatus.GATE_NOT_MET, reason="no_valid_window")
                 tx.execute("UPDATE release_plans SET target_at = ?, updated_at = ? WHERE id = ?",

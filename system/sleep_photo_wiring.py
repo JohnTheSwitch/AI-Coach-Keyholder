@@ -16,6 +16,9 @@ __all__ = ["SLEEP_PHOTO_MODEL", "ollama_reader"]
 # Owner, 2026-12-03 ("Yes" to reading it "with the image model you already have"): installed since 2026-10.
 SLEEP_PHOTO_MODEL = "qwen3-vl:8b-instruct"
 READ_TIMEOUT_SECONDS = 180
+# Live, 2026-12-22: without it Ollama loaded this model at its full 262144-token context (36 GB), the PC ran out of memory and the bot stood still.
+# A phone screenshot is about 2,000 to 4,000 tokens.
+READ_NUM_CTX = 8192
 
 
 def ollama_reader(host: str, model: str, *, prompt: str = READ_PROMPT, schema: dict = READ_SCHEMA) -> Callable[[bytes], str]:
@@ -25,7 +28,7 @@ def ollama_reader(host: str, model: str, *, prompt: str = READ_PROMPT, schema: d
             raise RuntimeError("gaming mode: the model is off")           # D248: the reader's own "couldn't read it" applies
         body = {
             "model": model, "stream": False, "think": False, "keep_alive": "2m", "format": schema,
-            "options": {"temperature": 0, "seed": 42},
+            "options": {"temperature": 0, "seed": 42, "num_ctx": READ_NUM_CTX},
             "messages": [{"role": "user", "content": prompt, "images": [base64.b64encode(image).decode("ascii")]}],
         }
         response = requests.post(f"{host.rstrip('/')}/api/chat", json=body, timeout=(10, READ_TIMEOUT_SECONDS), allow_redirects=False)

@@ -54,6 +54,7 @@ LOADING_READ_TIMEOUT_SECONDS = 120.0
 SLOW_PROMPT_TOKENS_PER_SECOND = 300.0
 SLOW_PROMPT_MIN_TOKENS = 1000
 SLOW_FOR_SECONDS = 20 * 60
+SLOW_AGAIN_SECONDS = 60 * 60
 # D248 (owner, 2026-12-20: gaming mode): while this says so, no request reaches Ollama, so the model is never loaded; the call fails like an
 # unreachable model and the callers' own fallbacks apply (a conversation reply waits in the answer-later queue). Set once by the wiring.
 _MODEL_PAUSED: list = []
@@ -169,6 +170,7 @@ class OllamaConversationModel:
         self._fallback = fallback_model if fallback_model and fallback_model != model_name else None
         self._slow_until: float | None = None                         # monotonic; until then the fallback model answers
         self._loaded: str | None = None                               # the model that answered last
+        self._slow_at: float | None = None                            # monotonic; the last time the main model was slow
 
     def check_ready(self) -> ModelReadiness:
         """Read-only, for diagnostics and a startup warning: is Ollama up, and does it have this model? Never raises."""
@@ -273,9 +275,25 @@ class OllamaConversationModel:
     def _slow(self, why: str) -> None:
         if getattr(self, "_fallback", None) is None:
             return
+        # Measured 2026-12-22: a load right after other programs had taken the graphics memory read 58 to 270 tokens/s, and the same model loaded
+        # again read 1,800 to 2,900. So the first time it is only loaded afresh; slow again within SLOW_AGAIN_SECONDS, the fallback takes over.
+        last, self._slow_at = getattr(self, "_slow_at", None), time.monotonic()
+        if last is None or self._slow_at - last > SLOW_AGAIN_SECONDS:
+            logger.warning("%s is slow (%s); it is loaded again.", self._model_name, why)
+            self._unload()
+            return
         if self._current() == self._model_name:
             logger.warning("%s is slow (%s); %s answers for the next %d minutes.", self._model_name, why, self._fallback, SLOW_FOR_SECONDS // 60)
         self._slow_until = time.monotonic() + SLOW_FOR_SECONDS
+
+    def _unload(self) -> None:
+        """Best effort: the next request loads the main model again."""
+        self._answered_at = None
+        try:
+            requests.post(f"{self._host}/api/chat", json={"model": self._model_name, "messages": [], "stream": False, "keep_alive": 0},
+                          timeout=(self._connect_timeout, 10), allow_redirects=False).close()
+        except requests.RequestException as exc:
+            logger.info("The slow model could not be unloaded (%s).", type(exc).__name__)
 
     def _check_speed(self, model: str, payload: object) -> None:
         if model != self._model_name or not isinstance(payload, dict):

@@ -383,6 +383,13 @@ def build_rules_and_execution(
         except ValueError as exc:
             out.notes.append(f"NOT active: invalid scheduling configuration ({exc}).")
             want_release = want_check_ins = False
+    release_cfg, own_ends = window_cfg, None
+    if window_cfg is not None and wearer_id:
+        # D269: a wearer's own hours (while the bot runs) are also when a workday release may open; the engine and the execution plane agree.
+        from dataclasses import replace
+        from supervision.check_in_window import OwnHoursEnds
+        own_ends = OwnHoursEnds(config.db_path, wearer_id, window_cfg.work_ends, usual_end=window_cfg.work_end)
+        release_cfg = replace(window_cfg, work_ends=own_ends)
 
     if getattr(config, "enable_supervision", False):
         # Owner, 2026-11-13: derived from short-term Trust; the check-in domain looks back one week, any other two.
@@ -529,7 +536,7 @@ def build_rules_and_execution(
                 transport=transport, get_latest_observation=get_obs, refresh_observation=refresh_obs,
                 get_granted_scopes=granted_scopes,
                 allow_barrier_actions=want_release,
-                window_check=(lambda now: classify(window_cfg, now) is WindowKind.DISCRETIONARY) if window_cfg else None,
+                window_check=(lambda now: classify(release_cfg, now) is WindowKind.DISCRETIONARY) if window_cfg else None,
             )
             out.notes.append("Chaster execution plane active (" + ("barrier release and re-freeze" if want_release else "nothing to execute without the release engine")
                              + "; never time, never unlock; subject to the runtime halt).")
@@ -551,7 +558,7 @@ def build_rules_and_execution(
 
             try:
                 engine = ReleaseEngine(
-                    config.db_path, core=core, window_config=window_cfg,
+                    config.db_path, core=core, window_config=release_cfg,
                     min_offset_minutes=config.unlock_window_min_offset_minutes,
                     max_offset_minutes=config.unlock_window_max_offset_minutes,
                     max_hold_hours=config.max_barrier_hold_hours,
@@ -559,6 +566,8 @@ def build_rules_and_execution(
             except ValueError as exc:
                 out.notes.append(f"ENABLE_RELEASE_ENGINE is true but the release engine is NOT active: {exc}.")
             else:
+                if own_ends is not None:
+                    engine.until = own_ends.until
                 penalties = PenaltyEngine(config.db_path, core=core)      # read-only use (window state)
                 supervision = out.supervision
                 out.release_engine = engine

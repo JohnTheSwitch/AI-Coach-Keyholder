@@ -29,6 +29,7 @@ def _model(answers):
             raise answer
         return answer
     m._post_chat_once = once
+    m._unload = lambda: used.append("reload")
     return m, used
 
 
@@ -38,19 +39,36 @@ SLOW = {"message": {"content": "hi"}, "prompt_eval_count": 4000, "prompt_eval_du
 
 
 def test_a_timeout_is_asked_again_of_the_small_model_and_it_stays() -> None:
-    m, used = _model([LLMGenerationError("ollama_timeout"), FAST, FAST])
-    assert m._post_chat(request=REQ, tools=()) is FAST
+    m, used = _model([LLMGenerationError("ollama_timeout"), FAST, LLMGenerationError("ollama_timeout"), FAST, FAST])
+    assert m._post_chat(request=REQ, tools=()) is FAST                  # the first time the big one is only loaded again
     m._post_chat(request=REQ, tools=())
-    assert used == ["big", "small", "small"]
+    m._post_chat(request=REQ, tools=())
+    assert used == ["big", "reload", "small", "big", "small", "small"]
 
 
 def test_a_slow_prompt_read_hands_over_and_it_comes_back_later(monkeypatch) -> None:
-    m, used = _model([SLOW, FAST, FAST])
-    m._post_chat(request=REQ, tools=())
-    m._post_chat(request=REQ, tools=())
+    m, used = _model([SLOW, SLOW, FAST, FAST])
+    for _ in range(3):
+        m._post_chat(request=REQ, tools=())
     m._slow_until = 0.0                                          # the 20 minutes are over
     m._post_chat(request=REQ, tools=())
-    assert used == ["big", "small", "big"]
+    assert used == ["big", "reload", "big", "small", "big"]
+
+
+def test_a_reload_that_helps_never_hands_over() -> None:
+    """Measured 2026-12-22: 99 tokens/s on the first load, 2,546 after a reload."""
+    m, used = _model([SLOW, FAST, FAST])
+    for _ in range(3):
+        m._post_chat(request=REQ, tools=())
+    assert used == ["big", "reload", "big", "big"]
+
+
+def test_the_reload_asks_ollama_to_let_the_model_go(monkeypatch) -> None:
+    m = OllamaConversationModel(host="http://x", model_name="big", fallback_model="small")
+    sent = []
+    monkeypatch.setattr(ollama_adapter.requests, "post", lambda url, json, **kw: sent.append(json) or SimpleNamespace(close=lambda: None))
+    m._slow("test")
+    assert sent[0]["model"] == "big" and sent[0]["keep_alive"] == 0 and m._current() == "big" and not m._probably_loaded()
 
 
 def test_a_fast_big_model_keeps_answering() -> None:

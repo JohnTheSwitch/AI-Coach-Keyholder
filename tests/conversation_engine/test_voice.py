@@ -65,3 +65,12 @@ def test_the_dispatcher_sends_her_words_for_routine_notices_only(tmp_path) -> No
     queue.enqueue(user_id="u", kind="lines", dedupe_key="c", text=NOTICE, now=now, immediate=True)
     asyncio.run(dispatcher.run_once(now))
     assert sent[-1] == ("lines", NOTICE)                                             # a failure sends the original
+
+
+def test_a_warning_gets_no_invented_remark() -> None:
+    """Live, 2026-12-22: "I hope you're being careful with what you're asking for" was added to a Warning notice."""
+    from conversation_engine.voice import adds_a_remark
+    notice = "A confirmed rule problem was recorded as a Warning. No Penalty Window started and your lock is unchanged."
+    assert adds_a_remark(notice, notice[:-1] + ", darling. Mm, I hope you're being careful with what you're asking for.")
+    assert not adds_a_remark(notice, "A confirmed rule problem was recorded as a Warning, darling. No Penalty Window started and your lock is unchanged.")
+    assert not adds_a_remark("Your task was verified. Good.", "Your task was verified. Such lovely obedience today.")

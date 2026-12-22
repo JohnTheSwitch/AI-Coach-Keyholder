@@ -53,29 +53,39 @@ def draw_offset_minutes(seed: bytes, local_date: date, min_offset: int, max_offs
 
 
 def plan_target(
-    now: datetime, seed: bytes, cfg: WindowConfig, min_offset: int, max_offset: int,
+    now: datetime, seed: bytes, cfg: WindowConfig, min_offset: int, max_offset: int, until: time | None = None,
 ) -> datetime | None:
     """The first valid target strictly after `now + MIN_LEAD`, searching today and the
-    following days. None only if nothing valid exists within the search horizon."""
+    following days. None only if nothing valid exists within the search horizon. `until` (D269): on a workday the target falls before it, so
+    the draw is narrowed to the time between the end of work and `until`."""
     validate_offsets(cfg, min_offset, max_offset)
     today = cfg.local(now).date()
     for i in range(_MAX_SEARCH_DAYS):
         d = today + timedelta(days=i)
-        base = cfg.weekend_release_start if is_non_working_day(cfg, d) else cfg.end_of_work(d)   # owner, 2026-11-25: per-day ends
-        target = cfg.to_utc(d, base) + timedelta(minutes=draw_offset_minutes(seed, d, min_offset, max_offset))
+        free = is_non_working_day(cfg, d)
+        base = cfg.weekend_release_start if free else cfg.end_of_work(d)   # owner, 2026-11-25: per-day ends
+        lo, hi, last = min_offset, max_offset, None
+        if until is not None and not free and (room := _minutes(until) - _minutes(base) - 1) > 0:
+            hi, last = min(hi, room), until
+            lo = min(lo, hi)
+        target = cfg.to_utc(d, base) + timedelta(minutes=draw_offset_minutes(seed, d, lo, hi))
         if target <= now + MIN_LEAD or classify(cfg, target) is not WindowKind.DISCRETIONARY:
-            if i == 0 and (again := _later_today(now, seed, cfg, d)) is not None:
+            if i == 0 and (again := _later_today(now, seed, cfg, d, last)) is not None:
                 return again
             continue
         return target
     return None
 
 
-def _later_today(now: datetime, seed: bytes, cfg: WindowConfig, d: date) -> datetime | None:
+def _minutes(t: time) -> int:
+    return t.hour * 60 + t.minute
+
+
+def _later_today(now: datetime, seed: bytes, cfg: WindowConfig, d: date, until: time | None = None) -> datetime | None:
     """Owner, 2026-11-17: when today's own moment has passed (or is not free time), a new secret moment later TODAY, drawn the same way
     (HMAC of the seed and the date) from the free-time moments left today in 5-minute steps; None when no free time is left today."""
     start = cfg.to_utc(d, time(0, 0))
-    end = cfg.to_utc(d + timedelta(days=1), time(0, 0))
+    end = cfg.to_utc(d + timedelta(days=1), time(0, 0)) if until is None else cfg.to_utc(d, until)
     at = max(start, now + MIN_LEAD)
     at = at.replace(second=0, microsecond=0) + timedelta(minutes=(5 - at.minute % 5) % 5 or 5)
     moments = []

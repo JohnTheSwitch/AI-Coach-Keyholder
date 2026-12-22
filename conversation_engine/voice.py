@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 
-__all__ = ["NOTICE_NOTE", "QUESTION_NOTE", "VOICED_KINDS", "fits_notice", "keeps_the_facts", "keeps_the_question", "voiceable", "MAX_VOICED"]
+__all__ = ["NOTICE_NOTE", "QUESTION_NOTE", "VOICED_KINDS", "adds_a_remark", "fits_notice", "keeps_the_facts", "keeps_the_question", "voiceable", "MAX_VOICED"]
 
 # Routine notices to the wearer. Not: consent and set-up texts, plans and lists, the owner's own admin notices, Claude's notes, quotes of what they wrote.
 VOICED_KINDS = frozenset({
@@ -73,6 +73,18 @@ def keeps_the_facts(original: str, said: str | None) -> bool:
     if len(_NEGATION.findall(said)) != len(_NEGATION.findall(original)):
         return False
     return _kept_words(original, said) >= KEPT_WORDS
+
+
+_SERIOUS = re.compile(r"\b(?:warning|penalty window|supervision mode|incident|rule problem)\b", re.IGNORECASE)
+
+
+def adds_a_remark(original: str, said: str) -> bool:
+    """Live, 2026-12-22: a Warning notice went out with "I hope you're being careful with what you're asking for" added. In a notice of a
+    consequence, every sentence must say something the original says; elsewhere a tease may be added."""
+    if _SERIOUS.search(original) is None:
+        return False
+    known = _stems(original)
+    return any(len(words := _stems(s)) >= 2 and not words & known for s in re.split(r"(?<=[.!?])\s+", said))
 
 
 def _stems(text: str) -> set[str]:
