@@ -48,3 +48,22 @@ def test_the_message_service_is_wired_to_it() -> None:
     service = SimpleNamespace()
     wire_plans(obedience, None, service, None)
     assert service.alone_answer(U, "I'm alone", MORNING) == "answered: I'm alone"
+
+
+def test_asking_about_the_task_shows_the_open_question_again(tmp_path) -> None:
+    """Live, 2026-12-21: "You said the task is ready" was answered by the model with "I didn't say that"."""
+    w = World(tmp_path)
+    w.tasks.tick(MORNING)
+    assert w.tasks.alone_answer(U, "Where is my task?", MORNING) is None            # not asked yet
+    due = w.due()
+    w.tasks.tick(due)
+    card = w.tasks.alone_answer(U, "You said that the task is ready now", due)
+    assert card.text.startswith("Yes, your task for today is ready. Are you alone right now?")
+    assert "I'm alone" in [a.label for a in card.actions] and w.row()["status"] == "asking"
+
+
+@pytest.mark.parametrize("text", ["I'm sick, what about the task?", "I can't do the task, I said so", "It hurts, when is the task over?", "I am done with the task",
+                                  "Can I skip the task when I'm tired?", "What a day"])
+def test_health_refusals_and_finished_tasks_are_left_alone(text) -> None:
+    from obedience.service import asks_about_task
+    assert not asks_about_task(text)

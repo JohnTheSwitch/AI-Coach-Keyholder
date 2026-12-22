@@ -109,6 +109,21 @@ _ALONE_WORDS = re.compile(
     r"(?:nobody|no one)(?:'s| is)\s+(?:home|here)|jsem\s+(?:te[dď]\s+)?s[aá]m[aá]?)\b", re.IGNORECASE)
 
 
+# Live, 2026-12-21: with the alone question open, a wearer wrote "You said that the tasks are ready now" and the chat model answered "I didn't
+# say that". A message about the task (not about finishing one) gets the open question again, in code.
+_ABOUT_TASK = re.compile(r"\b(?:tasks?|aufgaben?|[uú]kol\w*)\b", re.IGNORECASE)
+_ASKS_TASK = re.compile(r"\b(?:ready|where|when|what|which|said|told|waiting|wait for|get my|have my|bereit|wo|wann|welche|was|kde|kdy|jak[yý])\b", re.IGNORECASE)
+_OTHER_MATTER = re.compile(r"\b(?:done|finished|completed|fertig|erledigt|hotov\w*|splnil\w*|can'?t|cannot|skip|won'?t|not going to|no time|busy|late|later|move|"
+                           r"sick|ill|unwell|tired|hurt\w*|pain\w*|sore|injur\w*|bleed\w*|numb\w*|yesterday\w*|tomorrow\w*|if i)\b", re.IGNORECASE)
+
+
+def asks_about_task(text: str) -> bool:
+    """Only a short, plain question or remark about today's task. Health, plans, refusals and finished tasks go on as usual."""
+    text = (text or "").replace("\u2019", "'")
+    return (len(text) <= 160 and _ABOUT_TASK.search(text) is not None and _ASKS_TASK.search(text) is not None
+            and _OTHER_MATTER.search(text) is None and not is_plans_mention(text))
+
+
 def alone_in_words(text: str) -> str | None:
     """"alone", "discreet" (not alone) or None, from the wearer's own words (English or Czech)."""
     if _NOT_ALONE_WORDS.search(text or ""):
@@ -1773,7 +1788,7 @@ class ObedienceTasks:
         decision("obedience", "The wearer isn't alone now; the task is asked about again later today.", planned_at=_iso(at))
         return "Then not now, and it doesn't count against you. I'll ask again later, while you're alone."
 
-    def _ask(self, row: dict, now: datetime) -> None:
+    def _ask_card(self, row: dict, now: datetime) -> tuple[str, tuple]:
         """Owner, 2026-11-15: before the task, "Are you alone right now?". Alone = the full version, not alone = a discreet one; both mandatory."""
         text = (f"Your task for today is ready. Are you alone right now? Alone gets the full version, not alone a discreet one; both are "
                 f"mandatory. Answer when you can, even in quiet hours; unanswered at midnight counts as a missed task.")
@@ -1790,6 +1805,10 @@ class ObedienceTasks:
             actions = actions[:1] + (ActionSpec(action_id=f"obedience:busy:{row['id']}", label="Alone, but busy"),) + actions[1:]
         if row.get("slot") == OPTIONAL_SLOT and not self._ratchet_extra():
             text, actions = OPTIONAL_ASK, actions + (ActionSpec(action_id=f"obedience:skip:{row['id']}", label="Skip"),)
+        return text, actions
+
+    def _ask(self, row: dict, now: datetime) -> None:
+        text, actions = self._ask_card(row, now)
 
         def write(tx: Transaction, _s: object) -> bool:
             done = tx.execute("UPDATE obedience_tasks SET status = 'asking', asked_at = ? WHERE id = ? AND status = 'planned'",
@@ -2468,11 +2487,15 @@ class ObedienceTasks:
         if user_id != self.user_id:
             return None
         action = alone_in_words(text)
-        if action is None:
+        if action is None and not asks_about_task(text):
             return None
         row = self._row_for(self._ports.today(now))
         if row is None or row["status"] != "asking":
             return None
+        if action is None:
+            decision("obedience", "Asked about the task while the alone question is open; the question is shown again.")
+            card, actions = self._ask_card(row, now)
+            return OutgoingMessage(text=card.replace("Your task for today is ready.", "Yes, your task for today is ready.", 1), actions=actions)
         decision("obedience", "The alone question was answered in words.", action=action)
         return self.press(user_id=user_id, row_id=row["id"], action=action, now=now)
 
