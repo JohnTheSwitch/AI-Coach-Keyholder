@@ -994,6 +994,31 @@ def run_day_paused(args, *, out, now, sources=None) -> int:
     return 0
 
 
+def run_day_credit(args, *, out, now, sources=None) -> int:
+    """D283 (owner, 2026-12-23): progress the newest evaluated day lost through the bot's own mistake is added back."""
+    from datetime import date
+    from decimal import Decimal, InvalidOperation
+    if not args.reason or not args.yes:
+        print("Refused: give a --reason and --yes.", file=out)
+        return 3
+    try:
+        day, amount = date.fromisoformat(args.date), Decimal(args.amount)
+    except (ValueError, InvalidOperation):
+        print("Refused: --date is YYYY-MM-DD and --amount is a number, like 0.05.", file=out)
+        return 3
+    found = _wearer_db(args, out, sources)
+    if found is None:
+        return 3
+    db, user, label = found
+    from system.daily_evaluation import credit_day
+    pool = credit_day(db, user, day, amount, reason=args.reason, now=now())
+    if pool is None:
+        print("Nothing changed: only the newest evaluated day, not paused, once, and with more than 0 and at most 1.", file=out)
+        return 3
+    print(f"{label}: {amount} of a token added back for {day}; {pool} collected now ({args.reason}).", file=out)
+    return 0
+
+
 def run_morning_due(args, *, out, now, sources=None) -> int:
     """D271 (owner, 2026-12-22): another wearer's own workday deadline of the morning report. Applies from the bot's next start."""
     if not args.yes or getattr(args, "tenant", None) in (None, "tenant_0"):
@@ -1909,6 +1934,13 @@ def main(argv: list[str], *, out: TextIO | None = None,
     dp.add_argument("--tell", help="a notice to the wearer (default: none)")
     dp.add_argument("--yes", action="store_true", help="confirm")
     dp.add_argument("--tenant", help="another wearer's tenant id, as `tamper-review` lists it (default: your own, tenant_0)")
+    dc = sub.add_parser("day-credit", help="D283, LIVE, owner only: adds back progress the newest evaluated day lost through a mistake of the bot.")
+    dc.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
+    dc.add_argument("--date", required=True, help="the local day, YYYY-MM-DD")
+    dc.add_argument("--amount", required=True, help="the share of a token to add, more than 0 and at most 1")
+    dc.add_argument("--reason")
+    dc.add_argument("--yes", action="store_true", help="confirm")
+    dc.add_argument("--tenant", help="another wearer's tenant id, as `tamper-review` lists it (default: your own, tenant_0)")
     cw = sub.add_parser("check-in-window", help="D187, LIVE, owner only: a wearer's own check-in hours (their local time).")
     cw.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
     cw.add_argument("--from", dest="starts", help="HH:MM")
@@ -2209,6 +2241,8 @@ def main(argv: list[str], *, out: TextIO | None = None,
         return run_tamper_review(args, out=out, now=now)
     if args.command == "check-in-excuse":
         return run_check_in_excuse(args, out=out, now=now)
+    if args.command == "day-credit":
+        return run_day_credit(args, out=out, now=now)
     if args.command == "day-paused":
         return run_day_paused(args, out=out, now=now)
     if args.command == "check-in-window":

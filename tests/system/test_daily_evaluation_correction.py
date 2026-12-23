@@ -68,3 +68,42 @@ def test_the_command_needs_a_reason_and_yes() -> None:
     out = io.StringIO()
     assert run_day_paused(SimpleNamespace(reason=None, yes=True, date="2026-11-27", tell=None), out=out, now=None) == 3 and "Refused" in out.getvalue()
     assert run_day_paused(SimpleNamespace(reason="x", yes=True, date="Friday", tell=None), out=out, now=None) == 3
+
+
+def test_lost_progress_is_added_back_once_and_only_to_the_newest_day(tmp_path) -> None:
+    """D283 (owner, 2026-12-23)."""
+    from datetime import date, datetime, timezone
+    from decimal import Decimal
+    from system.daily_evaluation import credit_day
+    from tests.lines.test_lines import core as make_core
+
+    core = make_core(tmp_path)
+    now = datetime(2026, 11, 28, 9, 0, tzinfo=timezone.utc)
+    with core.raw_connection() as conn:
+        for d, progress, pool in [("2026-11-26", "0.28", "0.30"), ("2026-11-27", "0.20", "0.50")]:
+            conn.execute("INSERT INTO daily_evaluations (user_id, local_date, goals_assigned, goals_met, check_ins_due, check_ins_ok, violations, trust_used, "
+                         "progress, pool_after, tokens_earned, clean, streak_after, bonus, created_at, paused) "
+                         "VALUES ('u', ?, 0, 0, 0, 0, 0, '0', ?, ?, 0, 1, 2, '0', '2026-11-28T00:00:00Z', 0)", (d, progress, pool))
+        conn.execute("INSERT INTO token_pool_state (user_id, pool, updated_at) VALUES ('u', '0.50', '2026-11-28T00:00:00Z')")
+        conn.commit()
+
+    def credit(day, amount):
+        return credit_day(core, "u", date(2026, 11, day), Decimal(amount), reason="test", now=now)
+
+    assert credit(26, "0.08") is None                             # a later day was evaluated since
+    assert credit(27, "0") is None and credit(27, "1.1") is None and credit(27, "NaN") is None
+    assert credit(27, "0.08") == Decimal("0.58")
+    assert credit(27, "0.08") is None                             # once only
+    with core.transaction() as tx:
+        row = tx.fetch_one("SELECT * FROM daily_evaluations WHERE local_date = '2026-11-27'")
+        assert (Decimal(row["progress"]), Decimal(row["pool_after"]), row["streak_after"], row["tokens_earned"]) == (Decimal("0.28"), Decimal("0.58"), 2, 0)
+        assert Decimal(tx.fetch_one("SELECT pool FROM token_pool_state")["pool"]) == Decimal("0.58")
+
+
+def test_the_credit_command_needs_a_reason_yes_and_a_number() -> None:
+    import io
+    from types import SimpleNamespace
+    from cli.main import run_day_credit
+    for args in (dict(reason=None, yes=True, amount="0.1"), dict(reason="x", yes=False, amount="0.1"), dict(reason="x", yes=True, amount="some")):
+        out = io.StringIO()
+        assert run_day_credit(SimpleNamespace(date="2026-11-27", **args), out=out, now=None) == 3 and "Refused" in out.getvalue()

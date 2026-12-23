@@ -28,6 +28,7 @@ ratio of 1.0.
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
@@ -729,3 +730,34 @@ def correct_days_as_paused(core: CoreDatabase, user_id: str, days: list[date], *
     if done:
         logger.info("Daily evaluations corrected to paused days: %s (%s).", ", ".join(done), reason)
     return list(done)
+
+
+def credit_day(core: CoreDatabase, user_id: str, day: date, amount: Decimal, *, reason: str, now: datetime) -> Decimal | None:
+    """D283 (owner, 2026-12-23): progress the newest evaluated day lost through the bot's own mistake is added back, once per day. Nothing else of the day
+    changes, and no token is paid here: a pool that reaches the threshold pays at the next evaluation. The old numbers stay in the event. The new pool, or
+    None when nothing was changed."""
+    if not amount.is_finite() or not Decimal(0) < amount <= Decimal(1):
+        return None
+
+    def write(tx: Transaction, _s: object) -> Decimal | None:
+        row = tx.fetch_one("SELECT * FROM daily_evaluations WHERE user_id = ? ORDER BY local_date DESC LIMIT 1", (user_id,))
+        pool_row = tx.fetch_one("SELECT pool FROM token_pool_state WHERE user_id = ?", (user_id,))
+        if row is None or pool_row is None or row["local_date"] != day.isoformat() or row["paused"]:
+            return None
+        if any(json.loads(e["payload_json"]).get("local_date") == day.isoformat() for e in
+               tx.fetch_all("SELECT payload_json FROM domain_events WHERE event_type = 'daily_evaluation.credited'")):
+            return None
+        pool = Decimal(pool_row["pool"])
+        new_pool = pool + amount
+        tx.execute("UPDATE token_pool_state SET pool = ?, updated_at = ? WHERE user_id = ?", (str(new_pool), _iso(now), user_id))
+        tx.execute("UPDATE daily_evaluations SET progress = ?, pool_after = ? WHERE user_id = ? AND local_date = ?",
+                   (str(Decimal(row["progress"]) + amount), str(new_pool), user_id, day.isoformat()))
+        write_event(tx, DomainEvent(event_type="daily_evaluation.credited", source_module="system", occurred_at=now, payload={
+            "local_date": day.isoformat(), "reason": reason, "amount": str(amount), "progress_before": row["progress"], "pool_before": str(pool),
+            "pool_after": str(new_pool)}))
+        return new_pool
+
+    done = apply_transition(core, write=write)
+    if done is not None:
+        logger.info("Progress was added back for %s (%s).", day.isoformat(), reason)
+    return done
