@@ -196,3 +196,17 @@ def test_the_wiring_reaches_every_part(tmp_path) -> None:
     checks, obedience, signals = SimpleNamespace(), SimpleNamespace(photos=lambda: False), SimpleNamespace()
     f = wire_own_fault(core(tmp_path), user_id=U, local=lambda t: t, off_counts=False, check_ins=checks, obedience=obedience, signals=signals)
     assert checks.own_fault == f.check_in and obedience.own_fault == f.task and signals.told_late_is_fine == f.late_relock and f._photos() is False
+
+
+@pytest.mark.parametrize("late, why", [(120, "their_answer_was_taken_late"), (5, None)])
+def test_a_task_that_came_long_after_their_answer(tmp_path, late, why) -> None:
+    """D288 (live, 2026-12-23): the answer got lost and was taken two hours later, with one hour left for the task."""
+    from infrastructure.outbox import DomainEvent, write_event
+    db = core(tmp_path)
+    say(db, "user", "I’m alone and ready", DAY + timedelta(minutes=20))
+    row = task(id="row-1", asked_at=iso(DAY), deadline=iso(DAY + timedelta(hours=4)))
+    assert fault(db).task(row, "missed", DAY + timedelta(hours=5)) is None
+    with db.transaction() as tx:
+        write_event(tx, DomainEvent(event_type="obedience.alone_answered", source_module="obedience", occurred_at=DAY + timedelta(minutes=20 + late),
+                                    payload={"obedience_task_id": "row-1", "mode": "alone"}))
+    assert fault(db).task(row, "missed", DAY + timedelta(hours=5)) == why

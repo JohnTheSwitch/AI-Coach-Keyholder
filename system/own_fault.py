@@ -82,6 +82,9 @@ def _covered(spans, start: datetime, end: datetime) -> bool:
     return end > start and total * 2 >= end - start
 
 
+TAKEN_LATE = timedelta(minutes=15)
+
+
 class OwnFault:
     def __init__(self, core: CoreDatabase, *, user_id: str, local: Callable[[datetime], datetime], off_counts: bool,
                  photos: Callable[[], bool] = lambda: True) -> None:
@@ -101,7 +104,7 @@ class OwnFault:
         if outcome == "unanswered":
             checks += [lambda: self._was_off(start, end), lambda: self._replies_failed(start, end), lambda: self._said_busy(start, end)]
         if outcome == "missed":
-            checks.append(lambda: self._said_done(row, start, end))
+            checks += [lambda: self._said_done(row, start, end), lambda: self._answered_late(row, start, end)]
         return self._first(checks, start) if outcome in ("unanswered", "missed") else None
 
     def late_relock(self, start: datetime, now: datetime) -> str | None:
@@ -158,6 +161,18 @@ class OwnFault:
         from system.wearer_requests import says_done
         workout = str(row.get("catalog_key") or "").startswith("training:")
         return "they_had_said_it_was_done" if any(says_done(text, workout=workout) for _at, text, _m in self._messages("user", start, end)) else None
+
+    def _answered_late(self, row: dict, start: datetime, end: datetime) -> str | None:
+        """D288: they said they were alone, and the bot took it only much later: the moment they had for the task was gone."""
+        from obedience.service import alone_in_words
+        with self._core.transaction() as tx:
+            taken = tx.fetch_one("SELECT MIN(occurred_at) AS at FROM domain_events WHERE event_type = 'obedience.alone_answered' AND payload_json LIKE ?",
+                                 (f"%{row.get('id')}%",))
+        if row.get("asked_at") is None or taken is None or taken["at"] is None:
+            return None
+        before = min(end, parse_iso(taken["at"]) - TAKEN_LATE)
+        return ("their_answer_was_taken_late" if before > start and any(alone_in_words(text) == "alone" for _at, text, _m in self._messages("user", start, before))
+                else None)
 
     def _said_busy(self, start: datetime, end: datetime) -> str | None:
         day = self._local(start).replace(hour=0, minute=0, second=0, microsecond=0)
