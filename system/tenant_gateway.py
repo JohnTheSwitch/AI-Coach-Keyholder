@@ -125,7 +125,13 @@ OPERATOR_DISCLOSURE = ("Your records (messages, check-ins, tasks, your lock's da
                        "(erotic tasks, workouts, temptations, protocol) off; `features` shows them and `<feature> on` starts one.")
 
 
-def invitation_text(name: str) -> str:
+# D282 (owner, 2026-12-23): only people who want to test for a long time; leaving stays possible at any time.
+LONG_TERM = ("- This is a long-term test: please join only if you'd like to stay for a long time. That means relocking after each release, not one long "
+             "lock. You can still leave whenever you want.\n")
+D282_AT = datetime(2026, 12, 23, 11, 20, tzinfo=timezone.utc)       # invitations sent before this did not say it
+
+
+def invitation_text(name: str, *, long_term: bool = True) -> str:
     """D247 (owner, 2026-12-20: "I thought it was a lot. Could that be abridged?"): the same facts in short lines. It is the consent the wearer
     accepts, so every disclosure stays (tests pin each phrase), and the markers the consent checks read ("behavioral telemetry", "Iron
     Contract") stay in it."""
@@ -146,6 +152,7 @@ def invitation_text(name: str) -> str:
             "- A coach proposes goals; they start only on your own button. Some Done reports are spot-checked with a Chaster photo task; "
             "`proof checks off` stops that.\n"
             "- You start at the beginner level with the extras (erotic tasks, workouts, temptations, protocol) off; `features` shows them.\n"
+            + (LONG_TERM if long_term else "") +
             "Reply `accept` to join or `decline` to refuse. Nothing happens until you accept.")
 
 
@@ -167,11 +174,13 @@ INVITED_REMINDER = ("Reply `accept` to join or `decline` to refuse. Nothing happ
 
 
 def invitation_shown(tenant) -> str:
-    """D247: the invitation this person was actually shown (the long wording for anyone invited before D247_AT)."""
+    """D247: the invitation this person was actually shown (the long wording for anyone invited before D247_AT,
+    without the long-term line before D282_AT)."""
     invited = getattr(tenant, "invited_at", None)
     if invited is not None and invited.tzinfo is not None and invited < D247_AT:
         return _invitation_v1(tenant.display_name)
-    return invitation_text(tenant.display_name)
+    before = invited is not None and invited.tzinfo is not None and invited < D282_AT
+    return invitation_text(tenant.display_name, long_term=not before)
 
 
 @dataclass(frozen=True)

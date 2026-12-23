@@ -350,7 +350,7 @@ def test_someone_invited_before_d247_has_the_text_they_saw_recorded() -> None:
     from types import SimpleNamespace
     early = SimpleNamespace(display_name="Alex", invited_at=datetime(2026, 12, 20, 8, 24, tzinfo=timezone.utc))
     late = SimpleNamespace(display_name="Alex", invited_at=datetime(2026, 12, 21, 8, 0, tzinfo=timezone.utc))
-    assert invitation_shown(late) == invitation_text("Alex")
+    assert invitation_shown(late) == invitation_text("Alex", long_term=False)          # D282 came later
     old = invitation_shown(early)
     assert old != invitation_text("Alex") and len(old) > len(invitation_text("Alex"))
     assert "behavioral telemetry" in old and "Iron Contract" in old and "`accept`" in old
