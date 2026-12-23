@@ -827,7 +827,7 @@ class ApplicationService:
                 # recorded all the same, so the user is told so instead of being left to wonder.
                 return self._with_self_report(_with_line(OutgoingMessage(text=CHECK_IN_RECEIVED_WITHOUT_MODEL), kept), user.id, incoming.text, incoming.received_at,
                                               parts=parts)
-            said = finish_reply(response.text, incoming.text, confession=bool(confession))
+            said = finish_reply(response.text, incoming.text, confession=bool(confession), task_open=self._task_open(user.id, incoming.received_at))
             if check_in_reply == "answered" and said:
                 said = f"{CHECK_IN_RECEIVED} {said}"
             reply = self._with_coach_cards(OutgoingMessage(text=said, embed=embed), user.id, incoming.text, response, bool(check_in_reply), incoming.received_at)
@@ -2093,6 +2093,16 @@ class ApplicationService:
         deterministic command reply.
         """
         return title if title is not None else "(not recorded)"
+
+    def _task_open(self, user_id: str, now: datetime) -> bool:
+        """D284: a task of today is still to be done. True when the records can't tell."""
+        if self.todays_tasks is None:
+            return True
+        try:
+            return any(t["state"].startswith(("planned", "still open", "offered", "in Chaster")) for t in self.todays_tasks(user_id, now))
+        except Exception:
+            logger.exception("Today's tasks could not be read for the reply check; a task counts as open.")
+            return True
 
     def _handle_task_active(self, ctx: RequestContext) -> OutgoingMessage:
         # Live, 2026-11-30: "What is the obedience task today?" went to the model, which answered with tool jargon. Today's tasks come from the

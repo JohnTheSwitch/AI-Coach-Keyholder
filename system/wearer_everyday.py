@@ -96,6 +96,8 @@ NO_PHOTOS_NOW = ("A change to your tasks: no photos any more, and nobody votes o
                  "I take your word for it, so be honest with me.")
 
 
+# D284 (live, 2026-12-23): "Should I do the ones from yesterday?" was labelled as done.
+_ASKS_WHETHER = re.compile(r"\b(?:should|shall|must|can|may|could) i\b|\bdo i (?:have|need|still)\b")
 # D198 (live, 2026-12-13: a workout done the day before was taken for today's, and today's was asked about): a message about another day.
 _ANOTHER_DAY = re.compile(r"\b(?:yesterday|yesterday's|last night|the other day|the day before|(?:mon|tues|wednes|thurs|fri|satur|sun)day(?:'s)?|"
                           r"last (?:week|weekend))\b")
@@ -324,7 +326,7 @@ class Everyday:
             return self.let_out(now)                                        # it only shows the ways; their buttons decide
         if label not in MEANT or not self._possible(label, now):
             return None
-        if label == "TASK_DONE" and _ANOTHER_DAY.search(plain_text(text)) is not None:
+        if label == "TASK_DONE" and (_ANOTHER_DAY.search(plain_text(text)) is not None or _ASKS_WHETHER.search(plain_text(text)) is not None):
             return None                                                     # D198: a workout of another day is not today's task
         card = f"{uuid4()}-{label.lower().replace('_', '-')}"
         if label == "TASK_DONE":                                            # D203: and when it was said, so a late yes still counts from then

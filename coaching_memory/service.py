@@ -64,6 +64,9 @@ _INSTRUCTION = re.compile(
 )
 
 
+_CHECK_IN_COPY = re.compile(r"check-?in\b", re.IGNORECASE)
+
+
 def _fold(text: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
 
@@ -143,8 +146,8 @@ class CoachingMemoryService:
         """The structured-output sink of the conversation engine: stores a valid memory note, ignores everything else.
         Logs outcome codes only, never content."""
         note = getattr(parsed, "memory_note", None)
-        if note is None:
-            return
+        if note is None or _CHECK_IN_COPY.match(note.note.strip()):
+            return                                  # D284: the model copied the "Check-in <date>:" notes the bot writes itself, with a made-up date
         outcome = self.record(user_id=subject_key, category=note.category, content=note.note, user_message=user_message, now=now)
         if outcome is not WriteOutcome.STORED:
             logger.info("Coaching memory note not stored", extra={"outcome": outcome.value})

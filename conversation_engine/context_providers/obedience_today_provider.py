@@ -10,7 +10,7 @@ it can never change a task.
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Callable
 
 from conversation_engine.models import ConversationContextFragment
@@ -32,4 +32,10 @@ class ObedienceTodayContextProvider:
         except Exception:
             logger.exception("Today's tasks could not be read for the conversation; it goes on without them.")
             return None
-        return ConversationContextFragment(namespace=self.namespace, data={"tasks": tasks})
+        # D284 (live, 2026-12-23: a wearer asked about the task the bot had taken back the evening before, and the model said there was none).
+        try:
+            yesterday = self._read(subject_key, now - timedelta(days=1))
+        except Exception:
+            logger.exception("Yesterday's tasks could not be read for the conversation; it goes on without them.")
+            yesterday = []
+        return ConversationContextFragment(namespace=self.namespace, data={"tasks": tasks, "yesterday": yesterday})

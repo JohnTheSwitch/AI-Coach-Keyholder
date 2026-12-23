@@ -41,7 +41,7 @@ def test_the_prompts_own_words_stay_out() -> None:
 
 def test_the_service_tells_the_guard_about_a_confession() -> None:
     from application import service
-    assert "finish_reply(response.text, incoming.text, confession=bool(confession))" in open(service.__file__, encoding="utf-8").read()
+    assert "finish_reply(response.text, incoming.text, confession=bool(confession)" in open(service.__file__, encoding="utf-8").read()
 
 
 def test_made_up_attachments_and_state_tags_stay_out() -> None:

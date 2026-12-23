@@ -1329,6 +1329,7 @@ class TenantFactory:
                 release_lines_done_since=runtime.lines.release_done_since, assign_release_lines=runtime.lines.assign_release,
                 out_now=lambda now, rt=runtime: (rt.exemptions is not None and rt.exemptions.in_force_kind(wearer_id) is not None) or rt.wiring.known_unlocked(now))
             release_task.release_earned = earning.hold
+            release_task.release_lines_drop = runtime.lines.drop_release_lines            # D284
         if tokens is None or connections is None or runtime.detectors is None or runtime.detectors.signals is None:
             return
         from chaster.hygiene_policy import HYGIENE_PICTURE_BELOW

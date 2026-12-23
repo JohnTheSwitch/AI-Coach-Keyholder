@@ -98,6 +98,7 @@ class ReleaseEnginePeriodicTask:
         self._halted = is_halted
         self._can_execute = can_execute
         self._max_hold = max_hold
+        self.release_lines_drop: Callable[[datetime], object] | None = None  # D284: a planned release needs no lines any more
         self.release_earned: Callable[[datetime], str | None] | None = None   # earn the release (owner, 2026-11-15): a reason it waits, or None
         # D159 (owner, 2026-12-10), another wearer's release goes through the hygiene opening (exemptions.ExemptionService.open_release):
         # `release_busy(now)`: the lock is open already (an exemption, a hygiene opening) or the last lock action is too recent, so a due release
@@ -231,6 +232,12 @@ class ReleaseEnginePeriodicTask:
 
         balance = self._engine.get_balance(self._user)
         planned = self._engine.has_planned_release(self._user)
+
+        if planned and self.release_lines_drop is not None:
+            try:
+                self.release_lines_drop(now)
+            except Exception:
+                logger.exception("Release lines that are not needed any more could not be taken back; tried again at the next tick.")
 
         if not planned and balance >= 1 and self.release_earned is not None:
             hold = self.release_earned(now)                      # never raises; a read failure holds nothing

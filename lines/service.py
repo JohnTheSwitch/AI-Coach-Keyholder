@@ -150,9 +150,14 @@ def get_lines_owed(core: CoreDatabase, user_id: str) -> dict | None:
         rows = [dict(r) for r in tx.fetch_all("SELECT * FROM line_assignments WHERE user_id = ? AND status = 'open' ORDER BY created_at, rowid",
                                               (user_id,))]
         last = tx.fetch_one("SELECT MAX(progress_at) AS at FROM line_assignments WHERE user_id = ?", (user_id,))
+        gone = [dict(r) for r in tx.fetch_all("SELECT * FROM line_assignments WHERE user_id = ? AND rule_group_id = ? AND withdrawn_at IS NOT NULL "
+                                              "ORDER BY created_at DESC, rowid DESC LIMIT 1", (user_id, RELEASE_GROUP))]
+    before_release = [r for r in rows if r["rule_group_id"] == RELEASE_GROUP] or gone
     owed = [r for r in rows if (r["rule_group_id"] or "") != RELEASE_GROUP]
     return {"owed": sum(int(r["required"]) - int(r["done"]) for r in owed),
             "sets": [{"lines": int(r["required"]) - int(r["done"]), "sentence": r["sentence"], "where": _where(r).strip(" ()")} for r in owed],
+            "release": [{"lines": int(r["required"]) - int(r["done"]), "sentence": r["sentence"], "asked": r["created_at"][:10],
+                         "taken_back": r["withdrawn_at"] is not None} for r in before_release],
             "last_counted_at": last["at"] if last is not None else None}
 
 
@@ -372,6 +377,27 @@ class LineService:
             return None
         return dict(row)
 
+    def drop_release_lines(self, now: datetime) -> int:
+        """D284 (live, 2026-12-23): a release is planned already, earned another way (a workout, a token given back), so the lines still open for
+        it earn nothing any more: they are taken back. A photo being judged, or a plug set that has begun, stays."""
+        waiting = ("user_id = ? AND rule_group_id = ? AND status = 'open' AND plug_seconds IS NULL AND (review_status IS NULL OR review_status = 'rejected')")
+        with self._core.transaction() as tx:
+            if tx.fetch_one(f"SELECT 1 FROM line_assignments WHERE {waiting}", (self.user_id, RELEASE_GROUP)) is None:
+                return 0
+
+        def write(tx: Transaction, _s: object) -> int:
+            ids = [r["id"] for r in tx.fetch_all(f"SELECT id FROM line_assignments WHERE {waiting}", (self.user_id, RELEASE_GROUP))]
+            for line_id in ids:
+                tx.execute("UPDATE line_assignments SET status = 'done', withdrawn_at = ?, completed_at = ? WHERE id = ?", (_iso(now), _iso(now), line_id))
+                write_event(tx, DomainEvent(event_type="lines.withdrawn", source_module="lines", occurred_at=now,
+                                            payload={"line_assignment_id": line_id, "incident_id": None}))
+            return len(ids)
+
+        dropped = int(apply_transition(self._core, write=write) or 0)
+        if dropped:
+            decision("lines", "Release lines taken back: the release is planned already.", sets=dropped)
+        return dropped
+
     def assign_release(self, since: str, now: datetime) -> bool:
         """Earn the release (owner, 2026-11-15): RELEASE_LINES release lines, unless some were assigned since `since` (the last spent token).
         True when they were assigned now. On paper like any lines when `paper` is wired."""
@@ -406,7 +432,7 @@ class LineService:
 
     def _release_choices(self, tx: Transaction) -> tuple[tuple[str, ...], str]:
         """B2: the options before a release (never the one done last time) and the default (lines, or the written request after lines)."""
-        last = tx.fetch_one("SELECT mode FROM line_assignments WHERE user_id = ? AND rule_group_id = ? AND status = 'done' "
+        last = tx.fetch_one("SELECT mode FROM line_assignments WHERE user_id = ? AND rule_group_id = ? AND status = 'done' AND withdrawn_at IS NULL "
                             "ORDER BY completed_at DESC, rowid DESC LIMIT 1", (self.user_id, RELEASE_GROUP))
         last_mode = None if last is None else (last["mode"] or "lines")
         allowed = tuple(o for o in RELEASE_OPTIONS if o != last_mode)
@@ -755,7 +781,7 @@ class LineService:
     def release_done_since(self, since: str) -> bool:
         """Read-only: release lines assigned since `since` and completed."""
         with self._core.transaction() as tx:
-            return tx.fetch_one("SELECT 1 FROM line_assignments WHERE user_id = ? AND rule_group_id = ? AND created_at >= ? AND status = 'done'",
+            return tx.fetch_one("SELECT 1 FROM line_assignments WHERE user_id = ? AND rule_group_id = ? AND created_at >= ? AND status = 'done' AND withdrawn_at IS NULL",
                                 (self.user_id, RELEASE_GROUP, since)) is not None
 
     def get_open_assignments(self, user_id: str) -> list[dict]:

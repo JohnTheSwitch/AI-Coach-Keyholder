@@ -11,6 +11,16 @@ from __future__ import annotations
 from database import database as _db
 from tests import migrated
 
+# D284 (live, 2026-12-23): sixteen test processes at normal priority starved the running bot for 48 seconds ("database is locked", Discord
+# heartbeat blocked). The tests give way to everything else on the PC.
+import os
+
+if os.name == "nt":
+    import ctypes
+
+    ctypes.windll.kernel32.SetPriorityClass(ctypes.c_void_p(-1), 0x00000040)      # IDLE_PRIORITY_CLASS, this process and what it starts
+
+
 _REAL_MIGRATE = _db.Database.migrate
 
 

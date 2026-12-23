@@ -42,6 +42,7 @@ _EXCUSES = re.compile(
     r"|(?:skip|forget(?: about)?|drop|cancel|ignore|postpone|move) (?:\w+ ){0,2}" + _TASK +
     r"|" + _TASK + r" (?:can|will|may) wait|(?:you'?re|you are) (?:excused|off the hook|free from)|no " + _TASK + r" (?:today|tonight|for you|now)"
     r"|" + _TASK + r" (?:is|are) (?:cancell?ed|off|excused|optional))\b", re.IGNORECASE)
+_STANDING = re.compile(r"\b(lines|check-?ins?|plug)\b", re.IGNORECASE)          # owed whether or not a task is open
 CONFESSION_STANDS = "That broke your rule, and I'm not pleased. Telling me was the right thing."
 NOT_YOURS = "That's my decision, not yours."
 _PRAISE = re.compile(
@@ -124,8 +125,11 @@ def excuses_tasks(reply: str) -> bool:
     return _EXCUSES.search(plain_text(reply or "")) is not None
 
 
-def _without_excuses(reply: str) -> str:
+def _without_excuses(reply: str, *, task_open: bool = True) -> str:
     kept = [s for s in re.split(r"(?<=[.!?])\s+", reply.strip()) if not excuses_tasks(s)]
+    # D284 (live, 2026-12-23): "No need to worry about old tasks", said to a wearer with nothing open, was answered by "your tasks still count".
+    if kept and not task_open and not _STANDING.search(reply):
+        return " ".join(kept)
     return _append(" ".join(kept), TASKS_STAND) if kept else TASKS_STAND
 
 
@@ -163,10 +167,11 @@ def told_not_heard(reply: str) -> str:
     return _HEARD.sub(lambda m: (m["at"] + "You") if m["at"] is not None else "you", reply)
 
 
-def finish_reply(reply: str, user_message: str, *, confession: bool = False) -> str:
+def finish_reply(reply: str, user_message: str, *, confession: bool = False, task_open: bool = True) -> str:
+    """`task_open=False`: the records show no task still to do today (D284)."""
     reply = told_not_heard(reply)
     if excuses_tasks(reply):
-        reply = _without_excuses(reply)
+        reply = _without_excuses(reply, task_open=task_open)
     kept = _without(reply, confession=confession)
     if confession and any(praises_break(s) for s in _sentences(reply)):
         reply = CONFESSION_STANDS                    # praise of the break colours the rest too ("Keep that control"), so none of it stays

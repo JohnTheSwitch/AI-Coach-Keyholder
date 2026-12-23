@@ -3,7 +3,10 @@ system/graphics_load.py
 
 D280 (live, 2026-12-23): a 3D editor held 6 GB of the graphics card, so the main model no longer fitted, a reply timed out after a minute and came
 three minutes late. Another program holding HEAVY_MB or more is now seen beforehand, and the smaller model answers while it runs
-(conversation_engine.ollama_adapter). Read in the background from Windows' own counters, never while someone waits. Unknown = nothing changes.
+(conversation_engine.ollama_adapter). Read from Windows' own counters. Unknown = nothing changes.
+D284 (live, 2026-12-23): the first message after a quiet hour got the hour-old reading and then waited two minutes for the main model, so an old
+reading is renewed first (about 2 seconds, WAIT_SECONDS at most). And the main model needs 12.7 of the card's 16 GB while the desktop holds about
+2, so a program with 2.5 GB is already too much.
 """
 
 from __future__ import annotations
@@ -17,7 +20,8 @@ logger = logging.getLogger("ai_coach_keyholder.graphics_load")
 
 __all__ = ["GraphicsLoad", "HEAVY_MB", "read_heaviest"]
 
-HEAVY_MB = 4096
+HEAVY_MB = 2560
+WAIT_SECONDS = 6.0
 FRESH_SECONDS = 120.0
 _NOT_COUNTED = {"", "dwm", "llama-server", "ollama", "ollama_llama_server"}        # the desktop itself, and the model
 _COMMAND = (r"(Get-Counter '\GPU Process Memory(*)\Dedicated Usage' -ErrorAction SilentlyContinue).CounterSamples | Where-Object CookedValue -gt 1GB | "
@@ -48,14 +52,16 @@ class GraphicsLoad:
         self._heavy: str | None = None
 
     def busy(self) -> bool:
-        """True while another program is known to hold much of the card. Returns at once; an old reading is renewed behind it."""
+        """True while another program is known to hold much of the card. An old reading is renewed first, for WAIT_SECONDS at most."""
         with self._lock:
             due = self._read_at is None or self._clock() - self._read_at >= FRESH_SECONDS
             if due:
                 self._read_at = self._clock()
         if due:
             if self._background:
-                threading.Thread(target=self._refresh, name="graphics-load", daemon=True).start()
+                reading = threading.Thread(target=self._refresh, name="graphics-load", daemon=True)
+                reading.start()
+                reading.join(WAIT_SECONDS)
             else:
                 self._refresh()
         return self._heavy is not None

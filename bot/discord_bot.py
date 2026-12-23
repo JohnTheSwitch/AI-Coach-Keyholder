@@ -2087,6 +2087,7 @@ def main() -> None:
                 if obedience is not None else None,
                 out_now=lambda now, b=bot, u=notice_user: b.exemptions is not None and b.exemptions.in_force_kind(u) is not None)
             release_task.release_earned = earning.hold
+            release_task.release_lines_drop = line_service.drop_release_lines            # D284
             # The release window (owner, 2026-11-16; P4, queue B3): 2 hours to relock and send a picture; none = asked to explain.
             if relock_pictures_fn is not None and detectors.signals is not None:
                 from infractions.signals import SignalKind as _Kind

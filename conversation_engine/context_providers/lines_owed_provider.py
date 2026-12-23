@@ -9,7 +9,7 @@ them. Read-only, through an injected callable over the lines module's own read A
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Callable
 
 from conversation_engine.models import ConversationContextFragment
@@ -31,4 +31,7 @@ class LinesOwedContextProvider:
             return None
         if data is None:
             return None
+        if data.get("release"):                              # D284: lines taken back are old news after a week
+            recent = (now - timedelta(days=7)).date().isoformat()
+            data = {**data, "release": [r for r in data["release"] if not r["taken_back"] or r["asked"] >= recent]}
         return ConversationContextFragment(namespace=self.namespace, data=data)

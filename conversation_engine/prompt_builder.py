@@ -140,6 +140,11 @@ def _render_lines_owed(data: object) -> str:
     owed = int(data.get("owed") or 0)
     last = data.get("last_counted_at")
     when = f" Lines last counted (typed, a sheet photo sent or verified, a plug or swats set) at {last} UTC." if last else ""
+    # D284: lines before a release are no debt, so they were left out, and the model denied ever asking for them.
+    for r in data.get("release") or ():
+        when += (f" Asked for on {r['asked']} before a release (no debt, no punishment): {r['lines']} x \"{r['sentence']}\", " +
+                 ("taken back since: nothing to write any more." if r["taken_back"] else "not written yet.") +
+                 " If the user mentions them, they remember it right: never say they were not asked for.")
     if owed <= 0:
         return f"Lines (from the records): he owes none right now.{when}"
     sets = "; ".join(f"{s['lines']} x \"{s['sentence']}\"" + (f" ({s['where']})" if s.get("where") else "") for s in data.get("sets") or ())
@@ -284,6 +289,17 @@ def _render_address(data: object) -> str:
 
 
 def _render_todays_tasks(data: object) -> str:
+    before = data.get("yesterday") or ()
+    if not before:
+        return _render_only_todays_tasks(data)
+    # D284 (live, 2026-12-23): "No tasks were assigned yesterday", said to a wearer whose task had been taken back while they were out.
+    told = "; ".join(f"{t['kind'].split(' (')[0]}: {_quoted(t['task'])}: {t['state']}" for t in before)
+    return (_render_only_todays_tasks(data) + f"\nYesterday's tasks (from the records; over, nothing of them is still to be done): {told}. If the user "
+            "mentions one, they remember it right: say what became of it, and never say it was not given or that you don't recall it. "
+            "\"Cancelled\" means the system took it back.")
+
+
+def _render_only_todays_tasks(data: object) -> str:
     """Bug fix 2026-11-15: today's obedience / training / board tasks and where each stands, so "the task is done" is understood."""
     if not data["tasks"]:
         return ("Today's tasks the system gave the user: none so far today (authoritative). Never claim a task, photo or session is pending. "
