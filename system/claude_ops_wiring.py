@@ -31,11 +31,31 @@ def _day(value: str) -> date:
 
 def build_claude_ops(core, *, owner_user_id: str, obedience=None, signals=None, trust_manager=None, penalty_engine=None,
                      honesty_domain: str = "honesty", exemptions=None, lines=None, health=None, routine_domain: str = "routine",
-                     tokens: bool = False, check_ins=None) -> ClaudeOps:
+                     tokens: bool = False, check_ins=None, health_break=None) -> ClaudeOps:
     handlers = {}
+
+    def refuse_on_break(now: datetime) -> None:
+        if health_break is not None and health_break.is_on(now):
+            raise CommandRefused("he is on a health break: no tasks, workouts or photo check-ins until he says it is better")
+
+    if health_break is not None:
+        def health_break_start(args, reason, now):
+            bid = health_break.start(str(args["what"]), reason=reason, now=now)
+            if bid is None:
+                raise CommandRefused("a health break already runs")
+            return f"health break {bid} started"
+
+        def health_break_end(args, reason, now):
+            refused = not health_break.is_on(now)
+            said = health_break.end(now)
+            if refused:
+                raise CommandRefused(said)
+            return "health break ended"
+        handlers["health-break-start"], handlers["health-break-end"] = health_break_start, health_break_end
 
     if check_ins is not None:
         def photo_check(args, reason, now):
+            refuse_on_break(now)
             row_id = check_ins.order_photo_by_claude(now, reason=reason)
             if row_id is None:
                 raise CommandRefused("photo check-ins are off, or one was already ordered today")
@@ -145,6 +165,7 @@ def build_claude_ops(core, *, owner_user_id: str, obedience=None, signals=None, 
         handlers["task-excuse"], handlers["task-to-plans"] = task_excuse, task_to_plans
 
         def task_assign(args, reason, now):
+            refuse_on_break(now)
             day = _day(args["date"])
             try:
                 at = datetime.fromisoformat(str(args["at"]).strip())
@@ -167,6 +188,7 @@ def build_claude_ops(core, *, owner_user_id: str, obedience=None, signals=None, 
         training = getattr(obedience, "training", None)
         if training is not None:
             def training_makeup(args, reason, now):
+                refuse_on_break(now)
                 origin = _day(args["origin"]).isoformat()
                 if not training.set_makeup(_day(args["date"]), str(args["session"]), origin, reason=reason, now=now):
                     raise CommandRefused("not set: a full session only, on a day without one of its own and not a busy day")
@@ -192,6 +214,7 @@ def build_claude_ops(core, *, owner_user_id: str, obedience=None, signals=None, 
             handlers["training-log"] = training_log
 
             def training_today(args, reason, now):
+                refuse_on_break(now)
                 origin = _day(args["origin"]).isoformat()
                 row = obedience.today_row(now)
                 if not obedience.can_take_training(row, unanswered_ask=True):

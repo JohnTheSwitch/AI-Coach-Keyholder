@@ -484,6 +484,12 @@ class TestMorningReport:
         e.svc.tick(local(MON, 8, 6))
         assert self._morning(e)[0]["status"] == "answered" and e.evaluated == [] and e.events("check_in.answered")
 
+    def test_on_a_health_break_only_the_report_stays_and_it_asks_how_it_is(self, tmp_path) -> None:
+        e = Env(tmp_path, score=0.5)                                    # D290: a level with ordinary check-ins
+        e.svc.morning_on, e.svc.resting, e.svc.morning_extra = True, lambda now: True, lambda now: "And how is your knee today?"
+        e.svc.tick(local(MON, 7, 5))
+        assert [r["status"] for r in e.rows()] == ["scheduled"] and self._morning(e)[0]["prompt_text"].endswith("how is your knee today?")
+
     def test_none_by_the_deadline_is_a_missed_check_in(self, tmp_path) -> None:
         e = self._env(tmp_path)
         e.svc.tick(local(MON, 7, 5))

@@ -242,6 +242,9 @@ class CheckInService:
         # Bug fix 2026-11-15: a photo check-in was sent while the cage was off for a wear exemption and then counted as missed. While
         # `photo_suspended(now)` (a wear exemption in force) none is sent, and an open one is skipped instead of missed.
         self.photo_suspended: Callable[[datetime], bool] = lambda now: False
+        # D290: while `resting(now)` (a health break) only the morning report is asked; `morning_extra(now)` adds a question to it.
+        self.resting: Callable[[datetime], bool] = lambda now: False
+        self.morning_extra: Callable[[datetime], str | None] = lambda now: None
         # Owner, 2026-11-16 (6e, A5): how many days the current lock has run, or None; +1 photo check-in a week from 7 days, +2 from 21.
         self.lock_days: Callable[[datetime], float | None] = lambda now: None
         self.online_since: datetime | None = None
@@ -418,6 +421,7 @@ class CheckInService:
             # chose "1 photo a day"): with his photo consent on, supervision asks one photo check-in a day and no text check-ins
             # (_schedule_photo); without it, the three text check-ins as before (no photo demands without consent).
             n = 0 if self._photos_on() else max(n, SUPERVISION_CHECK_INS)
+        n = 0 if self._is_resting(now) else n
         local_date = self._cfg.local(now).date()
         own = self._own_hours()             # D187; read before the transaction (live, 2026-12-12: inside it, it failed as a nested one)
 
@@ -561,9 +565,25 @@ class CheckInService:
             return 0
         return (0 if days is None else (2 if days >= 21 else 1 if days >= 7 else 0)) + (1 if self._ratchet() >= 2 else 0)
 
+    def _is_resting(self, now: datetime) -> bool:
+        try:
+            return bool(self.resting(now))
+        except Exception:
+            log_fallback(logger, "Whether a health break runs could not be read; check-ins as without one.")
+            return False
+
+    def _morning_text(self, due: datetime, now: datetime) -> str:
+        text = MORNING_ASK.format(due=self._cfg.local(due).strftime("%H:%M"))
+        try:
+            extra = self.morning_extra(now)
+        except Exception:
+            log_fallback(logger, "The morning report's extra question could not be read; it is asked without it.")
+            extra = None
+        return f"{text} {extra}" if extra else text
+
     def _photo_held(self, now: datetime) -> bool:
         try:
-            return bool(self.photo_suspended(now))
+            return bool(self.photo_suspended(now)) or bool(self.resting(now))
         except Exception:
             logger.exception("Could not read whether photo check-ins are suspended; they are (never a miss by accident).")
             return True
@@ -618,8 +638,10 @@ class CheckInService:
             later = self._morning_due(day) if row["local_date"] == day.isoformat() else due
             # Moved at most once (bug fix 2026-11-16): only a row still at its normal time, and its text says the new time.
             if later > due and now < due and row["local_date"] == day.isoformat() and due == self._morning_base(day):
-                def move(tx: Transaction, _s: object, r=row, at=later) -> None:
-                    text = MORNING_ASK.format(due=self._cfg.local(at).strftime("%H:%M")) if r["prompt_text"] else r["prompt_text"]
+                words = self._morning_text(later, now)                   # read before the write (it opens its own transaction)
+
+                def move(tx: Transaction, _s: object, r=row, at=later, words=words) -> None:
+                    text = words if r["prompt_text"] else r["prompt_text"]
                     tx.execute("UPDATE check_ins SET due_at = ?, deadline_at = CASE WHEN status = 'sent' THEN ? ELSE deadline_at END, prompt_text = ?, "
                                "updated_at = ? WHERE id = ?", (_iso(at), _iso(at), text, _iso(now), r["id"]))
                 apply_transition(self._core, write=move)
@@ -634,7 +656,7 @@ class CheckInService:
         if now >= due or self._morning_held(now):
             return
         level = self._level() or TrustLevel(4)
-        prompt = MORNING_ASK.format(due=self._cfg.local(due).strftime("%H:%M"))
+        prompt = self._morning_text(due, now)
 
         def write(tx: Transaction, _s: object) -> None:
             tx.execute("INSERT OR IGNORE INTO check_ins (id, user_id, local_date, slot_index, level, due_at, status, prompt_text, created_at, updated_at) "
@@ -764,7 +786,7 @@ class CheckInService:
         """D229 (owner, 2026-12-17: "pardon me but run the photo check-in now again"): Claude orders a photo check-in now, in its own slot
         (CLAUDE_PHOTO_SLOT, one a day), sent on the next pass like any photo check-in (same consent, holds, window and 2 hours to answer).
         None when photo check-ins are off, it is not his free time now (it would only be skipped), or today already has one ordered."""
-        if not self._photos_on() or classify(self._cfg, now) is not WindowKind.DISCRETIONARY:
+        if not self._photos_on() or classify(self._cfg, now) is not WindowKind.DISCRETIONARY or self._is_resting(now):
             return None
         day = self._cfg.local(now).date().isoformat()
         level = self._level() or TrustLevel.LEVEL_3

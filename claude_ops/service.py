@@ -98,6 +98,11 @@ COMMANDS: dict[str, Command] = {c.name: c for c in (
     # D233 (owner, 2026-12-17: "I didn't have the alone but busy option before that").
     Command("task-busy", ("task_id",), False,
             "Swap his full-version task that is out (no photo yet) for one he wears while doing other things. Never a training session."),
+    # D290 (owner, 2026-12-23: "turn off everything for me until it's better").
+    Command("health-break-start", ("what",), False,
+            "A health break: tasks, workouts and photo check-ins off, lines wait, the morning report stays and days count. what: what hurts, e.g. neck. "
+            "7 days, longer only when he says it still hurts. While one runs, task-assign and photo-check are refused."),
+    Command("health-break-end", (), False, "End the running health break (only when he says it is better)."),
     Command("exemption-void", ("exemption_id",), True, "A judge's exemption decline that rested on a system error no longer counts: the next request is judged fresh."),
 )}
 

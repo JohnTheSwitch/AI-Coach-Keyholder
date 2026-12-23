@@ -1315,7 +1315,7 @@ class ObedienceTasks:
                 or self._ports.alone_until(now) is not None or self._moments(now, self._ports.task_time or self._ports.free_time)):
             return None
         if self._ports.in_exemption() or self._ports.paused(now):
-            return "Not now: tasks are paused (an exemption or a vacation)."
+            return "Not now: tasks are paused (an exemption, a health break or a vacation)."
         rows = self._todays(now)
         row = next((r for r in rows if r["slot"] in DOOR_SLOTS and r["status"] in ("planned", "asking") and r["mode"] is None), None)
         if row is None:
@@ -2133,7 +2133,7 @@ class ObedienceTasks:
         """`task now` (owner, 2026-11-25): today's task comes now instead of at its random moment. The heads-up (a plug day) goes out at once
         and the task follows on the next pass, a minute or two later."""
         if self._ports.in_exemption() or self._ports.paused(now):
-            return "Not now: tasks are paused (an exemption or a vacation)."
+            return "Not now: tasks are paused (an exemption, a health break or a vacation)."
         if not (self._ports.free_time(now) and self._ports.free_time(now + PHOTO_DEADLINE)):
             return "Only in your free time, with the photo hour still inside it."
         day = self._ports.today(now)
@@ -2178,7 +2178,7 @@ class ObedienceTasks:
         if not self._ports.feature_on("erotic_tasks"):
             return "Erotic tasks are switched off for you."
         if self._ports.in_exemption() or self._ports.paused(now):
-            return "Not now: tasks are paused (an exemption or a vacation)."
+            return "Not now: tasks are paused (an exemption, a health break or a vacation)."
         started = self._ports.window_started()
         if started is not None and now - started < EXTRA_WINDOW_WAIT:
             return f"Not in a Penalty Window's first day. Ask again after {self._ports.local_clock(started + EXTRA_WINDOW_WAIT)}."

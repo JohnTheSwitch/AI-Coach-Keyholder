@@ -56,6 +56,15 @@ def test_a_missed_full_session_breaks_it(w) -> None:
     assert [r["training_streak_after"] for r in w.rows()] == [1, 0, 1]
 
 
+def test_on_a_health_break_it_stands_still_and_the_day_still_earns(w) -> None:
+    for i in range(3):
+        w.task.resting_on = (lambda start, end: True) if i == 1 else None                       # D290
+        w.task.run(local(MON + timedelta(days=i + 1), 0, 5))
+    rows = w.rows()
+    assert [r["training_streak_after"] for r in rows] == [1, None, 2]
+    assert rows[1]["clean"] == 1 and Decimal(rows[1]["progress"]) > 0 and not rows[1]["paused"]
+
+
 def test_off_for_other_wearers(tmp_path) -> None:
     world = World(tmp_path)
     world.task.run(local(MON + timedelta(days=1), 0, 5))

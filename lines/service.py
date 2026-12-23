@@ -182,6 +182,7 @@ class LineService:
         self.user_id = user_id
         self.paper: PaperPort | None = None          # set by the wiring when Chaster tasks work (lines on paper)
         self.grow_on = False                         # D221: set by the wiring for the owner only (never another wearer)
+        self.resting: Callable[[datetime], bool] = lambda now: False   # D290: on a health break no new sheet goes on Chaster
         self.toy = None                              # D238: toy_control.session.ToySessions, the owner's only ("Plug instead")
         self.toy_level: Callable[[], float] = lambda: 0.5
         self.zone = None                             # D238: his local zone (ZoneInfo), for "one plug session a day"; None: UTC
@@ -236,6 +237,9 @@ class LineService:
         except Exception:
             logger.exception("Whether a health need covered the day could not be read; the lines do not grow.")
             return
+        from health_break.service import health_break_between_in_transaction
+        if health_break_between_in_transaction(tx, self.user_id, lo_s, hi_s):
+            return                                               # D290
         if tx.fetch_one("SELECT 1 FROM line_assignments WHERE user_id = ? AND progress_at >= ? AND progress_at <= ? LIMIT 1",
                         (self.user_id, lo_s, hi_s)):
             return
@@ -850,6 +854,8 @@ class LineService:
             return
         lock_id = port.lock_id(now)
         if lock_id is None or port.halted() or port.slot_taken() or port.chaster.current_task(lock_id) is not None:
+            return
+        if self.resting(now):
             return
         self._put_on_chaster(rows[0], lock_id, now)
 

@@ -243,6 +243,7 @@ class ApplicationService:
         self.lines = None
         self.fact_check = None                  # D285: (reply, at) -> the records' answer when the reply denies what they show, or None
         self.ratchet_tone = None                 # D254: `() -> str | None`, the ratchet's step 1 (a stricter tone); set by the wiring
+        self.health_break = None                 # D290: health_break.service.HealthBreak
         self.gaming = None                       # D248: gaming.service.GamingMode, the owner's "gaming" / "gaming off"
         self.respect = None             # D186: protocol.respect.RespectRule.before_model, right before the conversation (owner only)
         self.sleep_photo = None         # health_data.sleep_photo.SleepPhoto (owner, 2026-12-03): a Sleep Score screenshot in a DM
@@ -634,6 +635,15 @@ class ApplicationService:
                 if logged is not None:
                     return logged
 
+            if self.health_break is not None:
+                try:
+                    break_reply = self.health_break.command(user.id, incoming.text, incoming.received_at)
+                except Exception:
+                    logger.exception("A message about the health break could not be read; it is handled normally.")
+                    break_reply = None
+                if break_reply is not None:
+                    return break_reply
+
             if self.gaming is not None:
                 try:
                     gaming_reply = self.gaming.command(user.id, incoming.text, incoming.received_at)
@@ -788,6 +798,14 @@ class ApplicationService:
                     tone = None
             if tone:
                 chat_context = tone if chat_context is None else f"{chat_context}\n\n{tone}"
+            if getattr(self, "health_break", None) is not None and user.id == self.health_break.user_id:
+                try:
+                    rest = self.health_break.tone(incoming.received_at)
+                except Exception:
+                    log_fallback(logger, "The health break could not be read; the reply goes without it.")
+                    rest = None
+                if rest:
+                    chat_context = rest if chat_context is None else f"{chat_context}\n\n{rest}"
             context_kwargs: dict = (
                 {"extra_system_context": chat_context, "remember_exchange": True} if chat_context is not None else {}
             )

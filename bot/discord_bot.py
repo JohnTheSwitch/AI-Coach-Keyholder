@@ -237,6 +237,7 @@ class CoachKeyholderBot(discord.Client):
         self.tease_rewards_loop = None           # D252: tease_rewards.service.TeaseRewards.loop: workouts earn tease sessions
         self.evening_summary_loop = None         # D250: evening_summary.service.EveningSummary.loop: the 21:00 summary
         self.effects_loop = None                 # D249: effects.service.EffectsRecord.loop: one effect line per cause
+        self.health_break_loop = None            # D290: health_break.service.HealthBreak.loop: its question and its end
         self.gaming_loop = None                  # D248: gaming.service.GamingMode.loop: gaming mode's question and its end
         self.keyholder_activity_loop = None      # system.keyholder_activity.KeyholderActivityWatch.loop (D120, owner 2026-12-05)
         self._extension_guard_task: asyncio.Task | None = None
@@ -347,6 +348,8 @@ class CoachKeyholderBot(discord.Client):
             self._evening_summary_task = asyncio.create_task(self.evening_summary_loop, name="evening-summary")
         if self.effects_loop is not None:
             self._effects_task = asyncio.create_task(self.effects_loop, name="effects")
+        if self.health_break_loop is not None:
+            self._health_break_task = asyncio.create_task(self.health_break_loop, name="health-break")
         if self.gaming_loop is not None:
             self._gaming_task = asyncio.create_task(self.gaming_loop, name="gaming")
         if self.keyholder_activity_loop is not None:
@@ -1599,8 +1602,12 @@ def main() -> None:
     # Proof spot checks (owner, 2026-11-13; honesty and proof, slice 3): a random share of timely Done reports is checked through a Chaster task.
     from system.proof_wiring import build_proof_checks, proof_loop
     proof_notes: list[str] = []
+    # D290 (owner, 2026-12-23): a health break stops tasks, workouts, spot checks, chores and photo check-ins; the days still count.
+    from health_break.service import HealthBreak, PausedOrResting
+    health_break = HealthBreak(core, user_id=config.check_in_user_id or config.chaster_execution_wearer_user_id or config.owner_user_id)
+    application_service.health_break = health_break
     proof_checks = build_proof_checks(config, core, coach_dm=coach_dm, signals=detectors.signals, keyholder_tokens=background_tokens or chaster_token_manager,
-                                      lock_client=chaster_lock_client, owner_lock=wiring.owner_lock, vacation=wiring.vacation,
+                                      lock_client=chaster_lock_client, owner_lock=wiring.owner_lock, vacation=PausedOrResting(wiring.vacation, core),
                                       window_cfg=window_config_from(config), clock=clock, notes=proof_notes)
     for note in proof_notes:
         (logger.warning if "NOT active" in note else logger.info)(note)
@@ -1832,6 +1839,7 @@ def main() -> None:
                                               (ex is not None and ex.wear_exemption_in_force(u)) or halted())
         wiring.check_ins.photo_suspended = (lambda now, ex=bot.exemptions, u=wiring.check_ins.user_id:
                                             ex is not None and ex.wear_exemption_in_force(u))
+        wiring.check_ins.resting, wiring.check_ins.morning_extra = health_break.is_on, health_break.morning_question             # D290
         # The protocol ladder, no debate, the wellbeing check (owner, 2026-11-16; autonomous queue A2-A4).
         from obedience.service import get_obedience_today
         from system.protocol_wiring import build_protocol, protocol_loop
@@ -1839,7 +1847,8 @@ def main() -> None:
         wiring.check_ins.morning_enabled = lambda u=wiring.check_ins.user_id: features.is_on(u, "morning_report")
         ladder = build_protocol(core, user_id=wiring.check_ins.user_id, check_ins=wiring.check_ins, window_cfg=_cfg,
                                 enabled=lambda u=wiring.check_ins.user_id: features.is_on(u, "protocol"),
-                                paused=lambda now, u=wiring.check_ins.user_id: wiring.check_ins.morning_suspended(now) or wiring.vacation.is_paused(u, now),
+                                paused=lambda now, u=wiring.check_ins.user_id: (wiring.check_ins.morning_suspended(now) or wiring.vacation.is_paused(u, now)
+                                                                                        or health_break.is_on(now)),
                                 todays_task_open=lambda now, u=wiring.check_ins.user_id: any(
                                     t["state"] == "in Chaster, photo not sent yet" for t in get_obedience_today(core, u, _cfg.local(now).date().isoformat())))
         application_service.protocol_gate = ladder.gate
@@ -1853,7 +1862,7 @@ def main() -> None:
                                         blocked=lambda now, u=wiring.check_ins.user_id: (not features.is_on(u, "temptations")
                                                                                          or (obedience is not None and "deep_diver" not in obedience.owned_gear())
                                                                                          or wiring.check_ins.morning_suspended(now)
-                                                                                         or wiring.vacation.is_paused(u, now) or _window_left(now) is not None))
+                                                                                         or wiring.vacation.is_paused(u, now) or health_break.is_on(now) or _window_left(now) is not None))
         from system.dm_actions import ObedienceDm as _TemptationDm
         bot.dm_actions["temptation"] = _TemptationDm(temptations, resolve_user=resolve_user, now=clock.now)
         # Owner, 2026-11-28 ("controlled by the system in every single task having it"): the bot runs the Deep Diver for an accepted temptation.
@@ -1966,7 +1975,7 @@ def main() -> None:
                     lines_owed=lambda: get_lines_owed(core, notice_user),
                     today_tasks=lambda d: get_obedience_today(core, notice_user, d, clock=_hhmm),
                     opening=lambda now: get_opening_for_context(core, notice_user, now, _hhmm),
-                    planned=lambda d: get_planned_sessions(core, notice_user, d, d).get(d))
+                    planned=lambda d: None if health_break.is_on(clock.now()) else get_planned_sessions(core, notice_user, d, d).get(d))
                 summary.token_waits_for = lambda now, w=wiring: w.daily.get_token_waits_for(now) if getattr(w, "daily", None) is not None else None   # D273
                 set_deferral(fold_until(_ez, user_id=notice_user))
                 bot.evening_summary_loop = summary.loop(now=clock.now)
@@ -1975,6 +1984,7 @@ def main() -> None:
             except Exception:
                 logger.exception("The evening summary could not be set up; NOT active.")
         if notice_user == config.owner_user_id:
+            line_service.resting = health_break.is_on          # D290
             line_service.grow_on = True          # D221 (Claude, 2026-12-17 mandate): his owed lines grow on a day with none written
             # D238 (owner, 2026-12-18): "Plug instead" runs his Deep Diver through the obedience module's one toy session slot.
             if obedience is not None and getattr(obedience, "toy", None) is not None:
@@ -2267,6 +2277,17 @@ def main() -> None:
             logger.info("Gaming mode is available (say `gaming`; it ends by itself after 2 hours).")
         except Exception:
             logger.exception("Gaming mode could not be set up; NOT active.")
+    from system.dm_actions import ObedienceDm as _BreakDm
+    bot.dm_actions["healthbreak"] = _BreakDm(health_break, resolve_user=resolve_user, now=clock.now)
+    bot.health_break_loop = health_break.loop(now=clock.now)
+    if wiring.daily is not None:
+        from health_break.service import health_break_between_in_transaction
+        from infrastructure.time_format import iso as _hb_iso
+
+        def _rested(start, end, u=health_break.user_id) -> bool:
+            with core.transaction() as tx:
+                return health_break_between_in_transaction(tx, u, _hb_iso(start), _hb_iso(end))
+        wiring.daily.resting_on = _rested
     # Owner, 2026-12-01 ("Make yourself tools to control and correct things ... something like an api"): Claude's queued commands.
     try:
         from system.claude_ops_wiring import build_claude_ops
@@ -2277,7 +2298,7 @@ def main() -> None:
             honesty_domain=getattr(config, "honesty_trust_domain", None) or "honesty",
             exemptions=getattr(bot, "exemptions", None), lines=getattr(application_service, "lines", None),
             health=getattr(bot, "health_data", None), routine_domain=config.check_in_trust_domain or "routine",
-            tokens=True, check_ins=getattr(wiring, "check_ins", None)).loop(clock)
+            tokens=True, check_ins=getattr(wiring, "check_ins", None), health_break=health_break).loop(clock)
         logger.info("Claude commands are active: `cli claude run` queues them, the bot carries them out every 30 s.")
     except Exception:
         logger.exception("Claude commands could not be set up; NOT active.")

@@ -71,6 +71,14 @@ def test_a_sheet_photo_under_review_counts_as_written(tmp_path) -> None:
     assert owed(db)[0]["required"] == 40
 
 
+def test_never_on_a_health_break(tmp_path) -> None:
+    from health_break.service import HealthBreak
+    db, s = growing(tmp_path)
+    HealthBreak(db, user_id=U).start("knee", reason="r", now=datetime(2026, 11, 18, 9, 0, tzinfo=timezone.utc))
+    day_done(s, db)
+    assert owed(db)[0]["required"] == 40
+
+
 def test_never_on_a_paused_day(tmp_path) -> None:
     db, s = growing(tmp_path)
     day_done(s, db, paused=True)

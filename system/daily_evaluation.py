@@ -141,6 +141,7 @@ class DailyEvaluationTask:
         self._paused_between = paused_between
         # Owner, 2026-11-29: (local date) -> bool, a task came off that day for "I have plans". Set by the wiring (obedience).
         self.plans_on = None
+        self.resting_on = None                 # D290: `(start, end) -> bool`, a health break ran that day: the training streak stands still
         # Owner, 2026-12-06 ("Yes, build it"): after a day that pushed back the token that pays for the release, a DM with the old and new day
         # (system/release_token_forecast.py). His install only; set by the wiring.
         self.release_forecast = False
@@ -482,7 +483,7 @@ class DailyEvaluationTask:
         )
         self._log_facts(day, facts, "clean" if clean else "not clean")
         try:
-            trained = self._training_ok(day) if self.training_milestones else None
+            trained = self._training_ok(day) if self.training_milestones and not (self.resting_on and self.resting_on(*self._bounds(day))) else None
         except Exception:
             logger.exception("The day's training could not be read; the training streak is left as it was.")
             trained = None

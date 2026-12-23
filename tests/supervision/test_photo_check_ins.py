@@ -191,6 +191,14 @@ class TestDuringAWearExemption:
         e.svc.tick(due(e))
         assert photos(e)[0]["status"] == "skipped" and e.sender.sent == []
 
+    def test_none_is_sent_or_ordered_on_a_health_break(self, tmp_path) -> None:
+        e = photo_env(tmp_path)                                         # D290
+        e.svc.resting = lambda now: True
+        e.svc.tick(local(MON, 9))
+        e.svc.tick(due(e))
+        assert photos(e)[0]["status"] == "skipped" and e.sender.sent == []
+        assert e.svc.order_photo_by_claude(due(e), reason="r") is None
+
     def test_an_open_one_is_skipped_not_missed(self, tmp_path) -> None:
         e = photo_env(tmp_path)
         e.svc.tick(local(MON, 9))
