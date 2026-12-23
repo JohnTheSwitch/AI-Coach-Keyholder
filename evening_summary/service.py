@@ -97,7 +97,9 @@ class EveningSummary:
 
         open_items = []
         for t in self._read("today's tasks", lambda: self._tasks(today.isoformat()), []):
-            if t.get("due"):
+            if t.get("asking"):
+                open_items.append("today's task: answer \"Are you alone right now?\" before midnight, or it counts as missed")
+            elif t.get("due"):
                 open_items.append(f"{str(t['task']).strip().rstrip('.:')} (due {t['due']})")
         owed = self._read("owed lines", self._lines, None) or {}
         if owed.get("owed"):

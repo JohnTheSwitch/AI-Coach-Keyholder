@@ -75,6 +75,13 @@ def test_the_summary_says_the_day_and_takes_in_what_waited(fx) -> None:
     assert "**Also today**\n\u2022 penalty_window notice" in text and "effects_small notice" not in text
 
 
+def test_an_unanswered_alone_question_is_named_as_open(fx) -> None:
+    core, summary = fx
+    summary._tasks = lambda d: [{"task": "chosen when he says he is alone", "state": "waiting", "asking": True}]
+    assert summary.tick(NINE_PM) is True
+    assert "answer \"Are you alone right now?\" before midnight" in rows(core)[0]["text"]
+
+
 def test_a_part_that_cannot_be_read_is_left_out(fx) -> None:
     core, summary = fx
     summary._lines = lambda: 1 / 0

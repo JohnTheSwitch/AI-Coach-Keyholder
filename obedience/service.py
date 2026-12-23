@@ -823,7 +823,9 @@ def get_obedience_today(core: CoreDatabase, user_id: str, local_date: str, clock
         # that is closed without ever being chosen is no task at all today, never one still to come.
         unnamed = ("chosen when he says he is alone" if r["status"] == "asking" else
                    "none: it came off before a task was chosen" if r["status"] in ("skipped", "cancelled", "failed") else "not chosen yet")
-        out.append({"kind": kind, "task": chaster_brief(r["text"] or "") or unnamed, "state": state, **due})
+        # D289: a mandatory task whose question is unanswered has no deadline yet, but counts as missed at midnight.
+        asking = {"asking": True} if r["status"] == "asking" and r["slot"] not in (OPTIONAL_SLOT, *DOOR_SLOTS) else {}
+        out.append({"kind": kind, "task": chaster_brief(r["text"] or "") or unnamed, "state": state, **due, **asking})
     return out
 
 
