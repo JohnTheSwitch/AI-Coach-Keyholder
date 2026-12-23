@@ -1452,6 +1452,20 @@ def main() -> None:
                     display_name=name, chaster_account_id=account, invited_by=f"owner:{config.owner_user_id}", now=now),
                 send=chaster_adapter.send_now, invitation=_invitation, now=clock.now)
             bot.dm_actions["joinreq"] = inbox.join
+            # D287 (owner, 2026-12-23): their public statistics with every request, and his saved message to a good fit. Only Approve invites.
+            from chaster.profile_client import ChasterProfileClient as _Profiles
+            from messaging.applicants import Applicants, saved_message
+
+            def _only_theirs(conversation_id: str, account: str, now, _t=chat_tokens, _c=chat_client):
+                found = _t.call_with_token(kh_user, now=now, operation=lambda token: _c.list_messages(access_token=token, conversation_id=conversation_id))
+                return bool(found) and all(m.get("user") == account for m in found)
+
+            inbox.applicants = Applicants(
+                profile=lambda name, now, _p=_Profiles(): chat_tokens.call_with_token(
+                    kh_user, now=now, operation=lambda token: _p.get_public_profile(access_token=token, username=name)),
+                places_taken=lambda _reg=platform.registry: sum(not t.is_tenant_zero for t in _reg.list_tenants()),
+                known=lambda account, _reg=platform.registry: any(t.chaster_account_id == account for t in _reg.list_tenants(include_removed=True)),
+                message=lambda _f=Path(config.db_path).parent / "tester_message.txt": saved_message(_f), only_theirs=_only_theirs, send=chaster_adapter.send_whole)
     def research_exporters():
         found = [wiring.research_exporter] if wiring.research_exporter is not None else []
         if bot.tenant_supervisor is not None:

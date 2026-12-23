@@ -147,6 +147,16 @@ class ChasterMessagingAdapter(BaseMessagingAdapter):
             return False
         return self._send_sync(conversation_id, content, tuple(pictures or ()))
 
+    def send_whole(self, conversation_id: str, content: str) -> bool:
+        """D287: the owner's own message in one piece, without "(1/2)" (1,700 characters went through on 2026-12-23)."""
+        try:
+            self._tokens.call_with_token(self._bot_user_id, now=self._clock.now(), operation=lambda token: self._client.send_message(
+                access_token=token, conversation_id=conversation_id, message=content))
+            return True
+        except Exception as exc:
+            logger.warning("Chaster delivery failed (%s, status %s: %s).", type(exc).__name__, getattr(exc, "status_code", None), str(exc)[:200])
+            return False
+
     # ------------------------------------------------------------------ internals
 
     def _upload(self, pictures: tuple[bytes, ...]) -> str | None:

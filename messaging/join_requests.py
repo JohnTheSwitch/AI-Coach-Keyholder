@@ -2,7 +2,8 @@
 messaging/join_requests.py
 
 New wearers over Chaster (owner, 2026-11-28: "You approve first"). Someone unknown messages the keyholder account: the inbox watch records a
-join request and forwards the message to the owner with Approve / Ignore. Nothing is sent to them before he approves. Approve invites them
+join request and forwards the message to the owner with Approve / Ignore. Before he approves they get at most his own saved message (D287,
+messaging/applicants.py), never an invitation. Approve invites them
 (`TenantRegistry.invite_chaster`) and sends the invitation into their Chaster conversation; they `accept` there, and from then on they are an
 additional wearer whose channel is Chaster. Only the owner's own press decides (the facade resolves who pressed first).
 """
@@ -24,6 +25,11 @@ from infrastructure.time_format import iso as _iso
 logger = logging.getLogger("ai_coach_keyholder.messaging.join_requests")
 
 __all__ = ["JoinRequests"]
+
+
+def _buttons(request_id: str) -> tuple[ActionSpec, ...]:
+    return (ActionSpec(action_id=f"joinreq:approve:{request_id}", label="Approve: invite them", style="success"),
+            ActionSpec(action_id=f"joinreq:ignore:{request_id}", label="Ignore"))
 
 
 class JoinRequests:
@@ -50,8 +56,14 @@ class JoinRequests:
 
         if not apply_transition(self._core, write=write):
             return None
-        return request_id, (ActionSpec(action_id=f"joinreq:approve:{request_id}", label="Approve: invite them", style="success"),
-                            ActionSpec(action_id=f"joinreq:ignore:{request_id}", label="Ignore"))
+        return request_id, _buttons(request_id)
+
+    def heard_before(self, account: str) -> tuple[bool, tuple]:
+        """D287: (any earlier request of that account, the buttons of the one still open)."""
+        with self._core.transaction() as tx:
+            rows = tx.fetch_all("SELECT id, status FROM chaster_join_requests WHERE chaster_account_id = ? ORDER BY created_at DESC", (account,))
+        still = next((r["id"] for r in rows if r["status"] == "open"), None)
+        return bool(rows), _buttons(still) if still is not None else ()
 
     def press(self, *, discord_user_id: str, action: str, ident: str) -> OutgoingMessage:
         user = self._resolve(discord_user_id)

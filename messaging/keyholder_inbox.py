@@ -5,7 +5,7 @@ KeyholderInboxWatch (owner, 2026-11-13: "I won't be online on this account"): th
 person, but strangers may message it, for example someone who joined its premade lock by mistake and needs releasing. This watch lists the
 account's Chaster conversations (`GET /conversations`, statuses `pending` (message requests) and `approved`; scope `messaging`; read-only)
 and FORWARDS each new message from anyone but the owner and the account itself to the owner's Discord DM, once. Owner's choice: forward
-only. Nothing is ever sent from the account, nothing is answered, nothing touches a lock.
+only; since D287 somebody new who fits his limits gets his own saved message (messaging/applicants.py), nothing else is sent, nothing touches a lock.
 
 Only each conversation's `lastMessage` is read: several messages between two passes arrive as the newest one, with a note to open the
 conversation. The first pass ever is the baseline: what is already there is recorded and not forwarded. State lives in `keyholder_inbox_seen`
@@ -59,6 +59,7 @@ class KeyholderInboxWatch:
     on_invited: Callable[[str, str, str], None] | None = None
     invited_since: Callable[[str], datetime | None] | None = None
     join = None
+    applicants = None                 # D287: messaging.applicants.Applicants: their public statistics, and the owner's saved message to a good fit
 
     def __init__(self, core: CoreDatabase, *, tokens, client, keyholder_user_id: str, own_account_id: Callable[[], str | None],
                  owner_account_id: str | None, notify: Callable[..., None]) -> None:
@@ -126,12 +127,27 @@ class KeyholderInboxWatch:
                 text = last.get("message") if isinstance(last.get("message"), str) else ""
                 excerpt = text[:EXCERPT] + ("..." if len(text) > EXCERPT else "")
                 name = _username(conversation.get("users"), sender)
+                fit = self.applicants.look(name, text, now) if self.applicants is not None else None
+                before, still_open = self.join.heard_before(sender)
+                if fit is not None and fit.kind == "no":              # D287: nothing to approve, nothing sent
+                    self._notify(f"keyholder_inbox:{last['_id']}", f"New Chaster message to your keyholder account from {name}: \"{excerpt}\" {fit.words} "
+                                                                   "I sent nothing, and there is nothing to approve.")
+                    self._handled(conversation_id, last["_id"], now)
+                    forwarded += 1
+                    continue
                 made = self.join.record(account=sender, username=name, conversation_id=conversation_id, now=now)
                 self._notify(f"keyholder_inbox:{last['_id']}",
                              f"New Chaster message to your keyholder account from {name}: \"{excerpt}\" "
-                             + ("Should they join as a wearer? Nothing is sent to them unless you approve." if made else
+                             + (f"{fit.words} " if fit is not None else "")
+                             + ("Should they join as a wearer? " + ("They are invited only if you approve." if self.applicants is not None else
+                                                                    "Nothing is sent to them unless you approve.") if made else
                                 "Their join request is already waiting for you."),
-                             *((made[1],) if made else ()))
+                             *((made[1],) if made else (still_open,) if still_open else ()))
+                if made and fit is not None:
+                    self._handled(conversation_id, last["_id"], now)      # first: a failure below never sends the message twice
+                    done = ("You decided about them before, so I sent nothing." if before else
+                            self.applicants.answer(fit, account=sender, conversation_id=conversation_id, text=text, now=now))
+                    self._notify(f"keyholder_inbox:answered:{last['_id']}", f"{name}: {done}")
                 forwarded += 1
                 worth = False
             if worth:
@@ -142,15 +158,18 @@ class KeyholderInboxWatch:
                              f"New Chaster message to your keyholder account{request} from {_username(conversation.get('users'), sender)}: "
                              f"\"{excerpt}\" Open the conversation on Chaster for the rest; nothing was answered.")
                 forwarded += 1
-            with self._core.transaction() as tx:
-                tx.execute("INSERT INTO keyholder_inbox_seen (conversation_id, last_message_id, seen_at) VALUES (?, ?, ?) "
-                           "ON CONFLICT(conversation_id) DO UPDATE SET last_message_id = excluded.last_message_id, seen_at = excluded.seen_at",
-                           (conversation_id, last["_id"], _iso(now)))
+            self._handled(conversation_id, last["_id"], now)
         if baseline:
             with self._core.transaction() as tx:
                 tx.execute("INSERT OR IGNORE INTO keyholder_inbox_seen (conversation_id, last_message_id, seen_at) VALUES (?, '-', ?)", (_BASELINE, _iso(now)))
         return forwarded
 
+
+    def _handled(self, conversation_id: str, message_id: str, now: datetime) -> None:
+        with self._core.transaction() as tx:
+            tx.execute("INSERT INTO keyholder_inbox_seen (conversation_id, last_message_id, seen_at) VALUES (?, ?, ?) "
+                       "ON CONFLICT(conversation_id) DO UPDATE SET last_message_id = excluded.last_message_id, seen_at = excluded.seen_at",
+                       (conversation_id, message_id, _iso(now)))
 
     # ------------------------------------------------------------------ an invited person (D156)
 
