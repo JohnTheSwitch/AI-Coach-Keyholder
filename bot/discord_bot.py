@@ -1227,6 +1227,12 @@ def main() -> None:
             token_day_if_missed=lambda training, w=wiring: (w.daily.get_token_day_if_missed(training=training)
                                                              if getattr(w, "daily", None) is not None else (None, None)),
             token_waits_for=lambda w=wiring: w.daily.get_token_waits_for(clock.now()) if getattr(w, "daily", None) is not None else None).answer      # D273
+    if _rt is not None and getattr(_rt, "offers", None) is not None:        # D279 (owner, 2026-12-23): he starts a due release himself
+        from system.dm_actions import ObedienceDm
+        application_service.release_status = _rt.offers.in_words(application_service.release_status)
+        bot.dm_actions["release"] = ObedienceDm(_rt.offers, resolve_user=resolve_user, now=clock.now)
+        _allowed = _rt.offers.busy
+        _rt.offers.busy = lambda now, b=bot, u=_rt.user_id: _allowed(now) or (b.exemptions is not None and b.exemptions.in_force_kind(u) is not None)
     from features.service import Features
     features = Features(core)                     # owner, 2026-11-16: per-wearer feature switches (`features`, `<feature> off|on`)
     # Owner, 2026-11-25: `schedule`: his own end of the school day per weekday (schedule_settings/).
@@ -2265,6 +2271,12 @@ def main() -> None:
             os._exit(0)
 
     serve_stop_requests(instance_guard, _stop_requested)
+    if os.name == "nt":                       # D280 (live, 2026-12-23): another program on the graphics card hands the replies to the smaller model
+        from conversation_engine.ollama_adapter import set_card_busy
+        from system.graphics_load import GraphicsLoad
+        card = GraphicsLoad()
+        card.busy()                            # the first reading, before anyone writes
+        set_card_busy(card.busy)
     bot.run(config.discord_token, log_handler=None)
 
 

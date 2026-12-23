@@ -28,4 +28,4 @@ def moment_of(message: UnifiedMessage, now: datetime) -> tuple[datetime, bool]:
 
 def too_late_to_open(action_id: str) -> bool:
     """A typed option that could open a lock."""
-    return action_id.startswith("exemption:") and not action_id.startswith(_STILL_RIGHT)
+    return action_id.startswith("release:") or action_id.startswith("exemption:") and not action_id.startswith(_STILL_RIGHT)

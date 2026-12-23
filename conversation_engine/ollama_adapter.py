@@ -70,6 +70,21 @@ def model_paused() -> bool:
         return bool(_MODEL_PAUSED and _MODEL_PAUSED[0]())
     except Exception:
         return False
+# D280: `busy() -> bool`: another program holds much of the graphics card, so the main model would not fit. Set once by the wiring.
+_CARD_BUSY: list = []
+
+
+def set_card_busy(busy) -> None:
+    _CARD_BUSY[:] = [busy] if busy is not None else []
+
+
+def card_busy() -> bool:
+    try:
+        return bool(_CARD_BUSY and _CARD_BUSY[0]())
+    except Exception:
+        return False
+
+
 STAYS_LOADED_SECONDS = 240.0
 DEFAULT_MAX_RESPONSE_BODY_BYTES = 1_000_000
 STRUCTURED_OVERHEAD_CHARACTERS = 2000   # JSON keys + the two side notes (300 + 500) + escaping
@@ -266,9 +281,9 @@ class OllamaConversationModel:
                 and getattr(self, "_loaded", None) in (None, self._current()))
 
     def _current(self) -> str:
-        """The model that answers now: the fallback while the main one is slow, else the main one."""
+        """The model that answers now: the fallback while the main one is slow or wouldn't fit on the card (D280), else the main one."""
         fallback, until = getattr(self, "_fallback", None), getattr(self, "_slow_until", None)    # tests build it without __init__
-        if fallback is not None and until is not None and time.monotonic() < until:
+        if fallback is not None and ((until is not None and time.monotonic() < until) or card_busy()):
             return fallback
         return self._model_name
 

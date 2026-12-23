@@ -95,6 +95,7 @@ class ChasterExecutor:
         self._max_per_run = max_per_run
         self._allow_barrier = allow_barrier_actions
         self._window_check = window_check
+        self.chosen_start: Callable[[datetime], bool] | None = None      # D279: the wearer started this release moments ago, so the hour is theirs
         # D159 (owner, 2026-12-10, for another wearer: let out "through using hygiene opening in chaster, not unlocking the whole lock"): when set,
         # a release opens the lock through this port, `(release id, now) -> TransportResult`, and the freeze stays on. None = an unfreeze, as before.
         self.release_opener: Callable[[str, datetime], TransportResult] | None = None
@@ -256,7 +257,8 @@ class ChasterExecutor:
                 return refuse("the timer to 0 is for another lock than the one observed")
             if remaining_seconds(obs, now) < 60:
                 return refuse("no remaining time to remove")
-        if action == ActionType.UNFREEZE and self._window_check is not None and not self._window_check(now):
+        if action == ActionType.UNFREEZE and self._window_check is not None and not self._window_check(now) and not (
+                self.chosen_start is not None and self.chosen_start(now)):
             return refuse("barrier release outside a discretionary window")
         if not obs.chaster_lock_id or not obs.chaster_lock_id.strip():
             return refuse("no lock id")

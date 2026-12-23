@@ -33,6 +33,7 @@ __all__ = ["ReleaseNotifier", "ELIGIBLE_NOW", "CHECK_IN_PROMPT", "OPENING_PROMPT
 ELIGIBLE_NOW = "You're eligible for release today! Releasing you now."
 CHECK_IN_PROMPT = "You're eligible for release today! Please complete your quick daily check-in first to execute the unfreeze. Just reply here: how did today go?"
 OPENING_PROMPT = "You're eligible for release today! Please complete your quick daily check-in first, then I open your lock. Just reply here: how did today go?"
+OFFER_PROMPT = "You're eligible for release today! Please complete your quick daily check-in first; then you choose when your release starts. Just reply here: how did today go?"
 AFTER_CHECK_IN = "Thanks, check-in received. Releasing you now."
 WINDOW_CLOSED = "Today's release window has closed, so your release moves to the next open window. Nothing else is needed from you."
 
@@ -45,6 +46,7 @@ class ReleaseNotifier:
         self._send = send
         self._today = today
         self._check_ins = check_ins
+        self.offers_start = False                     # D279: the wearer starts it (system/release_offer.py), so no text here says it opens now
         self.check_in_prompt = CHECK_IN_PROMPT        # D159: another wearer's release opens the lock instead of unfreezing it (OPENING_PROMPT)
 
     def clear_to_release(self, now: datetime) -> bool:
@@ -54,15 +56,17 @@ class ReleaseNotifier:
         gate = self._check_ins
         if gate is None or not gate.release_check_in_required(now) or gate.daily_check_in_complete(now):
             if row is None or row["eligible_at"] is None:
-                self._tell(ELIGIBLE_NOW)
+                if not self.offers_start:
+                    self._tell(ELIGIBLE_NOW)
                 self._mark(day, now, "eligible_at", "ready_at")
             elif row["ready_at"] is None:
-                self._tell(AFTER_CHECK_IN)
+                if not self.offers_start:
+                    self._tell(AFTER_CHECK_IN)
                 self._mark(day, now, "ready_at")
             return True
         if row is not None and row["prompted_at"] is not None:
             return False                                 # already asked today: the prompt is open
-        outcome = gate.open_release_check_in(self.check_in_prompt, now)
+        outcome = gate.open_release_check_in(OFFER_PROMPT if self.offers_start else self.check_in_prompt, now)
         if outcome is SendOutcome.UNDELIVERABLE:
             logger.warning("The release prompt could not be delivered; releasing anyway, a hold nobody can be told about is a silent block.")
             self._mark(day, now, "eligible_at")

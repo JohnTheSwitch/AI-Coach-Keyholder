@@ -48,8 +48,8 @@ class TestProvider:
         ReleasePhaseContextProvider(get_phase=lambda s: seen.append(s)).provide_context(subject_key="user-9", now=NOW)
         assert seen == ["user-9"]
 
-    def test_allowed_values_are_exactly_the_two_enums(self) -> None:
-        assert ALLOWED_RELEASE_PHASES == {"requirements_met_pending", "requirements_not_met"}
+    def test_allowed_values_are_exactly_these_enums(self) -> None:
+        assert ALLOWED_RELEASE_PHASES == {"requirements_met_pending", "requirements_not_met", "release_offered"}
 
 
 class TestPromptRendering:

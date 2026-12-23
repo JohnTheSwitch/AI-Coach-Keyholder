@@ -32,10 +32,12 @@ from typing import Callable
 
 from chaster.models import ChasterProviderObservation, ChasterProviderStatus, bot_holds
 from infrastructure.decision_log import release_decision
+from infrastructure.time_format import parse_iso
 from release_engine.service import CommitStatus, ProviderState, ReleaseEngine, ReleaseGates
 from rules_engine.limits import LOCK_DATA_MAX_AGE
 from rules_engine.models import ActionType, DecisionStatus
 from rules_engine.repository import RulesEngineService
+from system.release_offer import HELD, OPENS_WITHIN, RAN_OUT
 
 logger = logging.getLogger("ai_coach_keyholder.system.release_tick")
 
@@ -120,6 +122,8 @@ class ReleaseEnginePeriodicTask:
         self.conditioning = None
         # Phase J2: system.release_notice.ReleaseNotifier when messages can be sent: the user is told before a release, never left wondering.
         self.notifier = None
+        # D279 (owner, 2026-12-23): system.release_offer.ReleaseOffers; a due release is offered and the wearer starts it. None: it opens by itself.
+        self.offers = None
         self._last_logged: tuple[str, ...] = ()
 
     @property
@@ -217,6 +221,8 @@ class ReleaseEnginePeriodicTask:
         if veto is not None:
             if self._engine.cancel_plan(user_id=self._user, reason=veto, now=now):
                 report.add(f"plan_cancelled:{veto}")
+                if self.offers is not None:
+                    self.offers.close("held", now, tell=HELD)
             elif self._engine.get_balance(self._user) >= 1:
                 report.add(f"release_held:{veto}")          # a token waits, and the log says why (live, 2026-11-12: two silent days)
             # The backstop deliberately ignores vetoes.
@@ -239,6 +245,11 @@ class ReleaseEnginePeriodicTask:
                 report.add("plan_created")
                 planned = True
 
+        if planned and self.offers is not None and (offer := self.offers.current()) is not None:
+            self._offered(offer, now, report)
+            self._maybe_backstop(now, report)
+            return report
+
         if planned and hasattr(self._engine, "same_day"):
             self._engine.same_day(user_id=self._user, now=now)   # owner, 2026-11-17: a release earned today stays today when it can
         if planned and hasattr(self._engine, "into_own_hours"):
@@ -258,6 +269,10 @@ class ReleaseEnginePeriodicTask:
                 report.add("release_waiting_for_check_in")       # told, not silent; nothing spent
                 self._maybe_backstop(now, report)
                 return report
+            if self.offers is not None and self._engine.release_ready(self._user, gates, now):
+                report.add("release_offered" if self.offers.offer(now) else "release_offer_failed")
+                self._maybe_backstop(now, report)
+                return report
             outcome = self._engine.commit_authorization(user_id=self._user, gates=gates, now=now)
             report.add(f"commit:{outcome.status.value}")
             if outcome.status is CommitStatus.AUTHORIZED:
@@ -268,6 +283,30 @@ class ReleaseEnginePeriodicTask:
 
         self._maybe_backstop(now, report)
         return report
+
+    def _offered(self, offer, now: datetime, report: TickReport) -> None:
+        """D279: an open offer waits, runs out (nothing spent, drawn again), or was started and opens now."""
+        if offer["started_at"] is None:
+            if now < parse_iso(offer["ends_at"]):
+                report.add("release_offer_waits")
+            elif self._engine.draw_again(user_id=self._user, now=now):
+                self.offers.close("ran_out", now, tell=RAN_OUT)
+                report.add("release_offer_ran_out")
+            return
+        if now - parse_iso(offer["started_at"]) > OPENS_WITHIN:
+            self.offers.take_back_start(now)
+            report.add("release_start_taken_back")
+            return
+        if not self._can_execute or self._halted() or (self.release_busy is not None and self.release_busy(now)):
+            report.add("release_start_waits")
+            return
+        outcome = self._engine.commit_authorization(user_id=self._user, gates=self._gates(self._fresh_observation(now), now), now=now, chosen=True)
+        report.add(f"commit:{outcome.status.value}")
+        if outcome.status is CommitStatus.AUTHORIZED:
+            self.offers.close("opened", now)
+            self._record_unfreeze(outcome.authorization_id, "Release started by the wearer", now)
+        elif outcome.status in (CommitStatus.INSUFFICIENT_TOKENS, CommitStatus.VETOED):
+            self.offers.close("held", now, tell=HELD)
 
     def sync(self, now: datetime, report: TickReport | None = None) -> None:
         """Maps the execution plane's decision status onto the release state, step by step."""

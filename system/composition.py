@@ -130,7 +130,14 @@ class RulesExecutionWiring:
         except Exception:
             log_fallback(logger, "Whether the release is held could not be read; the model is told the requirements are not met.")
             held = True                                     # fail towards the claim that promises nothing
-        return "requirements_not_met" if held else phase
+        if held:
+            return "requirements_not_met"
+        offers = getattr(self.release_task, "offers", None)
+        try:
+            return "release_offered" if offers is not None and offers.waiting(offers.clock_now()) else phase       # D279
+        except Exception:
+            log_fallback(logger, "Whether a release is offered could not be read; the model gets the usual release state.")
+            return phase
 
 
 def research_link_configured(config) -> bool:
@@ -584,6 +591,13 @@ def build_rules_and_execution(
                     out.release_task.notifier = ReleaseNotifier(
                         core, user_id=wearer_id, send=_release_sender(notifications, check_in_sender, wearer_id, clock),
                         today=lambda now: window_cfg.local(now).date(), check_ins=out.check_ins)
+                    if notifications is not None:           # D279 (owner, 2026-12-23): the wearer starts a due release, within 12 hours
+                        from system.release_offer import ReleaseOffers
+                        offers = out.release_task.offers = ReleaseOffers(core, user_id=wearer_id, local=window_cfg.local, now=(clock or SystemClock()).now)
+                        out.release_task.notifier.offers_start = True
+                        if out.executor is not None:
+                            out.executor.chosen_start = offers.just_started
+                            offers.busy = lambda now, ex=out.executor: not ex.release_allowed(now)
                 conditioning = None
                 if getattr(config, "enable_slave_training", False):
                     from release_engine.conditioning import ProgressiveConditioning

@@ -80,6 +80,14 @@ class Life(E2E):
         for _ in range(0, minutes, step):
             self.w.clock.advance(timedelta(minutes=step))
             self.runtime.cycle()
+            self.start_offered()
+
+    def start_offered(self) -> None:
+        """D279: a due release is offered; this wearer starts it at once, with the button."""
+        offers, now = self.runtime.wiring.release_task.offers, self.w.clock.now()
+        if offers.waiting(now):
+            self.runtime.dm_actions["release"].press(discord_user_id=f"internal:{self.runtime.wearer_user_id}", action="start", ident=offers.current()["id"])
+            self.runtime.cycle()
 
     def to(self, moment) -> None:
         self.w.clock.set(moment)

@@ -1050,6 +1050,23 @@ def run_finding_withdraw(args, *, out, now, sources=None) -> int:
     return 0
 
 
+def run_release_refund(args, *, out, now, sources=None) -> int:
+    """D279: the token of a release the wearer could not use comes back. Nothing is sent."""
+    if not args.reason or not args.yes:
+        print("Refused: give a --reason and --yes.", file=out)
+        return 3
+    found = _wearer_db(args, out, sources)
+    if found is None:
+        return 3
+    db, _user, label = found
+    from release_engine.service import refund_release
+    if refund_release(db, release_id=args.release_id, reason=args.reason, now=now()) is None:
+        print("Nothing changed: no release with that id, or its token is back already.", file=out)
+        return 3
+    print(f"{label}: the token of release {args.release_id} is back; nothing was sent.", file=out)
+    return 0
+
+
 def run_notice_withdraw(args, *, out, now, sources=None) -> int:
     """D278 (live, 2026-12-23: a wrong late reply waited for a wearer's morning): a notice that has not gone out yet is taken back; nothing is sent.
     Without `--key` it lists what waits."""
@@ -1821,6 +1838,12 @@ def main(argv: list[str], *, out: TextIO | None = None,
     md.add_argument("--tenant", required=True, help="the wearer's tenant id")
     md.add_argument("--at", required=True, help="their local time, HH:MM (12:00 to 20:00)")
     md.add_argument("--yes", action="store_true", help="confirm")
+    rr = sub.add_parser("release-refund", help="LIVE, owner only (D279): the token of a release the wearer could not use comes back; nothing is sent.")
+    rr.add_argument("--owner-id", required=True)
+    rr.add_argument("--tenant")
+    rr.add_argument("--release-id", required=True)
+    rr.add_argument("--reason")
+    rr.add_argument("--yes", action="store_true")
     nw = sub.add_parser("notice-withdraw", help="LIVE, owner only (D278): takes back a notice that has not gone out yet; without --key it lists them.")
     nw.add_argument("--owner-id", required=True)
     nw.add_argument("--tenant")
@@ -2148,6 +2171,8 @@ def main(argv: list[str], *, out: TextIO | None = None,
         return run_morning_due(args, out=out, now=now)
     if args.command == "finding-withdraw":
         return run_finding_withdraw(args, out=out, now=now)
+    if args.command == "release-refund":
+        return run_release_refund(args, out=out, now=now)
     if args.command == "notice-withdraw":
         return run_notice_withdraw(args, out=out, now=now)
     if args.command == "release-to-partner":

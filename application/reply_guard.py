@@ -155,7 +155,16 @@ def _without(reply: str, *, confession: bool) -> str | None:
     return " ".join(s for s in _sentences(reply) if not drop(s))
 
 
+# D280 (live, 2026-12-23): "I heard you're starting your holidays today", said to the one who had just told her so.
+_HEARD = re.compile(r"(?P<at>^|[.!?]\s+)?\bI(?:['\u2019]ve| have)? (?:just )?hear(?:d)? (?:that )?(?P<you>you)(?=['\u2019](?:re|ve|ll|d)\b| (?:are|have|will|had|were)\b)", re.IGNORECASE)
+
+
+def told_not_heard(reply: str) -> str:
+    return _HEARD.sub(lambda m: (m["at"] + "You") if m["at"] is not None else "you", reply)
+
+
 def finish_reply(reply: str, user_message: str, *, confession: bool = False) -> str:
+    reply = told_not_heard(reply)
     if excuses_tasks(reply):
         reply = _without_excuses(reply)
     kept = _without(reply, confession=confession)

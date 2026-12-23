@@ -245,6 +245,20 @@ class ReleaseEngine:
             release_decision("Release moved into the wearer's own hours, while the bot runs.", new_planned_unfreeze_at=_iso(moved[-1]))
         return done
 
+    def draw_again(self, *, user_id: str, now: datetime) -> bool:
+        """D279: an offered release nobody started gets a new secret moment. The token stays."""
+        def write(tx: Transaction, _s: object) -> bool:
+            plan = tx.fetch_one("SELECT id FROM release_plans WHERE user_id = ? AND status = 'planned'", (user_id,))
+            seed = self._seed_factory()
+            target = plan_target(now, seed, self._cfg, self._lo, self._hi, self._until()) if plan is not None else None
+            if target is None:
+                return False
+            tx.execute("UPDATE release_plans SET target_at = ?, seed = ?, updated_at = ? WHERE id = ?", (_iso(target), seed, _iso(now), plan["id"]))
+            self._emit(tx, "release_plan.retargeted", {"plan_id": plan["id"]}, now)
+            return True
+
+        return apply_transition(self._core, write=write)
+
     def cancel_plan(self, *, user_id: str, reason: str, now: datetime) -> bool:
         def write(tx: Transaction, _s: object) -> bool:
             return self._cancel_in_tx(tx, user_id, reason, now)
@@ -315,15 +329,16 @@ class ReleaseEngine:
 
     # ------------------------------------------------------------------ authorisation
 
-    def commit_authorization(self, *, user_id: str, gates: ReleaseGates, now: datetime) -> CommitOutcome:
-        """The commit point (D8). One transaction: re-validate, then SPEND exactly one token."""
+    def commit_authorization(self, *, user_id: str, gates: ReleaseGates, now: datetime, chosen: bool = False) -> CommitOutcome:
+        """The commit point (D8). One transaction: re-validate, then SPEND exactly one token. `chosen` (D279): the wearer started it, so the hour
+        is theirs; every other gate applies."""
         def write(tx: Transaction, _s: object) -> CommitOutcome:
             if self._open_authorization(tx, user_id):
                 return CommitOutcome(status=CommitStatus.ALREADY_OPEN)
             plan = tx.fetch_one("SELECT * FROM release_plans WHERE user_id = ? AND status = 'planned'", (user_id,))
             if plan is None:
                 return CommitOutcome(status=CommitStatus.NO_PLAN)
-            if now < _parse_iso(plan["target_at"]):
+            if not chosen and now < _parse_iso(plan["target_at"]):
                 return CommitOutcome(status=CommitStatus.NOT_DUE)
 
             veto = gates.hard_veto()
@@ -332,7 +347,7 @@ class ReleaseEngine:
                 return CommitOutcome(status=CommitStatus.VETOED, reason=veto)
             if not gates.lock_barrier_confirmed:
                 return CommitOutcome(status=CommitStatus.GATE_NOT_MET, reason="lock_state_not_confirmed")
-            if classify(self._cfg, now) is not WindowKind.DISCRETIONARY:
+            if not chosen and classify(self._cfg, now) is not WindowKind.DISCRETIONARY:
                 new_target = plan_target(now, bytes(plan["seed"]), self._cfg, self._lo, self._hi, self._until())
                 if new_target is None:
                     return CommitOutcome(status=CommitStatus.GATE_NOT_MET, reason="no_valid_window")
@@ -572,6 +587,22 @@ class ReleaseEngine:
 # D224 (owner, 2026-12-17: "Take all of the rights listed", right 4): Claude holds back or brings forward the token that pays for the release,
 # on his records. One token a command, as an ADJUSTMENT (the ledger stays append-only); lock time on Chaster is never touched.
 CLAUDE_ADJUST_REASON = "claude_adjustment"
+
+
+def refund_release(core: CoreDatabase, *, release_id: str, reason: str, now: datetime) -> str | None:
+    """D279: the token one release spent comes back (a release the wearer could not use). None: no such release, or it is back already."""
+    def write(tx: Transaction, _s: object) -> str | None:
+        spend = tx.fetch_one("SELECT id, user_id FROM token_ledger WHERE authorization_decision_id = ? AND entry_type = 'spend'", (release_id,))
+        entry = reverse_entry(tx, original_entry_id=spend["id"], reason_code="release_not_used", now=now) if spend is not None else None
+        if entry is not None:
+            write_event(tx, DomainEvent(event_type="release_engine.release_refunded", source_module="release_engine", occurred_at=now,
+                                        payload={"user_id": spend["user_id"], "release_id": release_id, "entry_id": entry}))
+        return entry
+
+    entry = apply_transition(core, write=write)
+    if entry is not None:
+        release_decision("A release's token was given back.", release_id=release_id, reason=reason)
+    return entry
 
 
 def adjust_tokens_by_claude(core: CoreDatabase, *, user_id: str, delta: int, reason: str, now: datetime) -> str:

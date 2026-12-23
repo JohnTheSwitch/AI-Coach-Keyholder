@@ -615,6 +615,8 @@ class TenantFactory:
         exemptions.release_relock = relock_rule
         task.release_busy = lambda now: exemptions.in_force(wearer_id) is not None or not wiring.executor.release_allowed(now)
         task.release_outcome = exemptions.release_outcome
+        if task.offers is not None:
+            task.offers.busy = task.release_busy
         if task.notifier is not None:
             task.notifier.check_in_prompt = OPENING_PROMPT
 
@@ -1180,6 +1182,10 @@ class TenantFactory:
                 user_id=rt.user_id, opens_weekend=lambda c=runtime.core, u=rt.user_id: get_partner_weekend(c, u), holds=rt.holds, supervision_domains=wiring.supervision.get_active_domains,
                 supervision_end=wiring.supervision.get_estimated_end, window_config=window,
                 photo_mode=lambda w=wiring: getattr(w, "check_ins", None) is not None and w.check_ins.photos_on()).answer
+        if rt is not None and getattr(rt, "offers", None) is not None:          # D279: they start a due release themselves
+            from system.dm_actions import ObedienceDm, discord_user_resolver
+            service.release_status = rt.offers.in_words(service.release_status)
+            runtime.dm_actions["release"] = ObedienceDm(rt.offers, resolve_user=discord_user_resolver(runtime.core), now=self._shared.clock.now)
         if coach_dm is not None:
             runtime.extra_ticks.append(("commitment questions", coach_dm.queue_asks))
 
