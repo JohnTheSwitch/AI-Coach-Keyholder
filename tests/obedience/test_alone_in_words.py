@@ -67,3 +67,35 @@ def test_asking_about_the_task_shows_the_open_question_again(tmp_path) -> None:
 def test_health_refusals_and_finished_tasks_are_left_alone(text) -> None:
     from obedience.service import asks_about_task
     assert not asks_about_task(text)
+
+
+@pytest.mark.parametrize("text, meant", [("I’m alone and ready", "alone"), ("I´m home alone", "alone"), ("I’m not alone", "discreet")])
+def test_a_phones_apostrophe(text, meant) -> None:
+    """D288 (live, 2026-12-23)."""
+    assert alone_in_words(text) == meant
+
+
+def _said(w, at, text) -> None:
+    with w.core.transaction() as tx:
+        tx.execute("INSERT INTO conversation_messages (created_at, role, content) VALUES (?, 'user', ?)", (at.strftime("%Y-%m-%dT%H:%M:%S.%fZ"), text))
+
+
+def test_a_lost_answer_is_taken_by_itself(tmp_path) -> None:
+    w = World(tmp_path)
+    w.tasks.tick(MORNING)
+    due = w.due()
+    _said(w, due - timedelta(minutes=5), "I'm alone")                               # before the question: no answer to it
+    w.tasks.tick(due)
+    w.tasks.tick(due + timedelta(minutes=10))
+    assert w.row()["status"] == "asking"
+    _said(w, due + timedelta(minutes=11), "I’m alone and ready")
+    _said(w, due + timedelta(minutes=12), "Walking the dog first")
+    w.tasks.tick(due + timedelta(minutes=13))                                       # may still be on its way through the chat
+    assert w.row()["status"] == "asking"
+    w.tasks.tick(due + timedelta(minutes=15))
+    assert w.row()["status"] == "assigned" and w.row()["mode"] == "alone" and w.chaster.assigned
+
+
+def test_only_the_apostrophe_changes() -> None:
+    from infrastructure.text import typed
+    assert typed("I’m Á `log squat 105`") == "I'm Á `log squat 105`" and typed(None) == ""

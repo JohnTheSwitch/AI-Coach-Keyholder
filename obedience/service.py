@@ -38,6 +38,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Callable
 
 from application.models import ActionSpec, OutgoingMessage
+from infrastructure.text import typed
 from infrastructure.database import Database as CoreDatabase
 from infrastructure.database import Transaction, apply_transition
 from infrastructure.decision_log import decision
@@ -139,9 +140,10 @@ def reports_task_done(text: str) -> bool:
 
 def alone_in_words(text: str) -> str | None:
     """"alone", "discreet" (not alone) or None, from the wearer's own words (English or Czech)."""
-    if _NOT_ALONE_WORDS.search(text or ""):
+    text = typed(text)
+    if _NOT_ALONE_WORDS.search(text):
         return "discreet"
-    return "alone" if _ALONE_WORDS.search(text or "") else None
+    return "alone" if _ALONE_WORDS.search(text) else None
 
 
 # Owner, 2026-11-23: "I'll start myself and then we will continue after the restart". `run toy` or `run toy 45` in the DM starts the bot's
@@ -153,6 +155,7 @@ _EXTRA_TASK = re.compile(r"(extra (erotic )?task|ukol navic|úkol navíc)( (at|v
 _TASK_NOW = re.compile(r"(task now|today'?s task now|ukol ted|úkol teď|ukol hned|úkol hned)")
 VOTE_LIMIT = timedelta(hours=12)
 CLOCK_SKEW = timedelta(minutes=2)
+LOST_AFTER = timedelta(minutes=3)         # D288: a message being handled right now is not a lost one
 # Owner, 2026-11-17: "I don't remember approving that. I just wanted erotic tasks." The 1-in-4 workout task was Claude's own proposal (14 Nov),
 # built without an answer. Obedience tasks are erotic only; his gym training plan (training:*) is separate and unchanged.
 WORKOUT_SHARE = 0.0
@@ -1048,6 +1051,10 @@ class ObedienceTasks:
         self._plan_door(now)
         self._prep_notice(now)
         self._start_due(now)
+        try:
+            self._take_lost_answer(now)
+        except Exception:
+            log_pass_failure(logger, "Whether the alone question was answered already could not be read; tasks go on.")
         self.poll(now)
         try:
             self._remind_moved(now)
@@ -2638,6 +2645,21 @@ class ObedienceTasks:
                     self._chaster.unassign(row["lock_id"])
         except Exception:
             logger.exception("A cancelled obedience task could not be taken back in Chaster.")
+
+    def _take_lost_answer(self, now: datetime) -> None:
+        """D288 (live, 2026-12-23): "I'm alone and ready" got a chat reply, and the task they were waiting for never came. While the question is
+        open, what they last said since it was asked still answers it: the bot puts its own slip right, nobody is asked twice."""
+        row = self._row_for(self._ports.today(now))
+        if row is None or row["status"] != "asking" or row.get("mode") or not row.get("asked_at"):
+            return
+        with self._core.transaction() as tx:
+            said = [r["content"] for r in tx.fetch_all("SELECT content FROM conversation_messages WHERE role = 'user' AND created_at > ? AND created_at <= ? "
+                                                       "ORDER BY created_at DESC", (row["asked_at"], _iso(now - LOST_AFTER)))]
+        mode = next((m for text in said if len(text or "") <= 160 and (m := alone_in_words(text)) is not None), None)
+        if mode is None:
+            return
+        decision("obedience", "An answer to the alone question had been missed; it is taken now.", action=mode)
+        self._answer(row, mode, now)
 
     def alone_answer(self, user_id: str, text: str, now: datetime):
         """D216: while "Are you alone right now?" is open, "I'm alone now" / "not alone" in his own words answers it like the buttons. None

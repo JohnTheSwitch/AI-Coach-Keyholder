@@ -70,6 +70,7 @@ from chaster.token_manager import (
     ChasterTokenManager,
 )
 from goal_management.repository import GoalManager
+from infrastructure.text import typed
 from infrastructure.database import Database as CoreDatabase
 from infrastructure.database import apply_transition as _apply_transition
 from notifications.queue import enqueue_in_transaction as _enqueue
@@ -465,6 +466,8 @@ class ApplicationService:
                 "didn't understand it, and don't repeat it.")
 
     def _reply_for(self, user, incoming: IncomingMessage) -> OutgoingMessage:
+        # D288 (live, 2026-12-23): a phone's "I’m alone" matched none of the patterns written with '. One place for every matcher after this.
+        incoming = replace(incoming, text=typed(incoming.text))
         try:
             from application.secret_text import SECRET_REPLY, looks_like_secret
             if looks_like_secret(incoming.text):

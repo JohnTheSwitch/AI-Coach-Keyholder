@@ -67,7 +67,9 @@ can't reach 20 minutes (discreet, AirPods, clamps) is never given with rope. Eve
 the exact minutes left on "Try again (N min)", which have their own reason).
 D216 (live, 2026-12-16): while the question is open, the wearer's own words answer it like the buttons (`alone_answer`, wired by
 `system/plans_wiring.py`, before the chat model): "I'm alone now", "nobody's home", "jsem sám" are alone; "not alone", "someone's home" are
-not. Anything else goes on as usual.
+not. Anything else goes on as usual. D288 (live, 2026-12-23): a phone's curly apostrophe ("I’m alone") counts too, for every matcher
+(`infrastructure/text.typed`, applied once in `ApplicationService`), and an answer that still got lost is taken from the messages at the next
+pass (`_take_lost_answer`).
 
 **No writing on his body (owner, 2026-11-15):** the "'locked' written on your thigh" add-on was removed.
 

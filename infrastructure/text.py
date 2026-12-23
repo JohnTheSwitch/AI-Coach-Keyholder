@@ -10,9 +10,17 @@ from __future__ import annotations
 import re
 import unicodedata
 
-__all__ = ["plain_text"]
+__all__ = ["plain_text", "typed"]
 
 _APOSTROPHES = re.compile("[´`’‘ʼʹ′]")
+
+
+_TYPED = re.compile("[´’‘ʼʹ′]")
+
+
+def typed(text: str) -> str:
+    """D288: a message as it was meant, with one kind of apostrophe; nothing else changes. A backtick stays: people put commands in them."""
+    return _TYPED.sub("'", text or "")
 
 
 def plain_text(text: str) -> str:
