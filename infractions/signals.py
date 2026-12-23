@@ -350,6 +350,8 @@ class InfractionSignals:
         self.task_needs: Callable[[str], timedelta | None] | None = None  # D195: how long a missed task (by its id) takes; None = TASK_EXCUSED_FOR
         # Owner, 2026-11-17: a release he never opened is no overrun. `stayed_locked(start, end)` reads the lock observations; only True clears.
         self._stayed_locked = stayed_locked
+        # D285 (owner, 2026-12-23): `(opened at, now)` -> set when a notice had told them that relocking late would not count (system/own_fault.py).
+        self.told_late_is_fine: Callable[[datetime, datetime], str | None] | None = None
 
     # ------------------------------------------------------------------ raising
 
@@ -607,6 +609,7 @@ class InfractionSignals:
     def advance(self, now: datetime, *, window_of: Callable[[Signal], tuple[datetime, datetime]]) -> int:
         """One pass: take in what waits for nobody, retry judging, act on deadlines, confirm what stayed unexplained. Returns how many Incidents counted."""
         self._adopt(now)
+        self._drop_allowed_overruns(now)
         self._hold_unseen(now)
         with self._core.transaction() as tx:
             lapsed = tx.fetch_all("SELECT id FROM infraction_signals WHERE status = 'offered' AND review_after <= ?", (_iso(now),))
@@ -638,6 +641,17 @@ class InfractionSignals:
             except Exception:
                 logger.exception("Could not confirm a decided signal; it stays decided.")
         return counted
+
+    def _drop_allowed_overruns(self, now: datetime) -> None:
+        """D285: an overrun the bot itself had allowed is closed at once, without waiting for an answer."""
+        if self.told_late_is_fine is None:
+            return
+        with self._core.transaction() as tx:
+            rows = tx.fetch_all("SELECT id, kind, window_start, cleared_reason, status FROM infraction_signals WHERE status IN ('waiting', 'judging', 'decided') "
+                                "AND kind IN (?, ?) AND window_start IS NOT NULL", (SignalKind.EXEMPTION_OVERRUN.value, SignalKind.RELEASE_WINDOW_OVERRUN.value))
+        for row in rows:
+            if self.told_late_is_fine(parse_iso(row["window_start"]), now) is not None:
+                withdraw_finding(self._core, row["id"], reason="I had told you that relocking late was fine.", now=now, cleared_reason="own_fault", tell=False)
 
     def _to_claude_unjudged(self, row, now: datetime) -> None:
         def write(tx: Transaction, _s: object) -> bool:

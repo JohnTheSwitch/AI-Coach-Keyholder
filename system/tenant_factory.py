@@ -155,6 +155,8 @@ class TenantRuntime:
             log_pass_failure(logger, "Open deadlines of tenant %s could not be moved by the time the bot was off.", self.tenant_id)
             self.last_alive = since                                        # the next cycle tries again
             return
+        from audit_log.service import record_downtime                      # D285: also here, so a miss while the bot was off is known as its own
+        record_downtime(self.core, down_since=since, back_at=now, deadlines_moved=moved or 0, now=now)
         if moved:
             logger.info("Tenant %s: %d open question deadline(s) moved by the time the bot was off.", self.tenant_id, moved)
 
@@ -1189,6 +1191,19 @@ class TenantFactory:
         if coach_dm is not None:
             runtime.extra_ticks.append(("commitment questions", coach_dm.queue_asks))
 
+    def _self_care(self, runtime, service, core: CoreDatabase, window) -> None:
+        """D285 (owner, 2026-12-23: "needs your intervention less"): misses the bot caused, replies that deny the records."""
+        from lines.service import get_lines_owed
+        from system.fact_check import FactCheck
+        from system.own_fault import wire_own_fault
+        wearer = runtime.wearer_user_id
+        wire_own_fault(core, user_id=wearer, local=window.local, off_counts=True, check_ins=runtime.wiring.check_ins, obedience=runtime.obedience,
+                       signals=getattr(runtime.detectors, "signals", None))
+        if service.todays_tasks is not None:
+            facts = FactCheck(core, user_id=wearer, local=window.local, tasks=service.todays_tasks, lines=lambda user, c=core: get_lines_owed(c, user))
+            service.fact_check = facts.check
+            runtime.extra_ticks.append(("corrections", facts.correct_sent))
+
     def _conversation_starter(self, runtime, service, core: CoreDatabase, window) -> None:
         """D188 (owner, 2026-12-12): the keyholder writes first once a day in their free time, behind their `chats` switch."""
         try:
@@ -1546,6 +1561,7 @@ class TenantFactory:
         resolve = discord_user_resolver(core)
         health = HealthPattern(core, user_id=wearer, iso_week=week_label(window.local), paused=lambda now: wiring.vacation.is_paused(wearer, now))
         runtime.extra_ticks.append(("health pattern", health.tick))
+        self._self_care(runtime, service, core, window)                  # D285
         from system.milestones_wiring import build_milestones     # D116: days in their paired lock and tasks done (`milestones off`)
         source = runtime.lock_source
         runtime.extra_ticks.append(("milestones", build_milestones(core, user_id=wearer, lock_days=getattr(source, "lock_days", None)).tick))

@@ -222,6 +222,7 @@ class CoachKeyholderBot(discord.Client):
         self.release_window_loop = None          # release_earning.window.ReleaseWindow.loop (owner, 2026-11-16; queue B3)
         self.protocol_loop = None                # protocol.service.ProtocolLadder via system/protocol_wiring.py (owner, 2026-11-16)
         self.task_board_loop = None              # task_board.service.TaskBoard.loop: the weekly task board (P1, owner 2026-11-15)
+        self.corrections_loop = None             # D285: system.fact_check.FactCheck.correct_sent, every two minutes
         self.obedience_loop = None               # obedience.service.ObedienceTasks.loop coroutine: daily obedience tasks (Q4b)
         self.claude_ops_loop = None              # claude_ops.service.ClaudeOps.loop: Claude's queued commands (owner, 2026-12-01)
         self.health_data = None                  # health_data.service.HealthData (owner, 2026-12-03: Claude enters Apple's Sleep Score)
@@ -303,6 +304,8 @@ class CoachKeyholderBot(discord.Client):
             self._lines_paper_task = asyncio.create_task(self.lines_paper_loop, name="lines-paper")
         if self.obedience_loop is not None:
             self._obedience_task = asyncio.create_task(self.obedience_loop, name="obedience")
+        if self.corrections_loop is not None:
+            self._corrections_task = asyncio.create_task(self.corrections_loop, name="corrections")
         if self.claude_ops_loop is not None:
             self._claude_ops_task = asyncio.create_task(self.claude_ops_loop, name="claude-ops")
         if self.task_board_loop is not None:
@@ -819,6 +822,16 @@ async def warm_model(model, *, attempts: int = WARMUP_ATTEMPTS, pause_seconds: f
 
 
 RELEASE_LINES_REMINDER = "Your release is waiting on your lines: \"{sentence}\" {left} times, by hand on paper, photo in the Chaster task."
+
+
+async def _every(tick, clock, *, seconds: float) -> None:
+    """A small pass of its own, off the event loop; a failure is logged and it goes on."""
+    while True:
+        await asyncio.sleep(seconds)
+        try:
+            await asyncio.to_thread(tick, clock.now())
+        except Exception:
+            logger.exception("A pass failed (%s); it goes on.", getattr(tick, "__qualname__", "?"))
 
 
 def _remind_release_lines(now, obedience, line_service, queue, user_id) -> None:
@@ -1604,6 +1617,16 @@ def main() -> None:
         # Owner, 2026-11-29: "the system shouldn't clash with social and especially romantic life": "I have plans" (system/plans_wiring.py).
         from system.plans_wiring import wire_plans
         wire_plans(obedience, core, application_service, getattr(wiring, "daily", None))
+        # D285 (owner, 2026-12-23): misses the bot caused, replies that deny the records. The PC being off is his own switch, so it is no reason here.
+        from lines.service import get_lines_owed as _lines_owed
+        from system.fact_check import FactCheck
+        from system.own_fault import wire_own_fault
+        wire_own_fault(core, user_id=obedience.user_id, local=window_config_from(config).local, off_counts=False,
+                       check_ins=wiring.check_ins if getattr(wiring.check_ins, "user_id", None) == obedience.user_id else None, obedience=obedience,
+                       signals=detectors.signals)
+        facts = FactCheck(core, user_id=obedience.user_id, local=window_config_from(config).local, tasks=_todays_tasks, lines=lambda user: _lines_owed(core, user))
+        application_service.fact_check = facts.check
+        bot.corrections_loop = _every(facts.correct_sent, clock, seconds=120.0)
         # Owner, 2026-11-29 ("Yes, undo it"): he told the bot about his date at 09:44 on 28 Nov, before the task's deadline. Once: the task
         # becomes "I have plans", the incident is withdrawn (its Trust weight, warning and lines go), and the day becomes a paused day.
         try:

@@ -1005,6 +1005,8 @@ class ObedienceTasks:
         # on which no daily task is planned at all, erotic or workout. Set by the wiring for the owner; empty for anyone else.
         self.task_free_weekdays: frozenset = frozenset()
         self.photos: Callable[[], bool] = lambda: True    # D162: False for a wearer whose tasks need no photo (task_photos_on)
+        # D285 (owner, 2026-12-23): `(row, outcome, now)` -> why a miss is the bot's own doing, or None (system/own_fault.py).
+        self.own_fault: Callable[[dict, str, datetime], str | None] = lambda row, outcome, now: None
         self.optional_weekdays: frozenset = frozenset()   # D137: weekdays with an optional erotic task (owner: Monday, Thursday)
         # D254 (owner's ratchet, step 6 "one more obedience task every day"): the ratchet's step; from 6 the optional task comes every day
         # and is mandatory. Set by the wiring.
@@ -1695,6 +1697,8 @@ class ObedienceTasks:
                 decision("obedience", "The optional task was not taken; no consequence.", day=row["local_date"])
             return False
         if asked and row.get("mode") is None and self._ports.today(now).isoformat() != row["local_date"] and not self._ports.paused(now):
+            if self._own_fault(row, "unanswered", now):
+                return False
             if self._close(row, "failed", "unanswered", now):
                 self._ports.raise_failure(row, "unanswered", now)
                 decision("obedience", "The alone question was still unanswered at midnight: a missed task.", day=row["local_date"])
@@ -2444,10 +2448,19 @@ class ObedienceTasks:
             if self._close(row, "skipped", reason, now):
                 decision("obedience", "The optional short training session was skipped; no consequence.", task=row["catalog_key"])
             return 1
+        if self._own_fault(row, reason, now):
+            return 1
         if self._close(row, "failed", reason, now):
             self._ports.raise_failure(row, reason, now)
             decision("obedience", "An obedience task failed; the wearer is asked to explain.", task=row["catalog_key"], reason=reason)
         return 1
+
+    def _own_fault(self, row: dict, outcome: str, now: datetime) -> bool:
+        """D285: a miss the bot caused itself is no miss: the task comes off, and they are told only that."""
+        if self.own_fault(row, outcome, now) is None:
+            return False
+        when = "Today's" if self._ports.today(now).isoformat() == row["local_date"] else "Yesterday's"
+        return self._close(row, "cancelled", "own_fault", now, text=f"{when} task is off, and it doesn't count against you.")
 
     # ------------------------------------------------------------------ the wearer's button
 

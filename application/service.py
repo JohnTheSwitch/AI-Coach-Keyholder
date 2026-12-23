@@ -240,6 +240,7 @@ class ApplicationService:
         self.weekly_review = None
         # Brat taming B2 (owner, 2026-11-14): lines.service.LineService; a DM holding the owed sentence is counted before any model.
         self.lines = None
+        self.fact_check = None                  # D285: (reply, at) -> the records' answer when the reply denies what they show, or None
         self.ratchet_tone = None                 # D254: `() -> str | None`, the ratchet's step 1 (a stricter tone); set by the wiring
         self.gaming = None                       # D248: gaming.service.GamingMode, the owner's "gaming" / "gaming off"
         self.respect = None             # D186: protocol.respect.RespectRule.before_model, right before the conversation (owner only)
@@ -828,6 +829,9 @@ class ApplicationService:
                 return self._with_self_report(_with_line(OutgoingMessage(text=CHECK_IN_RECEIVED_WITHOUT_MODEL), kept), user.id, incoming.text, incoming.received_at,
                                               parts=parts)
             said = finish_reply(response.text, incoming.text, confession=bool(confession), task_open=self._task_open(user.id, incoming.received_at))
+            if self.fact_check is not None and (right := self.fact_check(response.text, incoming.received_at)) is not None:
+                decision("conversation", "The reply denied what the records show; the records answered instead.")
+                said = right
             if check_in_reply == "answered" and said:
                 said = f"{CHECK_IN_RECEIVED} {said}"
             reply = self._with_coach_cards(OutgoingMessage(text=said, embed=embed), user.id, incoming.text, response, bool(check_in_reply), incoming.received_at)

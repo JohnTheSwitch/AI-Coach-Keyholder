@@ -247,6 +247,8 @@ class CheckInService:
         self.online_since: datetime | None = None
         # D187 (owner, 2026-12-12): `own_hours()` -> the wearer's own check-in hours (local from, to) or None (supervision/check_in_window.py).
         self.own_hours: Callable[[], tuple | None] = lambda: None
+        # D285 (owner, 2026-12-23): `own_fault(asked at, deadline, any_answer=)` -> why a miss is the bot's own doing, or None (system/own_fault.py).
+        self.own_fault: Callable[..., str | None] = lambda start, end, any_answer=False: None
 
     # ------------------------------------------------------------------ driver
 
@@ -867,6 +869,10 @@ class CheckInService:
                     decision("check_ins", "Photo check-in skipped: a wear exemption was in force, so it is never a miss.", check_in_id=row["id"])
                     self._photo_checked.pop(row["id"], None)
                 continue
+            if self.own_fault(sent, deadline):
+                if self._cas(row["id"], ("sent",), "skipped", now):
+                    self._photo_checked.pop(row["id"], None)
+                continue
             streak = self._miss_streak(row["id"], row["due_at"])
             if self._cas(row["id"], ("sent",), "missed", now, event="check_in.missed", payload={"streak": streak}):
                 decision("check_ins", "Photo check-in missed: no verification picture by the deadline.", check_in_id=row["id"], streak=streak)
@@ -943,7 +949,7 @@ class CheckInService:
 
     def _apply_deadlines(self, now: datetime) -> None:
         with self._core.transaction() as tx:
-            missed = tx.fetch_all("SELECT id, due_at, slot_index FROM check_ins WHERE user_id = ? AND status = 'sent' AND kind IS NULL "
+            missed = tx.fetch_all("SELECT id, due_at, slot_index, sent_at, deadline_at FROM check_ins WHERE user_id = ? AND status = 'sent' AND kind IS NULL "
                                   "AND deadline_at < ?",
                                   (self._user, _iso(now)))
             insufficient = tx.fetch_all("SELECT id FROM check_ins WHERE user_id = ? AND status = 'insufficient_pending' "
@@ -953,6 +959,9 @@ class CheckInService:
                 self._cas(r["id"], ("sent",), "skipped", now)
                 continue
             if r["slot_index"] in (MORNING_SLOT, *DUTY_SLOTS) and self._morning_held(now):
+                self._cas(r["id"], ("sent",), "skipped", now)
+                continue
+            if r["sent_at"] and self.own_fault(_parse_iso(r["sent_at"]), _parse_iso(r["deadline_at"]), any_answer=r["slot_index"] in (MORNING_SLOT, *DUTY_SLOTS)):
                 self._cas(r["id"], ("sent",), "skipped", now)
                 continue
             streak = self._miss_streak(r["id"], r["due_at"])
