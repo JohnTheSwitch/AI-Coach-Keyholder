@@ -3,7 +3,7 @@ messaging/applicants.py
 
 D287 (owner, 2026-12-23: "Can you look into people's profile on statistics, so we could automatise more who will be allowed and who not?", then "yes,
 build it"): somebody new writes to the keyholder account, and their public Chaster profile is read once.
-- good: enough experience (LONGEST, TOTAL, LOCKS, MONTHS). The owner's own saved message goes to them by itself, when they ask about the lock;
+- good: enough experience (LONGEST, TOTAL, LOCKS, MONTHS). The owner's own saved message goes to them by itself, when they write about testing;
 - unsure: less than that, hidden or unreadable statistics. The owner gets the numbers and decides;
 - no: a suspended or disabled account, or a stated age under 18. Nothing is sent, and there is nothing to approve.
 Only the owner's Approve ever invites anybody. At PLACES testers the message is not sent any more.
@@ -29,9 +29,11 @@ __all__ = ["Applicants", "Fit", "judge", "asks_to_join", "saved_message", "PLACE
 
 DAY = 86400
 LONGEST, TOTAL, LOCKS, MONTHS, PLACES = 14 * DAY, 60 * DAY, 10, 6, 5
-_ASKS = re.compile(r"\b(?:test(?:er|ers|ing)?|join\w*|interested|apply\w*|sign up|participat\w*|take part|looking for|try (?:it|this|your)|concept|(?:be|become) (?:my|your|a)|keyholder|your lock)\b",
-                   re.IGNORECASE)
-_ELSE = re.compile(r"\b(?:releas\w*|unlock\w*|emergency|help|mistake|accident\w*|by error|stop|let me out|report\w*|scam\w*|not interested)\b", re.IGNORECASE)
+# Owner, 2026-12-23: only somebody who writes about testing ("helping to test, wanting to be a tester...") counts as a good fit
+_ASKS = re.compile(r"\b(?:beta[- ]?)?test(?:s|er|ers|ing)?\b", re.IGNORECASE)
+_ELSE = re.compile(r"\b(?:releas\w*|unlock\w*|emergency|help me|need (?:some |your )?help|please help|mistake|accident\w*|by error|stop|let me out|report\w*|scam\w*|"
+                   r"not interested|(?:don't|do not|not|no longer|never) (?:want\w* |going |here |looking |interested |like )?(?:to |in |for )?(?:be |become )?(?:a |your )?test\w*|"
+                   r"test (?:locks?|message)|(?:just|is|was|only) a test(?!er))\b", re.IGNORECASE)
 _MINOR = re.compile(r"\b(?:i'?m|i am|im|age[d:]?|only)\s*(?:1[0-7])\b(?!\s*(?:days?|weeks?|months?|years? (?:in|of|locked)|%|cm|h\b|hours?))", re.IGNORECASE)
 
 
@@ -88,7 +90,7 @@ def judge(profile: tuple[dict, dict | None] | None, text: str, now: datetime) ->
     numbers = "Their numbers: " + ", ".join(said) + "."
     short = [what for what, bad in (("the longest lock", longest < LONGEST), ("the total time", total < TOTAL), ("the number of locks", locks < LOCKS),
                                     ("the time on Chaster", months is None or months < MONTHS)) if bad]
-    return Fit("unsure", f"{numbers} Below your limits: {', '.join(short)}.") if short else Fit("good", f"{numbers} A good fit by your limits.")
+    return Fit("unsure", f"{numbers} Below your limits: {', '.join(short)}.") if short else Fit("good", f"{numbers} Their numbers fit your limits.")
 
 
 def saved_message(path: Path) -> str | None:
@@ -120,7 +122,7 @@ class Applicants:
             if self._taken() >= PLACES:
                 return f"You have {PLACES} testers already, so I sent nothing."
             if not asks_to_join(text):
-                return "They didn't clearly ask to join, so I sent nothing."
+                return "They didn't write about testing, so I don't count them as a good fit, and I sent nothing."
             if self._known(account) or not self._only_theirs(conversation_id, account, now):
                 return "You've been in touch before, so I sent nothing."
             message = self._message()
