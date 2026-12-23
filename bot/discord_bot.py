@@ -1248,6 +1248,7 @@ def main() -> None:
 
     schedule = ScheduleSettings(core, db_path=config.db_path, user_id=config.check_in_user_id or config.owner_user_id,
                                 default_end=_sched_cfg.work_end, valid=_end_fits)
+    schedule.today = lambda now, c=_sched_cfg: c.local(now).date()
     # Owner, 2026-11-25 ("Schedule it yourself"): his timetable, home at 15:00 on Mon/Thu/Fri and at 17:00 on Tue/Wed. Only his own database
     # and only days with nothing set yet, so a later `schedule` change of his always stands. These one-offs about HIS days and HIS locks run
     # on his own install only (system/his_install.py, 2026-12-05): another person's computer never gets them.
@@ -1472,6 +1473,8 @@ def main() -> None:
         exemption_service.local_zone = ZoneInfo(config.app_timezone)     # D108: school/work exemptions end the same evening
         from schedule_settings.service import week_days_for            # D110 (owner 2026-12-05: PE Wed and Fri); D151: `schedule pe`
         exemption_service.school_days = week_days_for(config.db_path, "pe")
+        from schedule_settings.service import days_off_for
+        exemption_service.days_off = days_off_for(config.db_path)      # D281
 
         def exemption_reason(user_id, text, now, service=exemption_service):
             return service.give_reason(user_id, text, now) if service.awaiting_reason(user_id) else None

@@ -72,6 +72,9 @@ class WindowConfig:
     # Owner, 2026-11-28: a weekend morning stays quiet until his wake time (schedule_settings: `get(weekday) -> time | None`, Sat/Sun only).
     quiet_ends: object = field(default=None, compare=False, hash=False, repr=False)
 
+    # D281 (owner, 2026-12-23): school holidays (schedule_settings: `date in days_off`, shared and live). Their weekdays are free days.
+    days_off: object = field(default=None, compare=False, hash=False, repr=False)
+
     def end_of_quiet(self, d: date) -> time:
         """When quiet hours end on the morning of local date `d` (a weekend's own wake time, else QUIET_HOURS_END)."""
         if self.quiet_ends is not None and d.weekday() >= 5:
@@ -100,6 +103,7 @@ class WindowConfig:
     def build(
         cls, *, timezone_name: str, quiet_start: str, quiet_end: str, work_start: str, work_end: str,
         holiday_country: str | None = "CZ", weekend_release_start: str = "10:00", work_ends: object = None, quiet_ends: object = None,
+        days_off: object = None,
     ) -> "WindowConfig":
         """Fail-fast validation of the whole window layout."""
         try:
@@ -116,7 +120,8 @@ class WindowConfig:
         if not (qe <= wr < qs):
             raise ValueError("require QUIET_HOURS_END <= WEEKEND_RELEASE_START < QUIET_HOURS_START")
         return cls(tz=tz, quiet_start=qs, quiet_end=qe, work_start=ws, work_end=we,
-                   holiday_country=(holiday_country or None), weekend_release_start=wr, work_ends=work_ends, quiet_ends=quiet_ends)
+                   holiday_country=(holiday_country or None), weekend_release_start=wr, work_ends=work_ends, quiet_ends=quiet_ends,
+                   days_off=days_off)
 
     def local(self, instant: datetime) -> datetime:
         if instant.tzinfo is None:
@@ -128,9 +133,15 @@ class WindowConfig:
 
 
 def is_non_working_day(cfg: WindowConfig, d: date) -> bool:
-    """Weekend or public holiday. A holiday-calendar failure never creates a free day."""
+    """Weekend, public holiday or school holiday (D281). A holiday-calendar failure never creates a free day."""
     if d.weekday() >= 5:
         return True
+    if cfg.days_off is not None:
+        try:
+            if d in cfg.days_off:
+                return True
+        except Exception:
+            log_fallback(logger, "The school holidays could not be read; the day is a usual one.")
     if cfg.holiday_country:
         try:
             return d in _holidays_for(cfg.holiday_country, d.year)

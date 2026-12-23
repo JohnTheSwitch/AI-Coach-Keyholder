@@ -443,6 +443,7 @@ class ExemptionService:
         self.hygiene_trust_domain: str | None = None
         self.local_zone = None                      # tzinfo of the wearer's day; None: no same-evening end for school or work (D108)
         self.school_days: frozenset[int] = frozenset()   # D110: weekdays (Mon=0) a school exemption is approved by code; empty: never
+        self.days_off = ()                          # D281: `date in days_off`: school holidays, no school exemption by itself then
         # G5 (owner, 2026-11-15): raise_claim(tx, row, ended_at, declined, now) -> bool reviews a health opening or health exemption afterwards
         # (infractions/health_claims.py decides whether a fact puts it in doubt). Never consulted before or during the opening. None: no review.
         self.raise_claim = None
@@ -1370,7 +1371,8 @@ class ExemptionService:
         """D110: a school or work exemption of a day or less, asked on one of `school_days` (local), with the same-evening end in force."""
         if not self.school_days or self.local_zone is None or row["kind"] != "exemption" or row["category"] != "work_school":
             return False
-        return bool(row["hours"]) and row["hours"] <= 24 and now.astimezone(self.local_zone).weekday() in self.school_days
+        day = now.astimezone(self.local_zone).date()
+        return bool(row["hours"]) and row["hours"] <= 24 and day.weekday() in self.school_days and day not in self.days_off
 
     def _ends_at(self, row, now: datetime, span: timedelta) -> datetime:
         """When an approved request ends: `now + span`, except a school or work exemption of a day or less (D108), which ends at

@@ -1050,6 +1050,26 @@ def run_finding_withdraw(args, *, out, now, sources=None) -> int:
     return 0
 
 
+def run_school_holidays(args, *, out, now, sources=None) -> int:
+    """D281 (owner, 2026-12-23): the weekdays of a wearer's school holidays count as free days, at once."""
+    from datetime import date as _date
+    try:
+        first, last = _date.fromisoformat(args.first), _date.fromisoformat(args.last)
+    except ValueError:
+        first = last = None
+    if first is None or last < first or not args.yes:
+        print("Refused: give --first and --last as YYYY-MM-DD, and --yes.", file=out)
+        return 3
+    found = _wearer_db(args, out, sources)
+    if found is None:
+        return 3
+    db, user, label = found
+    from schedule_settings.service import add_holidays
+    add_holidays(db, user_id=user, first=first, last=last, now=now())
+    print(f"{label}: {first} to {last} are free days; the running bot reads it within a minute.", file=out)
+    return 0
+
+
 def run_release_refund(args, *, out, now, sources=None) -> int:
     """D279: the token of a release the wearer could not use comes back. Nothing is sent."""
     if not args.reason or not args.yes:
@@ -1838,6 +1858,12 @@ def main(argv: list[str], *, out: TextIO | None = None,
     md.add_argument("--tenant", required=True, help="the wearer's tenant id")
     md.add_argument("--at", required=True, help="their local time, HH:MM (12:00 to 20:00)")
     md.add_argument("--yes", action="store_true", help="confirm")
+    sh = sub.add_parser("school-holidays", help="LIVE, owner only (D281): the weekdays between two days count as free days.")
+    sh.add_argument("--owner-id", required=True)
+    sh.add_argument("--tenant")
+    sh.add_argument("--first", required=True, help="first free day, YYYY-MM-DD")
+    sh.add_argument("--last", required=True, help="last free day, YYYY-MM-DD")
+    sh.add_argument("--yes", action="store_true")
     rr = sub.add_parser("release-refund", help="LIVE, owner only (D279): the token of a release the wearer could not use comes back; nothing is sent.")
     rr.add_argument("--owner-id", required=True)
     rr.add_argument("--tenant")
@@ -2171,6 +2197,8 @@ def main(argv: list[str], *, out: TextIO | None = None,
         return run_morning_due(args, out=out, now=now)
     if args.command == "finding-withdraw":
         return run_finding_withdraw(args, out=out, now=now)
+    if args.command == "school-holidays":
+        return run_school_holidays(args, out=out, now=now)
     if args.command == "release-refund":
         return run_release_refund(args, out=out, now=now)
     if args.command == "notice-withdraw":

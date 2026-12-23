@@ -1266,6 +1266,7 @@ class TenantFactory:
             return None
 
         schedule = ScheduleSettings(core, db_path=core.db_path, user_id=runtime.wearer_user_id, default_end=window.work_end, valid=end_fits)
+        schedule.today = lambda now: window.local(now).date()
         opt_outs.register_schedule(schedule.apply_change, label=schedule.describe)
         schedule.request_change = opt_outs.request_off
         from schedule_settings.alone import AloneSettings
@@ -1743,6 +1744,8 @@ class TenantFactory:
         from zoneinfo import ZoneInfo
         service.local_zone = ZoneInfo(cfg.app_timezone)                 # D108: the wearer's own evening
         from schedule_settings.service import week_days_for
+        from schedule_settings.service import days_off_for
+        service.days_off = days_off_for(path)                      # D281
         service.school_days = week_days_for(path, "pe")                 # D151: their own PE days (`schedule pe`), none at the start
         from system.partner_wiring import wire_partner
         wire_partner(service)

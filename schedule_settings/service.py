@@ -8,6 +8,7 @@ DM, with no `.env` edit:
     schedule                         what is set
     schedule mon thu fri 15:00       those days end at 15:00
     schedule tue wed default         back to WORKDAY_END
+    schedule holidays 23.12. 3.1.    school holidays, first and last free day (D281); `none` removes them
 
 Table `schedule_work_ends` (migration 095), written only here; event `schedule_settings.work_end_changed`. The windows read the ends through
 `work_ends_for(db_path)`: one shared, in-memory map per database, loaded once and updated by the command, so a change applies at once,
@@ -18,9 +19,11 @@ WORKDAY_END. Weekends and public holidays have no work time, so they cannot be s
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
 import threading
-from datetime import datetime, time
+from time import monotonic
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Callable
 
@@ -34,7 +37,7 @@ from infrastructure.time_format import iso as _iso
 logger = logging.getLogger("ai_coach_keyholder.schedule_settings")
 
 __all__ = ["WorkEnds", "work_ends_for", "quiet_ends_for", "WeekDays", "week_days_for", "WEEK_KINDS", "ScheduleSettings", "DAYS",
-           "WEEKEND_WAKE_LATEST"]
+           "WEEKEND_WAKE_LATEST", "DaysOff", "days_off_for", "add_holidays"]
 
 WEEKEND_WAKE_LATEST = time(12, 0)       # a weekend morning is quiet until at most noon
 
@@ -113,6 +116,42 @@ WEEK_KINDS: dict[str, tuple[str, str, bool]] = {
 _WEEK_DAY_WORDS = {**{k: v for k, v in _DAY_WORDS.items() if v >= 0}, "sat": 5, "saturday": 5, "so": 5, "sun": 6, "sunday": 6, "ne": 6}
 _ALL_NAMES = _NAMES + ("Saturday", "Sunday")
 
+LONGEST_HOLIDAY = timedelta(days=100)
+_READ_AGAIN = 60.0                      # seconds: holidays set from the command line reach the running bot this way
+
+
+class DaysOff:
+    """D281: `day in days_off` for the school holidays of one database; read again every minute."""
+
+    def __init__(self, read: Callable[[], tuple[tuple[date, date], ...]]) -> None:
+        self._read, self._lock = read, threading.Lock()
+        self._at, self._spans = float("-inf"), ()
+
+    def spans(self, *, fresh: bool = False) -> tuple[tuple[date, date], ...]:
+        with self._lock:
+            if fresh or monotonic() - self._at >= _READ_AGAIN:
+                self._spans, self._at = self._read(), monotonic()
+            return self._spans
+
+    def __contains__(self, day: object) -> bool:
+        return isinstance(day, date) and any(first <= day <= last for first, last in self.spans())
+
+
+def _read_holidays(db_path: str) -> tuple[tuple[date, date], ...]:
+    try:
+        conn = sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            rows = conn.execute("SELECT first_day, last_day FROM schedule_holidays ORDER BY first_day").fetchall()
+        finally:
+            conn.close()
+        return tuple((date.fromisoformat(a), date.fromisoformat(b)) for a, b in rows)
+    except Exception as exc:
+        if Path(db_path).exists() and "no such table" not in str(exc):
+            log_fallback(logger, "The school holidays could not be read; usual days are used.")
+        return ()
+
+
+_SHARED_OFF: dict[str, DaysOff] = {}
 _SHARED: dict[str, WorkEnds] = {}
 _SHARED_WEEK: dict[tuple[str, str], WeekDays] = {}
 _SHARED_QUIET: dict[str, WorkEnds] = {}
@@ -195,6 +234,50 @@ def quiet_ends_for(db_path: str | Path) -> WorkEnds:
         return ends
 
 
+def days_off_for(db_path: str | Path) -> DaysOff:
+    """D281: the shared live school holidays of this database."""
+    key = str(Path(db_path).resolve())
+    with _SHARED_LOCK:
+        if key not in _SHARED_OFF:
+            _SHARED_OFF[key] = DaysOff(lambda k=key: _read_holidays(k))
+        return _SHARED_OFF[key]
+
+
+def add_holidays(core: CoreDatabase, *, user_id: str, first: date, last: date, now: datetime) -> None:
+    """One span of free days; spans it overlaps become one with it."""
+    def write(tx: Transaction, _s: object) -> None:
+        a, b = first.isoformat(), last.isoformat()
+        for row in tx.fetch_all("SELECT first_day, last_day FROM schedule_holidays WHERE first_day <= ? AND last_day >= ?", (b, a)):
+            a, b = min(a, row["first_day"]), max(b, row["last_day"])
+            tx.execute("DELETE FROM schedule_holidays WHERE first_day = ?", (row["first_day"],))
+        tx.execute("INSERT INTO schedule_holidays (first_day, last_day, created_at) VALUES (?, ?, ?)", (a, b, _iso(now)))
+        write_event(tx, DomainEvent(event_type="schedule_settings.holidays_changed", source_module="schedule_settings", occurred_at=now,
+                                    payload={"user_id": user_id, "first_day": a, "last_day": b}))
+
+    apply_transition(core, write=write)
+    decision("schedule", "School holidays were set.", first_day=first.isoformat(), last_day=last.isoformat())
+
+
+def _parse_day(word: str, after: date) -> date | None:
+    """2026-12-23, 23.12.2026, or 23.12. (the next one from `after` on)."""
+    try:
+        if re.fullmatch(r"\d{4}-\d{1,2}-\d{1,2}", word):
+            return date(*map(int, word.split("-")))
+        if (m := re.fullmatch(r"(\d{1,2})[./](\d{1,2})[./]?(\d{4})?", word)) is None:
+            return None
+        day, month, year = int(m[1]), int(m[2]), m[3]
+        if year:
+            return date(int(year), month, day)
+        found = date(after.year, month, day)
+        return found if found >= after else date(after.year + 1, month, day)
+    except ValueError:
+        return None
+
+
+def _day(d: date) -> str:
+    return f"{d.day} {d.strftime('%b %Y')}"
+
+
 def _week_kind(words: list[str]) -> tuple[str, list[str]] | None:
     """D151: (kind, the rest) for `pe ...`, `no task ...` / `notask ...`, `optional ...`; None for a day-end change."""
     if not words:
@@ -233,6 +316,8 @@ class ScheduleSettings:
         self._core, self._user, self._default, self._valid = core, user_id, default_end, valid
         self.ends = work_ends_for(db_path)
         self.quiet = quiet_ends_for(db_path)          # owner, 2026-11-28: weekend mornings quiet until his wake time
+        self.days_off = days_off_for(db_path)         # D281: school holidays
+        self.today: Callable[[datetime], date] = lambda now: now.date()
         self.week = {kind: week_days_for(db_path, kind) for kind in WEEK_KINDS}     # D151: PE, no-task and optional days
         # Owner, 2026-11-25 ("make it wait 24 hours"): `(user_id, key, now) -> reply | None` (opt_outs.request_off): a change that ends a
         # day EARLIER waits 24 hours while locked; None means it applies at once. A later end (less free time) is always at once.
@@ -245,8 +330,31 @@ class ScheduleSettings:
         wake = self.quiet.all()
         weekend = ("Weekend mornings are quiet until " + " / ".join(f"{('Saturday', 'Sunday')[d - 5]} {wake[d].strftime('%H:%M')}" for d in sorted(wake))
                    + ".\n") if wake else ""
-        return ("Your school/work day ends:\n" + "\n".join(lines) + "\nWeekends and public holidays are free outside quiet hours.\n" + weekend +
+        return ("Your school/work day ends:\n" + "\n".join(lines) + "\nWeekends and public holidays are free outside quiet hours.\n" + weekend + self._holidays_line() +
                 "Change it: `schedule mon thu fri 15:00`, or `schedule tue default`.\n\n" + self.week_listing())
+
+    def _holidays_line(self) -> str:
+        spans = self.days_off.spans()
+        return ("School holidays (free days): " + ", ".join(f"{_day(a)} to {_day(b)}" for a, b in spans) + ".\n") if spans else ""
+
+    def _holidays_command(self, words: list[str], now: datetime) -> str:
+        """D281: free weekdays. More free time waits 24 hours while locked, like every change that makes the week easier."""
+        how = "Send the first and the last free day: `schedule holidays 23.12. 3.1.`, or `schedule holidays none`."
+        today = self.today(now)
+        if words in (["none"], ["off"], ["clear"]):
+            apply_transition(self._core, write=lambda tx, _s: tx.execute("DELETE FROM schedule_holidays WHERE last_day >= ?", (today.isoformat(),)))
+            self.days_off.spans(fresh=True)
+            decision("schedule", "The school holidays were removed.")
+            return "Done. No school holidays are set."
+        if len(words) != 2:
+            return (self._holidays_line() or "No school holidays are set.\n") + how
+        first = _parse_day(words[0], today)
+        last = _parse_day(words[1], first or today)
+        if first is None or last is None or last < max(first, today) or last - first > LONGEST_HOLIDAY:
+            return "I couldn't read those days. " + how
+        change = f"holidays:{first.isoformat()}:{last.isoformat()}"
+        waiting = self.request_change(self._user, f"schedule:{change}", now) if self.request_change is not None else None
+        return waiting if waiting is not None else self.apply_change(self._user, change, now)
 
     def week_listing(self) -> str:
         """D151: the week settings, one line each."""
@@ -263,6 +371,8 @@ class ScheduleSettings:
             return self.listing()
         if self.alone is not None and words[1] == "alone":
             return self.alone.command(words[2:], now)
+        if words[1] in ("holidays", "holiday", "prazdniny", "prázdniny"):
+            return self._holidays_command([w for w in words[2:] if w not in ("from", "to", "until", "-")], now)
         week = _week_kind(words[1:])
         if week is not None:
             return self._week_command(user_id, week[0], week[1], now)
@@ -302,6 +412,9 @@ class ScheduleSettings:
     @staticmethod
     def describe(change: str) -> str:
         """`0,3=14:00` -> "Monday and Thursday's school day to end at 14:00" (for opt_outs); D151: `week:pe:4` -> "Friday as a PE day"."""
+        if change.startswith("holidays:"):
+            first, last = (date.fromisoformat(d) for d in change.split(":")[1:3])
+            return f"school holidays from {_day(first)} to {_day(last)}"
         if change.startswith("week:"):
             _w, kind, days = (change.split(":", 2) + ["", ""])[:3]
             picked = [int(d) for d in days.split(",") if d.strip().isdigit() and int(d) <= 6]
@@ -315,6 +428,11 @@ class ScheduleSettings:
 
     def apply_change(self, user_id: str, change: str, now: datetime) -> str:
         """A waiting change he confirmed after 24 hours (opt_outs)."""
+        if change.startswith("holidays:") and user_id == self._user:
+            first, last = (date.fromisoformat(d) for d in change.split(":")[1:3])
+            add_holidays(self._core, user_id=user_id, first=first, last=last, now=now)
+            self.days_off.spans(fresh=True)
+            return f"Done. Your weekdays from {_day(first)} to {_day(last)} count as free days."
         if change.startswith("week:"):
             _w, kind, days = (change.split(":", 2) + ["", ""])[:3]
             picked = {int(d) for d in days.split(",") if d.strip().isdigit() and int(d) <= 6}
