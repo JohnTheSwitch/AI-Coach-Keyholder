@@ -320,7 +320,8 @@ def withdraw_finding(core: CoreDatabase, signal_id: str, *, reason: str, now: da
             return False
         if cleared_reason != "claude_cleared":
             tx.execute("UPDATE infraction_signals SET cleared_reason = ? WHERE id = ?", (cleared_reason, signal_id))
-        if tell and row["kind"] != SignalKind.TAMPERING.value:
+        unasked = withdraw_in_transaction(tx, f"infraction:wearer:{signal_id}")         # D278: its question had not gone out: they never heard of it
+        if tell and not unasked and row["kind"] != SignalKind.TAMPERING.value:
             enqueue_in_transaction(tx, user_id=row["user_id"], kind="infraction_wearer", dedupe_key=f"infraction:claude:{signal_id}", now=now,
                                    text=f"Claude reviewed it: {reason} It doesn't count.")
         return True

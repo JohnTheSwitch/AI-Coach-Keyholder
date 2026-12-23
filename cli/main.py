@@ -1050,6 +1050,34 @@ def run_finding_withdraw(args, *, out, now, sources=None) -> int:
     return 0
 
 
+def run_notice_withdraw(args, *, out, now, sources=None) -> int:
+    """D278 (live, 2026-12-23: a wrong late reply waited for a wearer's morning): a notice that has not gone out yet is taken back; nothing is sent.
+    Without `--key` it lists what waits."""
+    found = _wearer_db(args, out, sources)
+    if found is None:
+        return 3
+    db, _user, label = found
+    if not args.key:
+        with db.transaction() as tx:
+            rows = tx.fetch_all("SELECT dedupe_key, kind, text FROM notifications WHERE status = 'pending' AND attempts = 0 ORDER BY created_at")
+        for r in rows:
+            print(f"{r['dedupe_key']}  [{r['kind']}]  {' '.join(r['text'].split())[:200]}", file=out)
+        print(f"{label}: {len(rows)} waiting.", file=out)
+        return 0
+    if not args.reason or not args.yes:
+        print("Refused: give a --reason and --yes.", file=out)
+        return 3
+    from infrastructure.database import apply_transition
+    from infrastructure.decision_log import decision
+    from notifications.queue import withdraw_in_transaction
+    if not apply_transition(db, write=lambda tx, _s: withdraw_in_transaction(tx, args.key)):
+        print("Nothing changed: no waiting notice with that key.", file=out)
+        return 3
+    decision("notifications", "A waiting notice was taken back by hand.", key=args.key, reason=args.reason)
+    print(f"{label}: {args.key} taken back; nothing was sent.", file=out)
+    return 0
+
+
 def run_release_to_partner(args, *, out, now, sources=None) -> int:
     """D201: an opened release becomes that weekend's free partner opening (3 hours from its opening) and its token comes back."""
     if not args.reason or not args.yes:
@@ -1793,6 +1821,12 @@ def main(argv: list[str], *, out: TextIO | None = None,
     md.add_argument("--tenant", required=True, help="the wearer's tenant id")
     md.add_argument("--at", required=True, help="their local time, HH:MM (12:00 to 20:00)")
     md.add_argument("--yes", action="store_true", help="confirm")
+    nw = sub.add_parser("notice-withdraw", help="LIVE, owner only (D278): takes back a notice that has not gone out yet; without --key it lists them.")
+    nw.add_argument("--owner-id", required=True)
+    nw.add_argument("--tenant")
+    nw.add_argument("--key")
+    nw.add_argument("--reason")
+    nw.add_argument("--yes", action="store_true")
     fw = sub.add_parser("finding-withdraw", help="LIVE, owner only (D201): an open finding of a wearer closes without consequence; they are told the reason.")
     fw.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
     fw.add_argument("--signal-id", required=True)
@@ -2114,6 +2148,8 @@ def main(argv: list[str], *, out: TextIO | None = None,
         return run_morning_due(args, out=out, now=now)
     if args.command == "finding-withdraw":
         return run_finding_withdraw(args, out=out, now=now)
+    if args.command == "notice-withdraw":
+        return run_notice_withdraw(args, out=out, now=now)
     if args.command == "release-to-partner":
         return run_release_to_partner(args, out=out, now=now)
     if args.command == "tamper-review":
