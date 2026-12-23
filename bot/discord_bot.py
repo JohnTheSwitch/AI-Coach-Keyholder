@@ -222,6 +222,7 @@ class CoachKeyholderBot(discord.Client):
         self.release_window_loop = None          # release_earning.window.ReleaseWindow.loop (owner, 2026-11-16; queue B3)
         self.protocol_loop = None                # protocol.service.ProtocolLadder via system/protocol_wiring.py (owner, 2026-11-16)
         self.task_board_loop = None              # task_board.service.TaskBoard.loop: the weekly task board (P1, owner 2026-11-15)
+        self.self_check_loop = None              # D286: system.self_check.SelfCheck.tick, once a day
         self.corrections_loop = None             # D285: system.fact_check.FactCheck.correct_sent, every two minutes
         self.obedience_loop = None               # obedience.service.ObedienceTasks.loop coroutine: daily obedience tasks (Q4b)
         self.claude_ops_loop = None              # claude_ops.service.ClaudeOps.loop: Claude's queued commands (owner, 2026-12-01)
@@ -304,6 +305,8 @@ class CoachKeyholderBot(discord.Client):
             self._lines_paper_task = asyncio.create_task(self.lines_paper_loop, name="lines-paper")
         if self.obedience_loop is not None:
             self._obedience_task = asyncio.create_task(self.obedience_loop, name="obedience")
+        if self.self_check_loop is not None:
+            self._self_check_task = asyncio.create_task(self.self_check_loop, name="self-check")
         if self.corrections_loop is not None:
             self._corrections_task = asyncio.create_task(self.corrections_loop, name="corrections")
         if self.claude_ops_loop is not None:
@@ -1621,12 +1624,19 @@ def main() -> None:
         from lines.service import get_lines_owed as _lines_owed
         from system.fact_check import FactCheck
         from system.own_fault import wire_own_fault
-        wire_own_fault(core, user_id=obedience.user_id, local=window_config_from(config).local, off_counts=False,
+        fault = wire_own_fault(core, user_id=obedience.user_id, local=window_config_from(config).local, off_counts=False,
                        check_ins=wiring.check_ins if getattr(wiring.check_ins, "user_id", None) == obedience.user_id else None, obedience=obedience,
                        signals=detectors.signals)
         facts = FactCheck(core, user_id=obedience.user_id, local=window_config_from(config).local, tasks=_todays_tasks, lines=lambda user: _lines_owed(core, user))
         application_service.fact_check = facts.check
         bot.corrections_loop = _every(facts.correct_sent, clock, seconds=120.0)
+        from system.self_check import ErrorTally, SelfCheck                # D286: once a day, what it can put right itself, and what only he can decide
+        tally = ErrorTally()
+        logging.getLogger().addHandler(tally)
+        bot.self_check_loop = _every(SelfCheck(
+            core, user_id=obedience.user_id, local=window_config_from(config).local, own_fault=fault, obedience=obedience, errors=tally,
+            tell_owner=lambda key, text: notification_queue.enqueue(user_id=obedience.user_id, kind="settings", dedupe_key=key, text=text, now=clock.now())).tick,
+            clock, seconds=600.0)
         # Owner, 2026-11-29 ("Yes, undo it"): he told the bot about his date at 09:44 on 28 Nov, before the task's deadline. Once: the task
         # becomes "I have plans", the incident is withdrawn (its Trust weight, warning and lines go), and the day becomes a paused day.
         try:
@@ -2189,6 +2199,8 @@ def main() -> None:
                                               today=obedience._ports.today, settle=obedience.screenshot_proof, sessions=obedience.training_dates,
                                               plan=(lambda t=_plan3: t.plan) if _plan3 is not None else None,
                                               log=(lambda text, at, t=_plan3, u=obedience.user_id: getattr(t.log(u, text, at), "text", None)) if _plan3 is not None else None)
+            if _plan3 is not None:                       # D286: an older workout's sets, for the day they were done
+                workout_photo.log_past = lambda at, line, now, t=_plan3: t.log_past(at, line, reason="his workout app's screenshot", now=now)
             application_service.workout_photo = workout_photo
             bot.dm_actions["workout"] = ObedienceDm(workout_photo, resolve_user=resolve_user, now=clock.now)        # D200: "Yes, log them"
             obedience.screenshots = True

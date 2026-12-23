@@ -197,3 +197,17 @@ class TestTheSets:
         parsed = {key: groups for key, _name, groups in (_parse_entry(OWNER_PLAN, line) for line in lines)}
         assert parsed["bench"] == [(60.0, [10]), (80.0, [5, 5]), (75.0, [6])] and parsed["pullups"] == [(10.0, [8, 7])]
         assert parsed["incline"] == [(22.0, [9, 8])] and parsed["crunch"] == [(None, [18, 15])]
+
+
+def test_an_older_workout_is_logged_for_its_day_without_a_session(tmp_path) -> None:
+    """D286: until then Claude typed such sets in by hand."""
+    w = World(tmp_path)
+    old = (MORNING - timedelta(days=12)).date()
+    filed = []
+    screens = WorkoutScreenshot(w.core, user_id=U, read=lambda image: json.dumps(GOOD | {"relative_day": None, "day": old.day, "month": old.month}), today=lambda at: at.date(),
+                                settle=w.tasks.screenshot_proof, sessions=lambda days: days, plan=lambda: OWNER_PLAN, log=lambda text, at: None)
+    assert "counts as a session" in screens.handle(U, (b"p",), MORNING)                       # nothing to log with: as before
+    screens.log_past = lambda at, line, now: filed.append((at.date(), line)) or "ok"
+    offer = screens.handle(U, (b"p",), MORNING)
+    said = screens.press(user_id=U, row_id=offer.actions[0].action_id.split(":")[-1], action="sets_yes", now=MORNING)
+    assert said == "Logged for that day." and filed and all(day == old for day, _ in filed)

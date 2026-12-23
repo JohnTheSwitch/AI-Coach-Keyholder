@@ -2911,6 +2911,14 @@ class ObedienceTasks:
         decision("obedience", "A task was excused by Claude's review; no consequence.", task=row["catalog_key"], outcome=outcome, reason=reason)
         return True
 
+    def drop_hanging(self, row_id: str, now: datetime) -> bool:
+        """D286 (the daily self-check): a task still open long after its time comes off without consequence."""
+        row = self._row(row_id)
+        if row is None or row["status"] not in ("planned", "asking", "assigned"):
+            return False
+        self._take_back(row)
+        return self._close(row, "cancelled", "own_fault", now)
+
     def _row(self, row_id: str) -> dict | None:
         with self._core.transaction() as tx:
             row = tx.fetch_one("SELECT * FROM obedience_tasks WHERE id = ?", (row_id,))

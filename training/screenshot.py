@@ -40,6 +40,7 @@ __all__ = ["WorkoutScreenshot", "READ_PROMPT", "READ_SCHEMA", "workout_date", "m
 
 MIN_EXERCISES = 3
 MIN_MINUTES = 20
+OLDER_DAYS = 60                        # D286: an older workout proves no session any more, but its weights can still be logged
 MAX_PICTURES = 4                       # a long workout takes a few screenshots; each takes the vision model about 20 s
 _WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
@@ -213,6 +214,9 @@ class WorkoutScreenshot:
         self._core, self.user_id, self._read, self._today, self._settle, self._sessions = core, user_id, read, today, settle, sessions
         self._plan, self._log = plan, log
         self._pending: tuple[str, list[str]] | None = None          # (card, lines): the sets waiting for his yes
+        # D286: `log_past(at, line, now)` files sets of an older workout for the day they were done; until then Claude typed them in by hand.
+        self.log_past: Callable[[datetime, str, datetime], str | None] | None = None
+        self._pending_at: datetime | None = None
 
     def handle(self, user_id: str, images: tuple[bytes, ...], now: datetime) -> str | OutgoingMessage | None:
         """The reply to a DM with pictures, or None when none of them is a workout (the message is then handled as usual). Read only when today or
@@ -246,7 +250,7 @@ class WorkoutScreenshot:
         if when is None:
             return "I can see a workout, but not its date. Send the screenshot where the workout's date or \"today\" shows, together with the others."
         if when not in (today, today - timedelta(days=1)):
-            return f"That workout is from {when.strftime('%d %b').lstrip('0')}. Only today's or yesterday's counts."
+            return self._older(pictures, when, today, now)
         blocks = merged_blocks([_blocks(reading) for reading, _ in pictures])
         names = list(dict.fromkeys(_app_name(n) for n, _ in blocks if n))
         minutes = next((m for reading, _ in pictures if (m := _int(reading.get("duration_minutes")))), None)
@@ -271,6 +275,21 @@ class WorkoutScreenshot:
         said = f"Got it: your workout {day}" + (f" ({shown})" if shown else "") + f". {text}"
         return self._offer_sets(said, blocks)
 
+    def _older(self, pictures: list[tuple[dict, str]], when: date, today: date, now: datetime) -> str | OutgoingMessage:
+        """D286: too late for a session, but its sets can still be logged for their day, once."""
+        day = when.strftime("%d %b").lstrip("0")
+        said = f"That workout is from {day}. Only today's or yesterday's counts as a session."
+        if self.log_past is None or not timedelta(0) < today - when <= timedelta(days=OLDER_DAYS):
+            return said
+        with self._core.transaction() as tx:
+            if tx.fetch_one("SELECT 1 FROM training_logs WHERE user_id = ? AND substr(logged_at, 1, 10) = ?", (self.user_id, when.isoformat())) is not None:
+                return f"{said} Its sets are logged already."
+        offer = self._offer_sets(f"{said} I can still log its sets for {day}.", merged_blocks([_blocks(reading) for reading, _ in pictures]))
+        if not isinstance(offer, OutgoingMessage):
+            return said
+        self._pending_at = now - (today - when)
+        return offer
+
     def _offer_sets(self, said: str, blocks: list[tuple[str | None, list[str]]]) -> str | OutgoingMessage:
         """D200: the sets read from the pictures, logged only after his yes (a misread weight would become his next weight)."""
         plan = self._plan() if self._plan is not None and self._log is not None else None
@@ -280,7 +299,7 @@ class WorkoutScreenshot:
         if not lines:
             return said
         card = str(uuid4())
-        self._pending = (card, lines)
+        self._pending, self._pending_at = (card, lines), None
         listed = "\n".join(f"- {w}" for w in words)
         missing = f"\nNot taken (log those yourself): {', '.join(left)}." if left else ""
         return OutgoingMessage(text=f"{said}\n\nThe sets I read:\n{listed}{missing}\nShall I log them?",
@@ -293,6 +312,11 @@ class WorkoutScreenshot:
             return "That question is closed. `log` works as usual."
         if action == "sets_no":
             return "Then nothing is logged. `log` works as usual."
+        if self._pending_at is not None:
+            at, self._pending_at = self._pending_at, None
+            done = sum(self.log_past(at, line, now) is not None for line in pending[1])
+            decision("training", "Sets of an older workout were logged after his yes.", lines=done, of=len(pending[1]))
+            return f"Logged for that day: {done} of {len(pending[1])} exercises." if done < len(pending[1]) else "Logged for that day."
         said = self._log("\n".join(f"log {line}" for line in pending[1]), now)
         decision("training", "Sets read from workout screenshots were logged after his yes.", lines=len(pending[1]))
         return said or "Logged."

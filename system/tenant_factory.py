@@ -1197,12 +1197,16 @@ class TenantFactory:
         from system.fact_check import FactCheck
         from system.own_fault import wire_own_fault
         wearer = runtime.wearer_user_id
-        wire_own_fault(core, user_id=wearer, local=window.local, off_counts=True, check_ins=runtime.wiring.check_ins, obedience=runtime.obedience,
+        fault = wire_own_fault(core, user_id=wearer, local=window.local, off_counts=True, check_ins=runtime.wiring.check_ins, obedience=runtime.obedience,
                        signals=getattr(runtime.detectors, "signals", None))
         if service.todays_tasks is not None:
             facts = FactCheck(core, user_id=wearer, local=window.local, tasks=service.todays_tasks, lines=lambda user, c=core: get_lines_owed(c, user))
             service.fact_check = facts.check
             runtime.extra_ticks.append(("corrections", facts.correct_sent))
+        from system.self_check import SelfCheck                            # D286
+        runtime.extra_ticks.append(("self-check", SelfCheck(
+            core, user_id=wearer, local=window.local, own_fault=fault, obedience=runtime.obedience,
+            tell_owner=self._teller(runtime.tenant_id)).tick))
 
     def _conversation_starter(self, runtime, service, core: CoreDatabase, window) -> None:
         """D188 (owner, 2026-12-12): the keyholder writes first once a day in their free time, behind their `chats` switch."""
