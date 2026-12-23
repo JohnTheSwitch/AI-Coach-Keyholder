@@ -40,7 +40,6 @@ def template() -> tuple[Path, list[int]]:
         path = Path(tempfile.mkdtemp(prefix="migrated_template_")) / "template.db"
         conn = sqlite3.connect(path)
         try:
-            conn.execute("PRAGMA journal_mode = WAL")
             _run_each(conn)
             conn.commit()
         finally:

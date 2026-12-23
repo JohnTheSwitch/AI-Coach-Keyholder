@@ -9,7 +9,7 @@ A personal, local AI coach and accountability system. It runs as a Discord DM bo
 There is no `.venv` here. Development uses the machine's Python 3.14, which has pytest and pytest-xdist installed (`requirements-dev.txt`). On Windows, `python` and `py` can resolve to a Store stub; see `windows/README.md` if they misbehave. `py` works on this machine.
 
 ```bash
-py -m pytest -n 16                                              # whole suite, 16 workers
+py -m pytest -n 16 --dist worksteal                             # whole suite, 16 workers
 py -m pytest --lf                                               # only what failed last time
 py -m pytest tests/penalty_engine                               # one module
 py -m pytest tests/infrastructure/test_clock.py                 # one file
@@ -17,7 +17,7 @@ py -m pytest tests/path/test_x.py::TestClass::test_name         # one test
 py -m compileall -q .                                           # all that CI runs (Python 3.14)
 ```
 
-The whole suite (about 7,150 tests) takes about 3 minutes with `-n 16` (it was 25), so run it in the background and use targeted runs while iterating. `tests/conftest.py` keeps it fast: a fresh database gets a copy of a once-migrated template (`tests/migrated.py`, use `apply_all_migrations(core)` in new tests rather than a loop over the migration files), and the bot's 5 s wait for a wearer to stop typing is 50 ms in tests. A test about real waiting must shorten it with `monkeypatch`, never sleep for real. `pytest.ini` sets `--strict-markers`, so an unregistered marker is an error. There is no linter or formatter configured. CI (`.github/workflows/python-ci.yml`) only does the `compileall` above and doesn't run the tests, so a passing CI says nothing about behaviour. The README's "No CI currently exists" is out of date.
+The whole suite (about 7,500 tests) takes about 2 minutes this way, so run it in the background and use targeted runs while iterating. `tests/conftest.py` keeps it fast: a fresh database gets a copy of a once-migrated template (`tests/migrated.py`, use `apply_all_migrations(core)` in new tests rather than a loop over the migration files), test databases keep their journal in memory (a test file that starts threads, and `tests/infrastructure`, `tests/database` and `tests/tenancy`, use the bot's real settings), and the bot's 5 s wait for a wearer to stop typing is 50 ms in tests. A test about real waiting must shorten it with `monkeypatch`, never sleep for real. `pytest.ini` sets `--strict-markers`, so an unregistered marker is an error. There is no linter or formatter configured. CI (`.github/workflows/python-ci.yml`) only does the `compileall` above and doesn't run the tests, so a passing CI says nothing about behaviour. The README's "No CI currently exists" is out of date.
 
 The receiver has its own suite and dependencies, and runs from the sibling `hive-venv`, not the bot's environment. The bot's suite doesn't need FastAPI; it checks only isolation and the contract, in `tests/hive_mind_receiver/`.
 
