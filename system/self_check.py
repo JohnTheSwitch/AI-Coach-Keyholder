@@ -32,6 +32,7 @@ LOOK_BACK = timedelta(days=2)
 HANGING = timedelta(hours=36)
 OPEN_TOO_LONG = timedelta(days=7)
 KEEPS_FAILING = 5
+_NOT_OURS = ("discord", "httpx", "httpcore", "urllib3", "aiohttp", "asyncio")          # their lines can hold addresses; some of ours use the module name
 _OPEN_FINDING = "('waiting', 'judging', 'decided', 'open', 'offered')"
 
 
@@ -43,7 +44,7 @@ class ErrorTally(logging.Handler):
         self.seen: Counter[str] = Counter()
 
     def emit(self, record: logging.LogRecord) -> None:
-        if record.name.startswith("ai_coach_keyholder") and record.args is not None:
+        if not record.name.startswith(_NOT_OURS):
             self.seen[str(record.msg)[:200]] += 1
 
     def take(self) -> list[tuple[str, int]]:

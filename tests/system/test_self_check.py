@@ -104,6 +104,14 @@ def test_only_what_it_cannot_settle_is_told(tmp_path) -> None:
     assert "Reading %s failed." in said and "secret" not in said and "private words" not in said and "Once only" not in said
 
 
+def test_errors_of_every_part_of_the_bot_count_and_of_libraries_do_not() -> None:
+    tally = ErrorTally()
+    for name in ("punishments.service", "discord.gateway"):
+        for _ in range(KEEPS_FAILING):
+            tally.handle(logging.getLogger(name).makeRecord(name, logging.ERROR, "f", 1, f"{name} failed.", (), None))
+    assert tally.take() == [("punishments.service failed.", KEEPS_FAILING)] and tally.take() == []
+
+
 def test_one_broken_part_does_not_stop_the_others(tmp_path) -> None:
     db = core(tmp_path)
     check_in(db, "a", "missed", NOW - timedelta(hours=20))
