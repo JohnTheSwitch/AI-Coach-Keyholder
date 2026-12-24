@@ -43,8 +43,8 @@ class TestReading:
         assert switch_request(text) is None
 
     def test_whole_messages(self) -> None:
-        assert all(wants_a_task(t) for t in ("Can I have a task?", "Give me another task please, Sir", "I'm ready for my next task", "Any tasks for me?"))
-        assert not any(wants_a_task(t) for t in ("What is my task today?", "I need a break from tasks", "My boss gave me a task"))
+        assert all(wants_a_task(t) for t in ("Can I have a task?", "Give me another task please, Sir", "I'm ready for my next task", "Any tasks for me?", "You have a task for me?"))
+        assert not any(wants_a_task(t) for t in ("What is my task today?", "I need a break from tasks", "My boss gave me a task", "You have a task"))
         assert all(wants_to_stop(t) for t in ("I want to quit", "How do I leave?", "I'd like to stop all of this")) and not wants_to_stop("I want to quit smoking")
         assert all(says_back(t) for t in ("I'm back", "I relocked, Sir", "Locked up again", "I have put it back on")) and not says_back("I'm back at work")
         assert all(safeword(t) for t in ("Red", "RED RED", "safeword!", "I'm using my safeword")) and not any(safeword(t) for t in ("I like red", "stop", "My car is red"))

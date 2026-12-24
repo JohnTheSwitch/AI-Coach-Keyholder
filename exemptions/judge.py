@@ -109,7 +109,10 @@ class ExemptionJudge:
         parts.append("<<<REASON\n" + reason.strip()[:MAX_REASON] + "\nREASON>>>")
         try:
             raw = self._complete(_SYSTEM, "\n\n".join(parts))
-        except Exception:
+        except Exception as exc:
+            if str(exc) == "model_paused":                  # D294: gaming mode, not a failure
+                logger.info("Gaming mode is on: the exemption request is judged afterwards.")
+                return None
             logger.exception("The exemption request could not be judged; it waits for the next attempt.")
             return None
         return parse_ruling(raw)

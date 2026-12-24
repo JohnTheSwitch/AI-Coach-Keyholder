@@ -210,3 +210,11 @@ def test_a_task_that_came_long_after_their_answer(tmp_path, late, why) -> None:
         write_event(tx, DomainEvent(event_type="obedience.alone_answered", source_module="obedience", occurred_at=DAY + timedelta(minutes=20 + late),
                                     payload={"obedience_task_id": "row-1", "mode": "alone"}))
     assert fault(db).task(row, "missed", DAY + timedelta(hours=5)) == why
+
+
+@pytest.mark.parametrize("text, wrong", [
+    ("I don't give tasks, darling. But I do love watching you.", True), ("I don\u2019t give tasks, but I'll be thinking of you.", True),
+    ("I don't give you tasks when you're ill.", False), ("I don't give tasks that hurt.", False), ("I don't give up on you.", False),
+])
+def test_never_giving_tasks_is_a_denial(text, wrong) -> None:
+    assert denies_giving(text) is wrong

@@ -157,7 +157,10 @@ class ExplanationJudge:
                      + f"<<<EXPLANATION\n{words}\nEXPLANATION>>>")
         try:
             raw = self._complete(_CLAIM_SYSTEM if claim else _SYSTEM, "\n\n".join(parts))
-        except Exception:
+        except Exception as exc:
+            if str(exc) == "model_paused":                  # D294: gaming mode, not a failure
+                logger.info("Gaming mode is on: the explanation is judged afterwards.")
+                return None
             logger.exception("The explanation could not be judged; it waits for the next attempt.")
             return None
         judgement = parse_judgement(raw)

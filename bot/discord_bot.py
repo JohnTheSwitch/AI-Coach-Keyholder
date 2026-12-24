@@ -1310,6 +1310,7 @@ def main() -> None:
     bot.model_warmup = warm_model(ollama_model)
     bot.chat_model = ollama_model if callable(getattr(ollama_model, "preload", None)) else None
     # Owner, 2026-11-25: Ollama was broken for 9.5 hours and nobody knew. The watch restarts it once if it isn't running and tells him.
+    from conversation_engine.ollama_adapter import model_paused
     from system.model_watch import ModelWatch, start_ollama_task
 
     def _probe(model=ollama_model) -> bool:
@@ -1322,7 +1323,7 @@ def main() -> None:
         return True
 
     bot.model_watch = ModelWatch(
-        probe=_probe, restart=start_ollama_task if (config.model_provider or "ollama") == "ollama" else (lambda: False),
+        probe=_probe, paused=model_paused, restart=start_ollama_task if (config.model_provider or "ollama") == "ollama" else (lambda: False),
         notify=lambda key, text: notification_queue.enqueue(user_id=config.owner_user_id, kind="model_health", dedupe_key=key, text=text,
                                                             now=clock.now())).loop(clock)
     bot.dm_actions["lock_report"] = application_service

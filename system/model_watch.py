@@ -60,8 +60,10 @@ def start_ollama_task(host: str = "127.0.0.1", port: int = 11434, *, run=subproc
 
 class ModelWatch:
     def __init__(self, *, probe: Callable[[], bool], notify: Callable[[str, str], None], restart: Callable[[], str] | None = None,
-                 health: Callable[[], dict] = model_health) -> None:
-        """`probe()`: True when the model answered a tiny question. `notify(dedupe_key, text)`: a DM to the owner."""
+                 health: Callable[[], dict] = model_health, paused: Callable[[], bool] = lambda: False) -> None:
+        """`probe()`: True when the model answered a tiny question. `notify(dedupe_key, text)`: a DM to the owner.
+        `paused()`: gaming mode is on, so the model is silent on purpose."""
+        self._paused = paused
         self._probe, self._notify, self._restart, self._health = probe, notify, restart, health
         self.down_since: datetime | None = None
         self._alerted = False
@@ -69,6 +71,10 @@ class ModelWatch:
 
     def check(self, now: datetime) -> bool:
         """One look. True when the model is answering."""
+        if self._paused():                                        # D294 (live, 2026-12-24): gaming mode was reported as a broken model
+            if not self._alerted:
+                self.down_since, self._restarted = None, False
+            return True
         seen = self._health()
         ok_at, error_at = seen.get("ok_at"), seen.get("error_at")
         if ok_at is not None and now - ok_at < PROBE_AFTER and (error_at is None or ok_at >= error_at):

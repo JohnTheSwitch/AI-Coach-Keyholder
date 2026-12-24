@@ -51,3 +51,25 @@ def test_ollama_is_started_only_when_nothing_listens() -> None:
     assert start_ollama_task(run=lambda *a, **k: ran.append(a) or Done(), listening=lambda h, p: True) == "running_but_failing" and ran == []
     assert start_ollama_task(run=lambda *a, **k: ran.append(a[0]) or Done(), listening=lambda h, p: False) == "started"
     assert ran == [["schtasks", "/Run", "/TN", "AI Coach Ollama"]]
+
+
+def test_gaming_mode_is_no_outage() -> None:
+    on = [True]
+    told = []
+    w = ModelWatch(probe=lambda: False, notify=lambda key, text: told.append(text), health=lambda: {}, paused=lambda: on[0])
+    for minutes in range(0, 120, 5):
+        assert w.check(T0 + timedelta(minutes=minutes)) is True
+    assert told == [] and w.down_since is None
+    on[0] = False
+    assert w.check(T0 + timedelta(minutes=120)) is False and told == []                  # counted from here, not from before the game
+    assert w.check(T0 + timedelta(minutes=150)) is False and told == [DOWN_TEXT]
+
+
+def test_an_explanation_in_gaming_mode_waits_without_an_error(caplog) -> None:
+    from infractions.judge import ExplanationJudge
+
+    def paused(_system, _user):
+        raise RuntimeError("model_paused")
+
+    assert ExplanationJudge(paused).judge(detail="A check-in was missed.", facts=None, explanation="I was on the train with no signal.") is None
+    assert not [r for r in caplog.records if r.levelname == "ERROR"]

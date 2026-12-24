@@ -255,7 +255,13 @@ _BACK = re.compile(
 _SAFEWORD = re.compile(r"(?:(?:red|safe ?word|stop now|stop everything)[\s,.!]*)+|(?:i'm |i am )?(?:using|calling|saying) (?:my |the |a )?safe ?word|i safe ?word(?:ed)?|my safe ?word|i call red")
 
 
+# D294 (live, 2026-12-24): "You have a task for me?" (`_bare` takes "for me" off, and "you have a task" alone is no request).
+_YOU_HAVE_ONE = re.compile(r"(?:^|[.!?,;]\s*)(?:so |and |do )?you(?: have|'ve got|'ve| got) (?:a |any |another )?tasks? for me\b[^.!?]{0,20}\?", re.IGNORECASE)
+
+
 def wants_a_task(text: str) -> bool:
+    if isinstance(text, str) and len(text) <= 120 and _YOU_HAVE_ONE.search(plain_text(text)) is not None:
+        return True
     return any(_WANTS_TASK.fullmatch(said) is not None for said in _clauses(text))
 
 

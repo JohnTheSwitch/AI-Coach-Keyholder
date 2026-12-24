@@ -31,6 +31,7 @@ _DENIES_GIVING = re.compile(
     rf"\bno (?:\w+ )?{_THING} (?:was|were|has been|have been) (?:assigned|given|set|asked)"
     rf"|\b(?:don'?t|do not|can'?t|cannot) (?:recall|remember) (?:assigning|giving|asking|setting|any)\b[^.!?]{{0,40}}\b{_THING}"
     rf"|\bi (?:didn'?t|did not|haven'?t|have not|never) (?:assign|give|gave|set|ask|given|assigned|asked)\w*\b[^.!?]{{0,30}}\b{_THING}"
+    rf"|\bi (?:don'?t|do not|never) (?:give|assign|set|hand out) (?:you )?(?:any )?tasks?\b(?! (?:that|when|while|if|on|during|without|like|until|before|after|in|at)\b)"          # D294: "I don't give tasks, darling", on a day with a task
     rf"|\bthere (?:was|were) no {_THING}\b", re.IGNORECASE)
 _DENIES_OPEN = re.compile(r"\byou (?:don'?t|do not) have (?:a|any) (?:open )?tasks?\b|\byou have no (?:open )?tasks?\b|\bno (?:open )?tasks? (?:right now|today|for you|at the moment|yet)\b|"
                           r"\bthere(?:'s| is| are) no (?:open )?tasks?\b", re.IGNORECASE)
