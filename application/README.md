@@ -346,3 +346,8 @@ the talk before it gets the model's answer as one more message. A safeword or th
 `ApplicationService.in_her_words(user_id, text, now, question=False)` puts a text that code wrote into the keyholder's own words with the conversation model,
 or returns None. The notification dispatcher uses it for routine notices and `CheckInService` for every regular check-in question; the rules for what may
 be rewritten and what a rewrite must keep are in `conversation_engine/voice.py`.
+
+## Messages that wait for the model (D205, D295)
+
+A message the model can't answer yet is a row in `waiting_messages` (written only by `service.py`) until `answer_later_now`
+queues its answer. It survives a restart, is dropped after 12 hours, and a safeword or a silence removes it.

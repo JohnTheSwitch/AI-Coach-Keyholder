@@ -48,6 +48,7 @@ from conversation_engine.ollama_adapter import model_paused
 from conversation_engine.engine import ConversationEngine
 from conversation_engine.fallback import FallbackReason, render_fallback
 from conversation_engine.models import ResponseCategory, UnknownIdentityError
+from infrastructure.time_format import iso, parse_iso
 from application.progress import is_progress_query, read_progress, render_progress
 from application.natural_queries import CAPABILITIES_TEXT, COMMANDS_TEXT, asks_which_incident, read_only_command
 from training.service import is_log_message as _is_log_message
@@ -137,6 +138,11 @@ OPENER_NOTE = ("You are writing to the user first, unprompted, because you like 
                "the way a friend would; a workout or a task only if they told you nothing else. No task, "
                "no deadline, no photo, nothing about the release or the timer, no reminder of a duty, and no stock greeting like \"Hey there\".")
 _HELD_LOCK = threading.Lock()
+
+
+def _delete_waiting(tx, ids: list[str]) -> None:
+    for waiting_id in ids:
+        tx.execute("DELETE FROM waiting_messages WHERE id = ?", (waiting_id,))
 # D205 (live, 2026-12-14: a wearer's question met a model that was still loading and got "I can't generate a response right now"). For another
 # wearer (`answer_later` on), the model is asked once more; if it still can't, nothing is sent and `answer_later_now` answers on a later tick.
 LATER_EVERY = timedelta(minutes=2)
@@ -544,7 +550,7 @@ class ApplicationService:
             if self.stop_word is not None:
                 stopped = self._asked(self.stop_word, user.id, incoming)
                 if stopped is not None:
-                    self._take_held(user.id)                            # D189: nothing that waited is answered after a safeword
+                    self._forget_waiting(user.id)                       # D189: nothing that waited is answered after a safeword
                     return stopped
             vacation = self._vacation_schedule(incoming.text, context)
             if vacation is not None:
@@ -771,7 +777,7 @@ class ApplicationService:
                 except Exception:
                     logger.exception("The respect rule failed; the message is handled normally.")
                 if respect is not None and respect.reply is not None:
-                    self._take_held(user.id)                            # D189: what waited is not answered during the silence either
+                    self._forget_waiting(user.id)                       # D189: what waited is not answered during the silence either
                     return OutgoingMessage(text=respect.reply)
 
             kept = self._asked(self.noticed, user.id, incoming) if self.noticed is not None else None     # before the model, so it knows it too
@@ -861,8 +867,7 @@ class ApplicationService:
                     now=incoming.received_at, **context_kwargs)
                 if response.text == unavailable:
                     if not later:
-                        with _HELD_LOCK:
-                            self.__dict__.setdefault("_later", {}).setdefault(user.id, []).append((incoming.text, chat_context, incoming.received_at))
+                        self._wait_for_the_model(user.id, incoming.text, chat_context, incoming.received_at)
                         decision("conversation", "The model could not answer; the message is answered later.")
                     if later:
                         return OutgoingMessage(text="", held=True)
@@ -902,20 +907,36 @@ class ApplicationService:
         newest = held[-1][3]
         return [h for h in held if newest - h[3] <= HELD_FOR]
 
+    def _wait_for_the_model(self, user_id: str, text: str, chat_context: str | None, at: datetime) -> None:
+        _apply_transition(self._core, write=lambda tx, _s: tx.execute(
+            "INSERT INTO waiting_messages (id, user_id, text, chat_context, received_at) VALUES (?, ?, ?, ?, ?)",
+            (str(uuid4()), user_id, text, chat_context, iso(at))))
+
+    def _forget_waiting(self, user_id: str) -> None:
+        """After a safeword or a silence nothing that waited is answered (D189)."""
+        self._take_held(user_id)
+        _apply_transition(self._core, write=lambda tx, _s: tx.execute("DELETE FROM waiting_messages WHERE user_id = ?", (user_id,)))
+
     def answer_later_now(self, now: datetime) -> int:
         """D205: messages the model could not answer get their answer now, as a message of its own; the ones it still can't answer wait for the
         next try (at most every LATER_EVERY, for LATER_FOR). Returns how many were answered. Never raises."""
         if now - self.__dict__.get("_later_tried", datetime.min.replace(tzinfo=now.tzinfo)) < LATER_EVERY:
             return 0
         self._later_tried = now
-        with _HELD_LOCK:
-            waiting = self.__dict__.setdefault("_later", {})
-            batches = {user_id: [e for e in items if now - e[2] <= LATER_FOR] for user_id, items in waiting.items()}
-            waiting.clear()
+        batches: dict[str, list] = {}
+        with self._core.transaction() as tx:                                # D295: kept in the database, so a restart loses nothing
+            rows = tx.fetch_all("SELECT * FROM waiting_messages ORDER BY received_at, rowid")
+        stale = []
+        for r in rows:
+            at = parse_iso(r["received_at"])
+            if now - at > LATER_FOR:
+                stale.append(r["id"])
+            else:
+                batches.setdefault(r["user_id"], []).append((r["text"], r["chat_context"], at, r["id"]))
+        if stale:
+            _apply_transition(self._core, write=lambda tx, _s: _delete_waiting(tx, stale))
         answered = 0
         for user_id, items in batches.items():
-            if not items:
-                continue
             try:
                 user = self.user_service.get_user(user_id)
                 preferences, _created = self.onboarding_service.get_or_create_preferences(user_id, now=now)
@@ -925,12 +946,13 @@ class ApplicationService:
                 logger.exception("A message that waited for the model could not be answered; it waits for the next try.")
                 answer = OutgoingMessage(text="", held=True)
             if answer.held or not (answer.text or "").strip():
-                with _HELD_LOCK:
-                    self.__dict__.setdefault("_later", {}).setdefault(user_id, [])[:0] = items
                 continue
             key = f"conversation:later:{user_id}:{items[-1][2].isoformat()}"
-            _apply_transition(self._core, write=lambda tx, _s, a=answer, k=key, u=user_id: _enqueue(
-                tx, user_id=u, kind="settings", dedupe_key=k, text=a.text, actions=a.actions, now=now))
+            def write(tx, _s, a=answer, k=key, u=user_id, ids=[e[3] for e in items]):
+                _delete_waiting(tx, ids)
+                _enqueue(tx, user_id=u, kind="settings", dedupe_key=k, text=a.text, actions=a.actions, now=now)
+
+            _apply_transition(self._core, write=write)
             decision("conversation", "A message the model could not answer earlier was answered.")
             answered += 1
         return answered

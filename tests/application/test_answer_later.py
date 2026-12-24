@@ -62,3 +62,33 @@ def test_still_down_it_waits_for_the_next_try(core, tmp_path) -> None:  # noqa: 
 def test_the_owner_still_hears_it(core, tmp_path) -> None:  # noqa: F811
     service, _model = _service(core, tmp_path, 2)
     assert service.handle_message(_incoming("Are my tasks also in the app?", "m1")).text == UNAVAILABLE
+
+
+def test_a_restart_does_not_lose_what_waits(core, tmp_path) -> None:  # noqa: F811
+    service, _model = _service(core, tmp_path, 2)
+    service.answer_later = True
+    assert service.handle_message(_incoming("Are my tasks also in the app?", "m1")).held
+    again, _model = _service(core, tmp_path, 0)                                    # a new process: nothing left in memory
+    again.answer_later = True
+    assert again.answer_later_now(NOW + timedelta(minutes=5)) == 1
+    assert again.answer_later_now(NOW + timedelta(minutes=10)) == 0
+
+
+def test_what_waited_too_long_is_dropped(core, tmp_path) -> None:  # noqa: F811
+    service, _model = _service(core, tmp_path, 2)
+    service.answer_later = True
+    assert service.handle_message(_incoming("Are my tasks also in the app?", "m1")).held
+    assert service.answer_later_now(NOW + timedelta(hours=13)) == 0
+    with core.transaction() as tx:
+        assert tx.fetch_all("SELECT 1 FROM waiting_messages") == []
+
+
+def test_nothing_that_waited_is_answered_once_forgotten(core, tmp_path) -> None:  # noqa: F811
+    service, _model = _service(core, tmp_path, 2)
+    service.answer_later = True
+    message = _incoming("Are my tasks also in the app?", "m1")
+    assert service.handle_message(message).held
+    with core.transaction() as tx:
+        [row] = tx.fetch_all("SELECT user_id FROM waiting_messages")
+    service._forget_waiting(row["user_id"])
+    assert service.answer_later_now(NOW + timedelta(minutes=5)) == 0
