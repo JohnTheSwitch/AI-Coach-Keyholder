@@ -75,12 +75,19 @@ _LATER = re.compile(r"\b(?:let me|i(?:'|\u2019)?ll|i will|i(?:'|\u2019)?m going 
                     r"(?: (?:that|it|this|into (?:it|that)|for you|right now|now|first|on that|your (?:lock|status)))*[.!\u2026]*$", re.IGNORECASE)
 
 
+# D293 (live, 2026-12-24): "Did you register a check-in today?" got "I don't know yet whether you're locked.", an example copied from the prompt.
+_LOCK_UNKNOWN = re.compile(r"\bdon'?t know (?:yet )?(?:whether|if) you(?:'re| are) (?:still |even )?locked", re.IGNORECASE)
+_LOCK_TALK = re.compile(r"\b(?:un|re)?lock(?:ed|ing|s|box)?\b|\bcaged?\b|\bchastity\b|\bkeys?\b", re.IGNORECASE)
+
+
 def misses_the_point(reply: str | None, user_message: str, earlier: tuple[tuple[str, str], ...]) -> bool:
     """`earlier`: (role, text) of this conversation, oldest first. Only certain cases; a similar reply is fine."""
     if not reply:
         return False
     recent = earlier[-_LOOK_BACK:]
     if _LATER.search(reply.strip()) is not None or _THEY_DECIDE.search(reply.replace("’", "'")) is not None:
+        return True
+    if _LOCK_UNKNOWN.search(reply.replace("’", "'")) is not None and _LOCK_TALK.search(user_message or "") is None:
         return True
     if len(reply) >= _SHORTEST and any(role == "assistant" and same_reply(text, reply) for role, text in recent):
         return True

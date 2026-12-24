@@ -384,6 +384,9 @@ class TenantFactory:
         from conversation_engine.context_providers.lines_owed_provider import LinesOwedContextProvider       # D243: owed lines, read-only
         from lines.service import get_lines_owed
         providers = providers + (LinesOwedContextProvider(read=lambda user_id, c=core: get_lines_owed(c, user_id)),)
+        if wiring.check_ins is not None:
+            from conversation_engine.context_providers.check_ins_provider import CheckInsTodayContextProvider      # D293
+            providers = providers + (CheckInsTodayContextProvider(read=wiring.check_ins.today_text),)
         # D160: what they told the system about themselves and who gives the tasks (filled once the runtime below exists).
         from conversation_engine.context_providers.wearer_profile_provider import WearerProfileContextProvider
         about: dict = {}
@@ -503,6 +506,7 @@ class TenantFactory:
             runtime.notifications, runtime.penalty_notices = dispatcher, penalty_notice_handlers(wearer.id)
             dispatcher.voice = lambda n, svc=service, c=self._shared.clock: svc.in_her_words(n.user_id, n.text, c.now())    # D190
         if wiring.check_ins is not None:
+            service.check_ins_today = wiring.check_ins.today_text             # D293
             wiring.check_ins.in_her_words = lambda text, now, svc=service, u=wearer.id: svc.in_her_words(u, text, now, question=True)   # D190
         if chat:
             chat[3]["service"] = service

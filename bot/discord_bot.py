@@ -1080,6 +1080,9 @@ def main() -> None:
     from conversation_engine.context_providers.lines_owed_provider import LinesOwedContextProvider
     from lines.service import get_lines_owed
     context_providers = context_providers + (LinesOwedContextProvider(read=lambda user_id, c=core: get_lines_owed(c, user_id)),)
+    if wiring.check_ins is not None:
+        from conversation_engine.context_providers.check_ins_provider import CheckInsTodayContextProvider      # D293
+        context_providers = context_providers + (CheckInsTodayContextProvider(read=wiring.check_ins.today_text),)
     coaching, conditioning, memory_provider, memory_sink = coaching_memory_parts(config, config.db_path, core, coach=config.enable_coach)
     if memory_provider is not None:
         context_providers = context_providers + (memory_provider,)
@@ -2316,6 +2319,7 @@ def main() -> None:
         typed=typed_actions if chat_ready else None, now=clock.now))
     owner_dispatcher.voice = lambda n: application_service.in_her_words(n.user_id, n.text, clock.now())     # D190: notices in her words
     if wiring.check_ins is not None:
+        application_service.check_ins_today = wiring.check_ins.today_text      # D293
         wiring.check_ins.in_her_words = lambda text, now, u=wiring.check_ins.user_id: application_service.in_her_words(u, text, now, question=True)
         # D188 for him too (owner, 2026-12-12: an improvement reaches everyone who benefits): she writes first once a day in his free time.
         try:

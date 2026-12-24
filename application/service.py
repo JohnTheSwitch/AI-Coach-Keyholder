@@ -22,6 +22,7 @@ from uuid import uuid4
 
 import functools
 import logging
+import re
 import threading
 from dataclasses import replace
 from datetime import date, datetime, timedelta
@@ -154,6 +155,21 @@ CHECK_IN_RECEIVED = "Check-in received."
 # Live, 2026-11-12: a confession of edging during a hygiene opening got "Good for you, taking care of your hygiene needs", and an earlier one was
 # saved to memory the wrong way round ("without edging"). On a turn that reads as owning up, the model gets this note as the last thing before the
 # message, the turn is plain (no goal proposal, nothing saved to memory) and the card under the reply is what records it.
+# D293 (live, 2026-12-24): "Did you register a check-in today?" and a bare "Check in" are answered from the records. Another day, a count or a
+# check-in to come is no question about today's.
+_ADDRESS = r"(?:(?:hi|hey|hello|good morning|miss|mistress|sir|master|maam|please|so|and|ok|okay) )*"
+_CHECK_IN_WORD = r"(?:(?:photo|picture|morning|daily) )?check ?ins?"
+_CHECK_IN_ASK = re.compile(_ADDRESS + r"(?:did|have|has|was|is|were|are)(?! (?:not )?(?:we|they)\b)(?: (?!yesterday|week|month|tomorrow|next|later|more|another|other|why|when|how)[a-z]+){1,5}? "
+                           + _CHECK_IN_WORD + r"(?: (?!yesterday|week|month|tomorrow|next|later|more|another|other|why|when|how|tonight|last|on|monday|tuesday|wednesday|thursday|friday|"
+                           r"saturday|sunday)[a-z]+){0,5}")
+_CHECK_IN_ALONE = re.compile(_ADDRESS + r"(?:(?:my|a|the) )?" + _CHECK_IN_WORD + r"(?: (?:please|now|today|mistress|miss|sir|master))*")
+
+
+def _asked_plainly(text: str) -> str:
+    """Lower case, no punctuation ("check-in" becomes "check in"), one space between words."""
+    return " ".join(re.sub(r"[^a-z0-9 ]+", " ", text.lower().replace("’", "'").replace("'", "")).split())
+
+
 PHOTO_UNAVAILABLE = "Photo check-ins are not available on this bot."
 WEEKLY_UNAVAILABLE = "The weekly review is not available on this bot."
 PHOTO_ON = ("Photo check-ins are on. Now and then, at a random moment in your free time, I'll ask for a verification picture in Chaster, "
@@ -237,6 +253,7 @@ class ApplicationService:
         self.self_reports = None
         # Photo check-ins (owner, 2026-11-13): supervision.photo_check_ins.PhotoCheckInSwitch, set by the bot when they can work at all.
         self.photo_check_ins = None
+        self.check_ins_today = None                # D293: callable(user_id, now) -> str | None, set by the wiring (supervision/checkins.py `today_text`)
         # Weekly review (roadmap slice 5): weekly_review.service.WeeklyReview, set by the bot when the coach is active.
         self.weekly_review = None
         # Brat taming B2 (owner, 2026-11-14): lines.service.LineService; a DM holding the owed sentence is counted before any model.
@@ -662,6 +679,11 @@ class ApplicationService:
                 if lines_reply is not None:
                     return lines_reply
 
+            if _CHECK_IN_ASK.fullmatch(_asked_plainly(incoming.text)):
+                today = self._check_ins_today_text(user.id, incoming.received_at)
+                if today is not None:
+                    return OutgoingMessage(text=today)
+
             # Deterministic guardrail, BEFORE any model: a natural-language
             # question about the user's Chaster lock is answered by the
             # same read-only path as `chaster status` (embed, or a clear
@@ -737,6 +759,10 @@ class ApplicationService:
                     return routed.outgoing
 
             check_in_reply = self._notify_check_in(user.id, incoming.text, incoming.received_at)
+            if not check_in_reply and _CHECK_IN_ALONE.fullmatch(_asked_plainly(incoming.text)):
+                today = self._check_ins_today_text(user.id, incoming.received_at)
+                if today is not None:
+                    return OutgoingMessage(text=today)
 
             respect = None
             if self.respect is not None:                                # D186: after an insult, the conversation waits for an apology
@@ -1003,6 +1029,16 @@ class ApplicationService:
             return outgoing
         card_text, actions = card
         return replace(outgoing, text=f"{outgoing.text}\n\n{card_text}", actions=tuple(outgoing.actions) + tuple(actions))
+
+    def _check_ins_today_text(self, user_id: str, now: datetime) -> str | None:
+        """D293: today's check-ins from the records, or None (then the model answers)."""
+        if self.check_ins_today is None:
+            return None
+        try:
+            return self.check_ins_today(user_id, now)
+        except Exception:
+            logger.exception("Today's check-ins could not be read; the message is handled normally.")
+            return None
 
     def _notify_check_in(self, user_id: str, text: str, now) -> bool:
         """Best effort and never raises: a check-in problem must not break a conversation. True when the message answered a check-in."""

@@ -110,6 +110,9 @@ _OWED_ASK = re.compile(r"(?:(?:sir|miss|mistress|ok|okay|so|and|hey)[\s,]+)*"
                        r"|(?:my|owed|open) lines|lines (?:owed|left)|do i (?:still )?owe (?:you )?(?:any )?lines"
                        r"|kolik (?:mam |dluzim )?(?:jeste )?radku(?: dluzim| mam)?)")
 _PLUG_ASK = re.compile(r"(the )?plug( instead)?[.!]?")      # D238: "plug instead" in the DM
+# D293 (live, 2026-12-24): "I wanna start" while his plug set waited for its button got "What's on your mind?". Only with such a set in Chaster.
+_START_ASK = re.compile(r"(?:(?:ok|okay|miss|mistress|so|hey|please|yes) )*(?:i(?:m| am)? )?(?:(?:wanna|want to|would like to|ready to|can i|let me|lets|let us|can we) )?"
+                        r"(?:start|begin|ready|(?:its|it is) in)(?: (?:it|now|the plug(?: set| session)?|please|miss|mistress))*")
 _NUMBER = re.compile(r"^\s*\d{1,3}\s*[.):-]\s*")
 _QUOTES = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"'})
 
@@ -606,6 +609,19 @@ class LineService:
             return None
         reply = self.press(user_id=user_id, row_id=row["id"], action="plug", now=now)
         return reply if isinstance(reply, OutgoingMessage) else OutgoingMessage(text=reply)
+
+    def _plug_waiting_message(self, user_id: str, now: datetime) -> OutgoingMessage | None:
+        """D293: his plug set is in Chaster and has not run: the button that starts it. None otherwise (an ordinary message)."""
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT * FROM line_assignments WHERE user_id = ? AND status = 'open' AND mode = 'plug' AND task_id IS NOT NULL "
+                               "AND plug_target_seconds IS NOT NULL AND plug_finished_at IS NULL ORDER BY created_at, rowid LIMIT 1", (user_id,))
+            if row is None or self._plug_day_taken(tx, now, other_than=row["id"]):
+                return None
+        if getattr(self.toy, "running", lambda: False)():
+            return None
+        minutes = max(1, round((float(row["plug_target_seconds"]) - float(row["plug_seconds"] or 0.0)) / 60))
+        return OutgoingMessage(text=f"Your plug set is waiting in Chaster: {minutes} minutes. Lube, put it in, send the photo of the plug base there, then press the button.",
+                               actions=(ActionSpec(action_id=f"lines:plugrun:{row['id']}", label="It's in: run it"),))
 
     def _local_day(self, now: datetime) -> str:
         return (now.astimezone(self.zone) if self.zone is not None else now.astimezone(timezone.utc)).date().isoformat()
@@ -1116,6 +1132,10 @@ class LineService:
             return request
         if self.toy is not None and _PLUG_ASK.fullmatch(text.strip().lower()):
             return self._plug_by_message(user_id, now)
+        if self.toy is not None and _START_ASK.fullmatch(_question(text).replace(",", " ").replace("  ", " ")):
+            waiting = self._plug_waiting_message(user_id, now)
+            if waiting is not None:
+                return waiting
         written = [normalize(line) for line in text.splitlines() if line.strip()]
         if not written:
             return None

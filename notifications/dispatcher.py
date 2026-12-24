@@ -29,6 +29,9 @@ DEFAULT_INTERVAL_SECONDS = 20
 # goes out as one message. Something he is waiting for (`immediate`) goes at once and takes what is pending along.
 SETTLE = timedelta(seconds=45)
 MAX_HOLD = timedelta(minutes=3)
+# D293 (live, 2026-12-24): the button that starts a plug set came three minutes late, because the notice waited for a model that timed out twice.
+# After this long the original goes: a notice with a button, or one they are waiting for, waits less.
+VOICE_WITHIN, VOICE_WITHIN_BUTTONS = 60.0, 25.0          # seconds
 
 
 class NotificationDispatcher:
@@ -106,7 +109,11 @@ class NotificationDispatcher:
         if notification.embed is not None or not voiceable(notification.kind, notification.text):
             return notification
         try:
-            said = await asyncio.to_thread(self.voice, notification)
+            within = VOICE_WITHIN_BUTTONS if notification.actions or notification.immediate else VOICE_WITHIN
+            said = await asyncio.wait_for(asyncio.to_thread(self.voice, notification), timeout=within)
+        except TimeoutError:
+            logger.warning("The model was too slow to put a %s notice into her words; the original goes.", notification.kind)
+            return notification
         except Exception:
             logger.exception("A %s notice could not be put into her words; the original goes.", notification.kind)
             return notification

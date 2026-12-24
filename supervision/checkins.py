@@ -370,6 +370,34 @@ class CheckInService:
                 "OR (slot_index = ? AND responded_at IS NOT NULL)) LIMIT 1",
                 (self._user, self._cfg.local(now).date().isoformat(), RELEASE_SLOT)) is not None
 
+    def today_text(self, user_id: str, now: datetime) -> str | None:
+        """D293: today's check-ins that were asked, in plain sentences, from the records. Never one that is still to come."""
+        if user_id != self._user:
+            return None
+        marks = ",".join("?" * len(DUTY_SLOTS))
+        with self._core.transaction() as tx:
+            rows = tx.fetch_all(f"SELECT kind, slot_index, status, sent_at, responded_at, deadline_at FROM check_ins WHERE user_id = ? AND local_date = ? "
+                                f"AND sent_at IS NOT NULL AND slot_index != ? AND slot_index NOT IN ({marks}) ORDER BY sent_at",
+                                (self._user, self._cfg.local(now).date().isoformat(), RELEASE_SLOT, *DUTY_SLOTS))
+
+        def clock(at: str) -> str:
+            return self._cfg.local(_parse_iso(at)).strftime("%H:%M")
+
+        said, waiting = [], False
+        for r in rows:
+            name = "photo check-in" if r["kind"] == "photo" else "morning report" if r["slot_index"] == MORNING_SLOT else "check-in"
+            if r["status"] in ("answered", "answered_uncertain", "responded"):
+                said.append(f"Your {name} came in" + (f" at {clock(r['responded_at'])}." if r["responded_at"] else "."))
+            elif r["status"] in ("sent", "insufficient_pending"):
+                waiting = True
+                said.append(f"Your {name} is still waiting for your {'photo' if r['kind'] == 'photo' else 'answer'}"
+                            + (f", by {clock(r['deadline_at'])}." if r["deadline_at"] and r["status"] == "sent" else "."))
+            elif r["status"] == "missed":
+                said.append(f"The {name} I asked for at {clock(r['sent_at'])} was missed.")
+        if not said:
+            return "I haven't asked you for a check-in today."
+        return " ".join(said + ([] if waiting else ["Nothing is waiting for an answer right now."]))
+
     def open_release_check_in(self, text: str, now: datetime) -> SendOutcome:
         """Asks for today's check-in with `text`, at most once a day, claimed before the send. The reply lands here because it is the newest
         open check-in. UNKNOWN (a delivery that may have worked) stays open like a delivered one: a late reply still counts."""

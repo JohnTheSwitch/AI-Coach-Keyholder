@@ -152,6 +152,12 @@ def _render_lines_owed(data: object) -> str:
             "know or don't keep count; never forgive, change or add lines yourself.")
 
 
+def _render_check_ins(data: object) -> str:
+    """D293: today's check-ins that were asked, from the records."""
+    return (f"Check-ins today (from the records; 'I' is you): {data['text']} If the user asks about a check-in, answer from this. "
+            "Never say or hint whether or when another one comes.")
+
+
 def _render_held_lock(data: object) -> str:
     """Bug fix 2026-11-16: the keyholder's view of the user's own lock (provider-reported by Chaster). D196: an opening for an exemption or a
     hygiene break comes first, because Chaster still shows that lock as locked."""
@@ -432,8 +438,9 @@ _FRAGMENT_RENDERERS = {
     "address": _render_address,
     "wearer_profile": _render_wearer_profile,
     "lines_owed": _render_lines_owed,
+    "check_ins": _render_check_ins,
 }
-_FRAGMENT_ORDER = ("contract", "lock_state", "held_lock", "wearer_profile", "active_task", "todays_tasks", "lines_owed", "release", "detector_questions", "coach", "address")
+_FRAGMENT_ORDER = ("contract", "lock_state", "held_lock", "wearer_profile", "active_task", "todays_tasks", "lines_owed", "check_ins", "release", "detector_questions", "coach", "address")
 
 
 def _build_domain_context_section(snapshot: ResponseContextSnapshot) -> str:
