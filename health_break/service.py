@@ -105,7 +105,7 @@ class HealthBreak:
             enqueue_in_transaction(
                 tx, user_id=self.user_id, kind="settings", dedupe_key=f"health_break:started:{bid}", now=now, immediate=True,
                 text=(f"Health break on, because of your {what}. No tasks, no workouts and no photo check-ins, and your owed lines wait without growing. "
-                      "Only the morning report stays, and your days still count. "
+                      "They don't hold your release either. Only the morning report stays, and your days still count. "
                       f"Tell me \"my {what} is better\" when it is. I ask again in 6 days."),
                 actions=(ActionSpec(action_id=f"healthbreak:over:{bid}", label="It's better, end it"),))
             return True

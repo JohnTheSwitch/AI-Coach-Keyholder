@@ -94,7 +94,9 @@ class ReleaseStatus:
                  photo_mode: Callable[[], bool] = lambda: False, opens_weekend: Callable[[], bool] = lambda: False,
                  token_day: Callable[[], date | None] = lambda: None,
                  token_day_if_missed: Callable[[bool], tuple[date | None, date | None]] | None = None,
-                 token_waits_for: Callable[[], str | None] = lambda: None) -> None:
+                 token_waits_for: Callable[[], str | None] = lambda: None,
+                 resting: Callable[[datetime], bool] = lambda now: False) -> None:
+        self._resting = resting                                              # D292: on a health break lines hold nothing and nothing is earned first
         self._waits_for = token_waits_for                                    # D273: the workouts the next token still needs
         self._if_missed = token_day_if_missed
         self._user = user_id
@@ -128,9 +130,12 @@ class ReleaseStatus:
                  # owner, 2026-11-29: a partner release may be an advance; the next tokens pay it back first
                  else "You owe a token: the next one you earn pays it back first." if tokens < 0
                  else "You don't have a token yet; it builds with clean days.") + (self._when_it_comes() + self._what_it_needs() if tokens < 1 else "")
+        resting = self._resting(now)
+        if resting:
+            token += " Lines you owe don't hold it during your health break; they wait until it's over."
         if not lines:
             body = ("Nothing holds your release right now. " + token +
-                    (" You still earn it on the day: the day's training or your release lines first." if tokens else ""))
+                    (" You still earn it on the day: the day's training or your release lines first." if tokens and not resting else ""))
             return OutgoingMessage(text=body)
         return OutgoingMessage(text="What holds your release right now:\n" + "\n".join(lines) + "\n\n" + token)
 

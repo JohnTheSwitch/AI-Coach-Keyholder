@@ -38,6 +38,13 @@ class TestTheRule:
         rule._out = lambda now: False
         assert rule.hold(NOW) == WAIT_LINES and len(assigned) == 1
 
+    def test_a_health_break_asks_for_nothing_first(self) -> None:
+        for training_day in (False, True):                                  # D292
+            assigned = []
+            rule = earning(training_day=training_day, assigned=assigned)
+            rule.resting = lambda now: True
+            assert rule.hold(NOW) is None and assigned == []
+
     def test_a_read_failure_holds_nothing(self) -> None:
         broken = ReleaseEarning(user_id=U, last_spend_at=lambda: 1 / 0, training_verified_since=lambda s: False, training_today=lambda n: False,
                                 release_lines_done_since=lambda s: False, assign_release_lines=lambda s, n: True)

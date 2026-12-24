@@ -98,3 +98,11 @@ def test_what_a_skipped_workout_costs() -> None:
     reply = s.answer("u", "How does the release date move if I skip today's workout?", NOW).text
     assert asked == [True] and "Wednesday 23 Dec" in reply and "Friday 25 Dec" in reply and "lines" in reply and "plans" in reply
     assert status().answer("u", "How does the release date move if I skip today's workout?", NOW) is None    # an install that doesn't tell
+
+
+def test_on_a_health_break_lines_hold_nothing_and_nothing_is_earned_first() -> None:
+    for tokens in (0, 1):
+        s = ReleaseStatus(user_id="u", holds=lambda t=tokens: ([], t), supervision_domains=lambda: [], supervision_end=lambda d, now, future: None,
+                          window_config=CFG, resting=lambda now: True)
+        reply = s.answer("u", "What is holding my release?", NOW).text
+        assert "Nothing holds" in reply and "health break" in reply and "still earn it" not in reply

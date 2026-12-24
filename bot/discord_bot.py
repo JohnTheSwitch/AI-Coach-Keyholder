@@ -1246,6 +1246,7 @@ def main() -> None:
             supervision_end=wiring.supervision.get_estimated_end, window_config=window_config_from(config),
             # Owner, 2026-12-06: supervision asks one photo a day when photo check-ins are on (read when asked).
             photo_mode=lambda w=wiring: getattr(w, "check_ins", None) is not None and w.check_ins.photos_on(),
+            resting=lambda now, a=application_service: (hb := getattr(a, "health_break", None)) is not None and hb.is_on(now),                  # D292
             token_day=lambda w=wiring: w.daily.get_expected_release_token_day() if getattr(w, "daily", None) is not None else None,       # D181
             token_day_if_missed=lambda training, w=wiring: (w.daily.get_token_day_if_missed(training=training)
                                                              if getattr(w, "daily", None) is not None else (None, None)),
@@ -2134,7 +2135,8 @@ def main() -> None:
             bot.exemptions.lines_set_since = line_service.get_set_finished_since          # D234
         release_task = getattr(wiring, "release_task", None)
         if release_task is not None and getattr(release_task, "user_id", None) == notice_user:
-            release_task.release_debt = lambda: line_service.open_lines(notice_user)     # roadmap B4: owed lines hold a release
+            # roadmap B4: owed lines hold a release; D292 (owner, 2026-12-24): not while a health break runs, they are still owed after it.
+            release_task.release_debt = lambda: 0 if health_break.is_on(clock.now()) else line_service.open_lines(notice_user)
             # Earn the release (owner, 2026-11-15): a token alone no longer plans a release; the day's training session or release lines first.
             training_for_release = getattr(obedience, "training", None) if obedience is not None else None
             from obedience.service import get_training_verified_since
@@ -2147,6 +2149,7 @@ def main() -> None:
                 remind=(lambda now, ob=obedience, ls=line_service, q=notification_queue, u=notice_user: _remind_release_lines(now, ob, ls, q, u))
                 if obedience is not None else None,
                 out_now=lambda now, b=bot, u=notice_user: b.exemptions is not None and b.exemptions.in_force_kind(u) is not None)
+            earning.resting = health_break.is_on                                          # D292
             release_task.release_earned = earning.hold
             release_task.release_lines_drop = line_service.drop_release_lines            # D284
             # The release window (owner, 2026-11-16; P4, queue B3): 2 hours to relock and send a picture; none = asked to explain.

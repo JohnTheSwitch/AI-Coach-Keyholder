@@ -8,6 +8,7 @@ Earn the release (owner, 2026-11-15). A token alone no longer schedules a releas
   only when the task slot stayed taken, as for any lines).
 - A task is earned once per release: what counts is a verified session or completed release lines SINCE the last token spent on a release
   (a release that failed and was refunded keeps what was earned).
+- On a health break nothing has to be earned first: no workout and no lines are asked for (D292).
 - Rejected or missed: the token stays where it is and nothing is lost. Rejected lines are written again; a missed training day means release
   lines the next day.
 
@@ -54,10 +55,14 @@ class ReleaseEarning:
         # D277 (live, 2026-12-22): the lines for the NEXT release were asked for three minutes after a release had opened. While the cage is
         # off, nothing is asked for; the release still waits, and the lines come once they are locked again.
         self._out = out_now
+        # D292 (owner, 2026-12-24): on a health break no workout and no lines are asked for, so a token alone is enough.
+        self.resting: Callable[[datetime], bool] = lambda now: False
 
     def hold(self, now: datetime) -> str | None:
         """None: the release is earned (or this could not be read). Otherwise why it waits."""
         try:
+            if self.resting(now):
+                return None
             since = self._last_spend() or ""
             if self._trained(since) or self._lines_done(since):
                 return None
