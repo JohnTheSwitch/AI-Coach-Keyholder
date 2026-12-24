@@ -19,11 +19,31 @@ __all__ = ["make_self_reports", "offer_tonight_once"]
 
 
 def opening_reader(cfg, core):
-    """D196: the cage is off for an exemption or a hygiene break (and until when, on their clock), for the model's lock facts."""
+    """D196: the cage is off for an exemption or a hygiene break (and until when, on their clock), for the model's lock facts.
+    D291 (live, 2026-12-24): a message from the hours the bot was off is answered before the opening is settled, so someone back in the cage for
+    hours was told to relock. `read.chaster` (set once the exemptions exist) looks an overdue opening up in Chaster first."""
     from exemptions.service import get_opening_for_context
     from system.composition import window_config_from
     window = window_config_from(cfg)
-    return lambda user_id, now: get_opening_for_context(core, user_id, now, lambda at: window.local(at).strftime("%H:%M"))
+
+    def clock(at):
+        return window.local(at).strftime("%H:%M")
+
+    def read(user_id, now):
+        opening = get_opening_for_context(core, user_id, now, clock)
+        if opening is None or not opening["overdue"] or read.chaster is None:
+            return opening
+        try:
+            seen = read.chaster(user_id, now)
+        except Exception:
+            log_fallback(logger, "Whether an overdue opening was relocked could not be read; the stored state stands.")
+            return opening
+        if seen is None or seen.is_open:
+            return opening
+        return {**opening, "overdue": False, "relocked": True, "relocked_at": clock(seen.relocked_at) if seen.relocked_at is not None else None}
+
+    read.chaster = None
+    return read
 
 
 def exemption_until_reader(cfg, core):

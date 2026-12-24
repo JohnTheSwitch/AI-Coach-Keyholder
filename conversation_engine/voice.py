@@ -39,6 +39,7 @@ _LINK = re.compile(r"https?://\S+")
 _NEGATION = re.compile(r"\b(?:no|not|never|nothing|none|nobody|nowhere|without|cannot)\b|n't\b", re.IGNORECASE)
 _LIST_LINE = re.compile(r"^\s*(?:[-*\u2022]|\d+[.)])\s", re.MULTILINE)
 _WORD = re.compile(r"[a-z][a-z'-]{3,}")
+_TOWARD_TOKEN = re.compile(r"\bnext token\b", re.IGNORECASE)      # D291 (live, 2026-12-24): "adds to your next token" became "earns you a token"
 KEPT_WORDS = 0.75      # live try, 2026-12-12: "both are mandatory" became "you need to do both" with every fact kept; most of the words must stay too
 
 
@@ -71,6 +72,8 @@ def keeps_the_facts(original: str, said: str | None) -> bool:
     if have != want:                                    # none dropped, none added
         return False
     if len(_NEGATION.findall(said)) != len(_NEGATION.findall(original)):
+        return False
+    if len(_TOWARD_TOKEN.findall(said)) != len(_TOWARD_TOKEN.findall(original)):      # a part of a token never turns into a whole one
         return False
     return _kept_words(original, said) >= KEPT_WORDS
 

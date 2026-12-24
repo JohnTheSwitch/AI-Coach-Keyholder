@@ -74,3 +74,9 @@ def test_a_warning_gets_no_invented_remark() -> None:
     assert adds_a_remark(notice, notice[:-1] + ", darling. Mm, I hope you're being careful with what you're asking for.")
     assert not adds_a_remark(notice, "A confirmed rule problem was recorded as a Warning, darling. No Penalty Window started and your lock is unchanged.")
     assert not adds_a_remark("Your task was verified. Good.", "Your task was verified. Such lovely obedience today.")
+
+
+def test_a_part_of_a_token_never_becomes_a_whole_one() -> None:
+    text = "Send me last night's score. A score of 70 or more adds to your next token at midnight, if the day stays clean."
+    assert keeps_the_facts(text, "Send me last night's score, darling. A score of 70 or more adds to your next token at midnight, if the day stays clean.")
+    assert not keeps_the_facts(text, "Send me last night's score, darling. A score of 70 or more earns you a token at midnight, if the day stays clean. More, adds.")

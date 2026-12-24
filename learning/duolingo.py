@@ -130,11 +130,13 @@ class DuolingoStreak:
             return (f"Got it: Duolingo streak {streak}. That's +{DUOLINGO_BONUS} toward your next token at midnight. Gut gemacht.")
         return None
 
+    resting: Callable[[datetime], bool] | None = None          # D291: no reminder on a health break; a screenshot he sends still counts
+
     def remind_tick(self, now: datetime) -> bool:
         """Once a day from REMIND_AT local: one reminder, when today's screenshot hasn't come. Queued, so quiet hours hold it; a reminder
         still waiting when the screenshot arrives is taken back, and one from an earlier day is never sent."""
         today = self._today(now)
-        on = self._enabled()
+        on = self._enabled() and not (self.resting is not None and self.resting(now))
 
         def write(tx: Transaction, _s: object) -> bool:
             from notifications.queue import enqueue_in_transaction, withdraw_in_transaction

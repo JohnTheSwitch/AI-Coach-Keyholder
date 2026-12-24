@@ -182,10 +182,12 @@ class SleepPhoto:
                        "That adds nothing tonight. Get to bed on time."))
         return None
 
+    resting: Callable[[datetime], bool] | None = None          # D291: on a health break nothing is asked for; a screenshot he sends still counts
+
     def ask_tick(self, now: datetime) -> bool:
         """Once a day: the morning question, queued (not immediate) so quiet hours hold it until he is up; never after ASK_UNTIL."""
         self.withdraw_stale(now)
-        if self._too_late(now) or not self._enabled():
+        if self._too_late(now) or not self._enabled() or (self.resting is not None and self.resting(now)):
             return False
         today = self._today(now)
         if self._health.get_apple_score(today) is not None:

@@ -156,6 +156,11 @@ def _render_held_lock(data: object) -> str:
     """Bug fix 2026-11-16: the keyholder's view of the user's own lock (provider-reported by Chaster). D196: an opening for an exemption or a
     hygiene break comes first, because Chaster still shows that lock as locked."""
     opening = data.get("opening")
+    if opening and opening.get("relocked"):                    # D291: back in the cage while the bot was off
+        when = f" at {opening['relocked_at']}" if opening.get("relocked_at") else ""
+        return (f"Lock (provider-reported by Chaster, read as the keyholder): the user IS locked again: he relocked{when}, after an opening whose time "
+                f"ended at {opening.get('until')}. The cage is ON: never tell him to relock, and never say he is unlocked. If the relock was late, "
+                "the app asks him about it; you never decide what it costs.")
     if opening:
         kind = opening.get("kind")
         what = {"exemption": "an approved exemption", "release": "his earned release"}.get(kind, "a hygiene break")

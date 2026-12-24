@@ -378,7 +378,8 @@ class TenantFactory:
         # `chaster connect`. The keyholder's view of their lock is in the context above instead.
         by_keyholder = tenant.joined_over_chaster
         from system.self_report_wiring import opening_reader
-        providers = providers + (HeldLockContextProvider(get_latest=source.get_latest, opening=opening_reader(cfg, core)),
+        read_opening = opening_reader(cfg, core)
+        providers = providers + (HeldLockContextProvider(get_latest=source.get_latest, opening=read_opening),
                                  ObedienceTodayContextProvider(read=todays_tasks))
         from conversation_engine.context_providers.lines_owed_provider import LinesOwedContextProvider       # D243: owed lines, read-only
         from lines.service import get_lines_owed
@@ -487,6 +488,7 @@ class TenantFactory:
         if exemptions is not None:
             from system.dm_actions import ExemptionDm, discord_user_resolver
             runtime.exemptions = exemptions
+            read_opening.chaster = exemptions.read_overdue_opening          # D291
             service.exemption_reason = lambda user_id, text, now, ex=exemptions: ex.give_reason(user_id, text, now) if ex.awaiting_reason(user_id) else None
             resolve = discord_user_resolver(core)
             runtime.dm_actions["exemption"] = ExemptionDm(exemptions, resolve_user=resolve, now=s.clock.now)

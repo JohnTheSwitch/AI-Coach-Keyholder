@@ -66,6 +66,9 @@ def test_the_reminder_at_20_once_and_taken_back(core) -> None:  # noqa: F811
             return [r["dedupe_key"] for r in tx.fetch_all("SELECT dedupe_key FROM notifications WHERE status = 'pending'")]
     duo = _duo(core, _seen(8))
     assert duo.remind_tick(datetime(2026, 12, 8, 18, 59, tzinfo=timezone.utc)) is False                 # 19:59 local
+    duo.resting = lambda now: True
+    assert duo.remind_tick(datetime(2026, 12, 8, 19, 0, tzinfo=timezone.utc)) is False and waiting() == []        # D291: a health break
+    duo.resting = lambda now: False
     assert duo.remind_tick(datetime(2026, 12, 8, 19, 0, tzinfo=timezone.utc)) is True                   # 20:00 local
     assert duo.remind_tick(NOW) is False and waiting() == ["duolingo:remind:2026-12-08"]
     duo.handle("u", (b"png",), NOW)

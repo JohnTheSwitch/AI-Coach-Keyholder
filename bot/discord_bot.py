@@ -1069,11 +1069,13 @@ def main() -> None:
         logger.error("Another instance is already performing startup reconciliation. Exiting.")
         raise SystemExit(1)
 
+    read_opening = None
     context_providers = context_providers + (IronContractContextProvider(is_locked=wiring.iron_contract.locked_for_context),)
     if getattr(wiring, "held_lock", None) is not None:          # bug fix 2026-11-16: "You're not literally locked"
         from conversation_engine.context_providers.held_lock_provider import HeldLockContextProvider
         from system.self_report_wiring import opening_reader
-        context_providers = context_providers + (HeldLockContextProvider(get_latest=wiring.held_lock, opening=opening_reader(config, core)),)
+        read_opening = opening_reader(config, core)
+        context_providers = context_providers + (HeldLockContextProvider(get_latest=wiring.held_lock, opening=read_opening),)
     # D243 (live, 2026-12-19: "I don't keep a count of your lines here"): the lines he owes, read-only, so the model never denies them.
     from conversation_engine.context_providers.lines_owed_provider import LinesOwedContextProvider
     from lines.service import get_lines_owed
@@ -1189,6 +1191,8 @@ def main() -> None:
         exemption_dm = ExemptionDm(ExemptionService(config.db_path, core=core, owner_user_id=config.owner_user_id, penalties=make_penalty_engine(core), opening=exemption_opening,
                                                     hygiene_allowance=hygiene_allowance),
                                    resolve_user=resolve_user, now=clock.now)
+        if read_opening is not None:
+            read_opening.chaster = exemption_dm.service.read_overdue_opening       # D291
         from system.partner_wiring import wire_partner          # owner, 2026-11-29: a release with a partner (D69)
         wire_partner(exemption_dm.service)
         # D257 (owner, 2026-12-20): a non-health exemption waits for an open photo check-in's picture.
@@ -2192,6 +2196,7 @@ def main() -> None:
             sleep_photo = SleepPhoto(core, health, read=ollama_reader(config.ollama_host, SLEEP_PHOTO_MODEL), today=obedience._ports.today,
                                      local=lambda at, z=_Zone(config.app_timezone): at.astimezone(z),
                                      enabled=lambda: _sleep_on(core, obedience.user_id, "sleep_score"))      # D151: `sleep score off|on`
+            sleep_photo.resting = health_break.is_on       # D291
             sleep_photo.withdraw_stale(clock.now())        # before the dispatcher starts: a question left from a morning the PC was off
             application_service.sleep_photo = sleep_photo
             bot.sleep_photo_loop = sleep_photo.loop(clock)
@@ -2207,6 +2212,7 @@ def main() -> None:
             duolingo = DuolingoStreak(core, user_id=obedience.user_id, read=_reader(config.ollama_host, _VM, prompt=_DP, schema=_DS),
                                       today=obedience._ports.today, local=lambda at, z=_Zone2(config.app_timezone): at.astimezone(z),
                                       enabled=lambda: _feature_on(core, obedience.user_id, "duolingo"))
+            duolingo.resting = health_break.is_on      # D291
             duolingo.remind_tick(clock.now())          # before the dispatcher starts: an earlier day's reminder is taken back
             application_service.duolingo = duolingo
             bot.duolingo_loop = duolingo.loop(clock)

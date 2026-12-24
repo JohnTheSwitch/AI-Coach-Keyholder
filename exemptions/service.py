@@ -1550,6 +1550,16 @@ class ExemptionService:
         enqueue_in_transaction(tx, user_id=row["user_id"], kind="release_opening", dedupe_key=f"release:not_opened:{row['user_id']}:{now.date().isoformat()}",
                                now=now, immediate=True, text=text)
 
+    def read_overdue_opening(self, user_id: str, now: datetime):
+        """D291: what Chaster shows now for an opening whose time is over but that is not settled here yet (the bot was off when he relocked), or
+        None when there is none or it can't be read. Read-only: the next pass settles it."""
+        if self._opening is None:
+            return None
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT opened_at FROM wear_exemptions WHERE user_id = ? AND status = 'approved' AND opened_at IS NOT NULL "
+                               "AND expires_at <= ? ORDER BY opened_at DESC LIMIT 1", (user_id, _iso(now)))
+        return self._opening.status(opened_at=parse_iso(row["opened_at"])) if row is not None else None
+
     @staticmethod
     def _is_unclear(row, now: datetime) -> bool:
         if row["opened_at"] is not None or row["opening_claimed_at"] is None:

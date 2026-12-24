@@ -151,3 +151,11 @@ def test_the_switch_off_means_no_question_and_no_reading(core) -> None:  # noqa:
     assert photo.ask_tick(NOW) is True
     on["v"] = False
     assert photo.withdraw_stale(NOW) == 1                          # switched off before it went out: taken back
+
+
+def test_nothing_is_asked_on_a_health_break(core) -> None:  # noqa: F811
+    photo, _health = _photo(core, {})
+    photo.resting = lambda now: True
+    assert photo.ask_tick(NOW) is False
+    photo.resting = lambda now: False
+    assert photo.ask_tick(NOW) is True
