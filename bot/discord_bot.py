@@ -1843,6 +1843,8 @@ def main() -> None:
         # the bot came back that morning); none = a missed check-in. Suspended during a wear exemption or the runtime halt (a vacation pauses all).
         from system.composition import runtime_halted as _morning_halted
         wiring.check_ins.morning_on = True
+        wiring.check_ins.photo_instead = True              # D298
+        health_break.report_asked = lambda c=wiring.check_ins: not c.photos_on()
         wiring.check_ins.online_since = clock.now()
         wiring.check_ins.morning_suspended = (lambda now, ex=bot.exemptions, u=wiring.check_ins.user_id, halted=_morning_halted(core):
                                               (ex is not None and ex.wear_exemption_in_force(u)) or halted())

@@ -242,6 +242,9 @@ class CheckInService:
         # Bug fix 2026-11-15: a photo check-in was sent while the cage was off for a wear exemption and then counted as missed. While
         # `photo_suspended(now)` (a wear exemption in force) none is sent, and an open one is skipped instead of missed.
         self.photo_suspended: Callable[[datetime], bool] = lambda now: False
+        # D298 (owner, 2026-12-25: "I would rather have photo check-ins then having to make up something to write"): while the photo consent is on,
+        # nothing has to be written: no morning report, no text check-ins, and one more photo check-in a week. Photos switched off: both come back.
+        self.photo_instead = False
         # D290: while `resting(now)` (a health break) only the morning report is asked; `morning_extra(now)` adds a question to it.
         self.resting: Callable[[datetime], bool] = lambda now: False
         self.morning_extra: Callable[[datetime], str | None] = lambda now: None
@@ -449,7 +452,7 @@ class CheckInService:
             # chose "1 photo a day"): with his photo consent on, supervision asks one photo check-in a day and no text check-ins
             # (_schedule_photo); without it, the three text check-ins as before (no photo demands without consent).
             n = 0 if self._photos_on() else max(n, SUPERVISION_CHECK_INS)
-        n = 0 if self._is_resting(now) else n
+        n = 0 if self._is_resting(now) or self._photo_only() else n
         local_date = self._cfg.local(now).date()
         own = self._own_hours()             # D187; read before the transaction (live, 2026-12-12: inside it, it failed as a nested one)
 
@@ -654,6 +657,13 @@ class CheckInService:
         """Plans today's report once quiet hours are over, asks for it at its random time, moves its time when the bot came back late, and
         skips one that was never asked."""
         self._void_unasked_misses(now)
+        if self._photo_only():
+            with self._core.transaction() as tx:
+                left = [r["id"] for r in tx.fetch_all("SELECT id FROM check_ins WHERE user_id = ? AND slot_index = ? AND status IN ('scheduled', 'sent')",
+                                                      (self._user, MORNING_SLOT))]
+            for check_in_id in left:
+                self._cas(check_in_id, ("scheduled", "sent"), "skipped", now)
+            return
         local = self._cfg.local(now)
         day = local.date()
         with self._core.transaction() as tx:
@@ -697,7 +707,7 @@ class CheckInService:
         """The question goes out (at its random time, or earlier on his first message of the day), due at the report's time. True when it
         was asked now."""
         day = self._cfg.local(now).date().isoformat()
-        if self._morning_held(now):
+        if self._morning_held(now) or self._photo_only():
             return False
 
         def write(tx: Transaction, _s: object) -> bool:
@@ -731,6 +741,9 @@ class CheckInService:
         """Whether photo check-ins can be asked now (consent on, pictures readable): then supervision asks one a day instead of text."""
         return self._photos_on()
 
+    def _photo_only(self) -> bool:
+        return self.photo_instead and self._photos_on()
+
     def _schedule_photo(self, now: datetime) -> None:
         """Once per local day: whether today gets a photo check-in. The week's remaining number is spread over its remaining days, so a week
         ends with about PHOTO_CHECK_INS_PER_WEEK for the current level. A skipped one does not count, so it can come back on a later day."""
@@ -756,7 +769,7 @@ class CheckInService:
                 return None
             done = tx.fetch_one("SELECT COUNT(*) AS n FROM check_ins WHERE user_id = ? AND kind = 'photo' AND local_date >= ? AND local_date < ? "
                                 "AND status != 'skipped'", (self._user, week_start, day))["n"]
-            remaining = PHOTO_CHECK_INS_PER_WEEK[level] + extra - int(done)
+            remaining = PHOTO_CHECK_INS_PER_WEEK[level] + extra + (1 if self.photo_instead else 0) - int(done)
             if daily_photo:
                 remaining = max(remaining, days_left)                    # D254 ratchet step 5: a photo check-in every day
             due = None

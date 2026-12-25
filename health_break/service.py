@@ -79,6 +79,7 @@ class PausedOrResting:
 class HealthBreak:
     def __init__(self, core: CoreDatabase, *, user_id: str, local_day=None) -> None:
         """`local_day(dt) -> "Wed 30 Dec"` for the texts."""
+        self.report_asked = lambda: True           # D298: False when nothing has to be written (photo check-ins instead)
         self._core = core
         self.user_id = user_id
         self._day = local_day or (lambda dt: f"{dt:%a} {dt.day} {dt:%b}")
@@ -95,6 +96,7 @@ class HealthBreak:
             return None
         until, bid = now + LENGTH, str(uuid.uuid4())
 
+        stays = "Only the morning report stays, and your days still count." if self.report_asked() else "Your days still count."
         def write(tx: Transaction, _s: object) -> bool:
             if _open(tx, self.user_id, now) is not None:
                 return False
@@ -105,7 +107,7 @@ class HealthBreak:
             enqueue_in_transaction(
                 tx, user_id=self.user_id, kind="settings", dedupe_key=f"health_break:started:{bid}", now=now, immediate=True,
                 text=(f"Health break on, because of your {what}. No tasks, no workouts and no photo check-ins, and your owed lines wait without growing. "
-                      "They don't hold your release either. Only the morning report stays, and your days still count. "
+                      f"They don't hold your release either. {stays} "
                       f"Tell me \"my {what} is better\" when it is. I ask again in 6 days."),
                 actions=(ActionSpec(action_id=f"healthbreak:over:{bid}", label="It's better, end it"),))
             return True
