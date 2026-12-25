@@ -113,6 +113,12 @@ _PLUG_ASK = re.compile(r"(the )?plug( instead)?[.!]?")      # D238: "plug instea
 # D293 (live, 2026-12-24): "I wanna start" while his plug set waited for its button got "What's on your mind?". Only with such a set in Chaster.
 _START_ASK = re.compile(r"(?:(?:ok|okay|miss|mistress|so|hey|please|yes) )*(?:i(?:m| am)? )?(?:(?:wanna|want to|would like to|ready to|can i|let me|lets|let us|can we) )?"
                         r"(?:start|begin|ready|(?:its|it is) in)(?: (?:it|now|the plug(?: set| session)?|please|miss|mistress))*")
+# D296 (live, 2026-12-24): "I have written the lines, and I'm ready for my task" got only the task's question; nothing had arrived, and the lines held a
+# release without the wearer knowing.
+_WRITTEN = re.compile(r"(?:^|[.!,;\n]\s*|\b(?:and|sir|miss|mistress|yes|hi|hello) )(?:i(?:'?ve| have)? (?:already |just |now |finally )?(?:written|wrote|write|typed|did|done|finished|completed)"
+                      r"(?: out)?(?: all)?(?: of)?(?: (?:the|then|them|my|your|those|these|all))*(?: \d+)?(?: release)? lines"
+                      r"|(?:the|my|your|all(?: the| my)?) lines are (?:all )?(?:done|written|finished|complete))\b", re.IGNORECASE)
+CLAIM_LOOK_BACK = timedelta(hours=36)
 _NUMBER = re.compile(r"^\s*\d{1,3}\s*[.):-]\s*")
 _QUOTES = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"'})
 
@@ -808,6 +814,53 @@ class LineService:
         with self._core.transaction() as tx:
             return [dict(r) for r in tx.fetch_all("SELECT id, sentence, required, done FROM line_assignments WHERE user_id = ? AND status = 'open' "
                                                   "ORDER BY created_at, rowid", (user_id,))]
+
+    # ------------------------------------------------------------------ D296: "I have written the lines"
+
+    def written_claim(self, user_id: str, text: str) -> str | None:
+        """They say the lines are written while a set is open: what is missing. None: they say no such thing, or nothing is open."""
+        said = (text or "").replace("\u2019", "'")
+        if user_id != self.user_id or len(said) > 200 or "?" in said or _WRITTEN.search(said) is None:
+            return None
+        with self._core.transaction() as tx:
+            rows = [dict(r) for r in tx.fetch_all("SELECT * FROM line_assignments WHERE user_id = ? AND status = 'open' AND mode IS NULL ORDER BY created_at, rowid",
+                                                  (user_id,))]
+        if not rows:
+            return None
+        if self.paper is not None:
+            if any(r["review_status"] for r in rows):
+                return "Your photo of the lines is in. They count once it's verified."
+            return ("Lines count once the photo of the handwritten sheet is verified: send it in the Chaster task with the lines." if any(r["task_id"] for r in rows)
+                    else "Good, keep the sheet. The lines go into Chaster as soon as the task slot is free; send the photo there, and they count once it's verified.")
+        return ("The lines haven't reached me, so they don't count yet. Write them here in our chat, one per line; several messages are fine:\n"
+                + "\n".join(f"- {int(r['required']) - int(r['done'])} x \"{r['sentence']}\"" for r in rows))
+
+    def answer_missed_claim(self, now: datetime) -> int:
+        """Such a message that got an answer without a word about the lines (an older version, a failure) gets it once, by itself."""
+        with self._core.transaction() as tx:
+            rows = [dict(r) for r in tx.fetch_all("SELECT id, created_at, role, content FROM conversation_messages WHERE created_at >= ? ORDER BY created_at, rowid",
+                                                  (_iso(now - CLAIM_LOOK_BACK),))]
+            last = tx.fetch_one("SELECT MAX(progress_at) AS at FROM line_assignments WHERE user_id = ?", (self.user_id,))["at"]
+        for r in reversed(rows):
+            if r["role"] != "user" or _parse_iso(r["created_at"]) > now - timedelta(minutes=5) or (last is not None and last >= r["created_at"]):
+                continue
+            told = self.written_claim(self.user_id, r["content"] or "")
+            if told is None:
+                continue
+            if any(a["role"] == "assistant" and a["created_at"] >= r["created_at"] and re.search(r"\blines\b", a["content"] or "", re.IGNORECASE) for a in rows):
+                return 0
+
+            def write(tx: Transaction, _s: object, key=r["id"]) -> bool:
+                if tx.fetch_one("SELECT 1 FROM line_assignments WHERE user_id = ? AND status = 'open' AND created_at < ?", (self.user_id, r["created_at"])) is None:
+                    return False                                # what is open now came after they said it
+                return bool(enqueue_in_transaction(tx, user_id=self.user_id, kind="settings", dedupe_key=f"lines:claimed:{key}", now=now,
+                                                   text=f"You told me you had written your lines, and I should have answered that. {told}"))
+
+            if apply_transition(self._core, write=write):
+                decision("lines", "A message about written lines had got no answer; it gets one now.")
+                return 1
+            return 0
+        return 0
 
     # ------------------------------------------------------------------ on paper (Chaster task)
 

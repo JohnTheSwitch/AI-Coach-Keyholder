@@ -733,6 +733,12 @@ class ApplicationService:
                 exemption = self._exemption_reply(user.id, incoming.text, incoming.received_at)
                 if exemption is not None:
                     return exemption
+            about_lines = None
+            if self.lines is not None:                              # D296: "I have written the lines, and I'm ready for my task"
+                try:
+                    about_lines = self.lines.written_claim(user.id, incoming.text)
+                except Exception:
+                    logger.exception("Whether the lines were written could not be read; the message goes on as usual.")
             if self.alone_answer is not None:
                 try:
                     alone = self.alone_answer(user.id, incoming.text, incoming.received_at)
@@ -740,7 +746,11 @@ class ApplicationService:
                     logger.exception("The alone answer failed; the message goes on as usual.")
                     alone = None
                 if alone is not None:
-                    return alone if isinstance(alone, OutgoingMessage) else OutgoingMessage(text=alone)
+                    alone = alone if isinstance(alone, OutgoingMessage) else OutgoingMessage(text=alone)
+                    return alone if about_lines is None else replace(alone, text=f"{about_lines}\n\n{alone.text}")
+            if about_lines is not None:
+                self._notify_check_in(user.id, incoming.text, incoming.received_at)
+                return OutgoingMessage(text=about_lines)
             if self.plans_offer is not None:
                 try:
                     offer = self.plans_offer(user.id, incoming.text, incoming.received_at)

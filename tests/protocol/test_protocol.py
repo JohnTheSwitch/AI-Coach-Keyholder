@@ -83,6 +83,17 @@ class TestTheLadder:
         w.ladder.tick(MON + timedelta(days=HOLD_DAYS + 2))
         assert len(w.notes()) == 1
 
+    def test_an_announced_rule_waits_for_the_end_of_a_break(self, tmp_path) -> None:
+        w = World(tmp_path)
+        w.ladder.tick(MON)
+        w.ladder.tick(MON + timedelta(days=HOLD_DAYS))
+        w.paused = True
+        w.ladder.tick(MON + timedelta(days=HOLD_DAYS + 2))
+        assert w.rung() == 1
+        w.paused = False
+        w.ladder.tick(MON + timedelta(days=HOLD_DAYS + 3))
+        assert w.rung() == 2
+
     def test_the_top_is_rung_six(self, tmp_path) -> None:
         w = World(tmp_path)
         at = w.climb_to(6)

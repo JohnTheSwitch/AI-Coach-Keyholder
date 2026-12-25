@@ -35,6 +35,8 @@ def fault(db, *, off=True, photos=True):
     ("I'm at a party right now, sorry", 9, 12),
     ("We're going to a concert at 7pm.", 18.5, 22),
     ("I have a cinema today", 9, 24),
+    ("I am at my parents for dinner at the moment, later I get my presents", 9, 15),
+    ("I'm at my family's right now", 9, 12),
 ])
 def test_what_being_out_sounds_like(text, start, end) -> None:
     [(lo, hi)] = busy_spans(text, DAY)

@@ -1209,6 +1209,8 @@ class TenantFactory:
             facts = FactCheck(core, user_id=wearer, local=window.local, tasks=service.todays_tasks, lines=lambda user, c=core: get_lines_owed(c, user))
             service.fact_check = facts.check
             runtime.extra_ticks.append(("corrections", facts.correct_sent))
+        if getattr(runtime, "lines", None) is not None:
+            runtime.extra_ticks.append(("lines they said were written", runtime.lines.answer_missed_claim))          # D296
         from system.self_check import SelfCheck                            # D286
         runtime.extra_ticks.append(("self-check", SelfCheck(
             core, user_id=wearer, local=window.local, own_fault=fault, obedience=runtime.obedience,

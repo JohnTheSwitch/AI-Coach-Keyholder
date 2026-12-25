@@ -172,6 +172,8 @@ class ProtocolLadder:
         if s is None:
             return
         if s["next_at"] is not None:
+            if self._ports.paused(now):                 # D296 (live, 2026-12-24): announced a day before a health break, it started in the middle of it
+                return
             if now >= _parse_iso(s["next_at"]):
                 rung = int(s["rung"]) + 1
 

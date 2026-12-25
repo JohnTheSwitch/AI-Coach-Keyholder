@@ -29,10 +29,11 @@ logger = logging.getLogger("ai_coach_keyholder.own_fault")
 __all__ = ["OwnFault", "busy_spans", "wire_own_fault"]
 
 NOW_LASTS = timedelta(hours=3)                       # "I'm out right now" without an end
+WITH_MORE = timedelta(hours=6)                       # D296: "...at the moment, later we open the presents"
 _WHO = r"(?:i'?m|i am|i'?ll be|i will be|we'?re|we are|we'?ll be|we will be|(?:my |the |our )?(?:family|friends|group of us)(?: \w+)? (?:is|are|will be))"
 _BUSY = re.compile(
     rf"\b{_WHO}(?: (?:still|currently|just|now|probably|likely|all|really|very|going|heading))* "
-    r"(?:out(?! of)|away|busy|in a meeting|at (?:work right now|a |an |the (?!moment|gym))|with (?:my |our )?(?:family|friends|parents|husband|wife|partner|boyfriend|girlfriend|kids))"
+    r"(?:at (?:my |our |the )?(?:family|friends?|parents|grandparents|in-laws|mom|mum|dad|sister|brother)(?:'s?)?\b|out(?! of)|away|busy|in a meeting|at (?:work right now|a |an |the (?!moment|gym))|with (?:my |our )?(?:family|friends|parents|husband|wife|partner|boyfriend|girlfriend|kids))"
     r"|\b(?:go|going|goin|have|having|see|seeing|get to|be at)\b[^.!?]{0,30}?\b(?:concert|cinema|movie|theat(?:er|re)|party|wedding|market|church|caroling|"
     r"dinner with|lunch with|family (?:event|activity|dinner|visit)|dance class|cooking class|airport|dentist|doctor'?s|appointment)\b", re.IGNORECASE)
 _NOT_BUSY = re.compile(r"\b(?:not|isn'?t|won'?t|never|might|may|maybe|no longer|cancell?ed|sold out|yesterday|last (?:night|week)|was|were|went|tomorrow|next|"
@@ -66,7 +67,8 @@ def busy_spans(text: str, said_at: datetime) -> list[tuple[datetime, datetime]]:
         elif part is not None:
             spans.append((max(day + timedelta(hours=part[1]), said_at), day + timedelta(hours=part[2])))
         elif _NOW.search(sentence) is not None or re.match(rf"{_WHO}\b", found[0], re.IGNORECASE):
-            spans.append((said_at, said_at + NOW_LASTS))
+            more = re.search(r"\b(?:later|afterwards|after that|and then)\b", sentence[found.end():], re.IGNORECASE) is not None
+            spans.append((said_at, said_at + (WITH_MORE if more else NOW_LASTS)))
         elif re.search(r"\btoday\b", sentence, re.IGNORECASE):
             spans.append((said_at, day + timedelta(days=1)))
     return [s for s in spans if s[1] > s[0]]
