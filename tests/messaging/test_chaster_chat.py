@@ -304,14 +304,32 @@ class TestPolling:
         w.poll()
         assert [m.content for m in w.poll()] == ["fine"]
 
-    def test_messages_are_oldest_first_and_capped(self, w) -> None:
+    def test_messages_are_oldest_first_and_the_rest_comes_next(self, w, monkeypatch) -> None:
+        monkeypatch.setattr("messaging.chaster_poller.DROPPED_UNTIL", "2000")
         w.opt_in()
         page = [msg(f"m{i}", f"text {i}", created=NOW + timedelta(minutes=11 + i)) for i in range(MAX_PER_POLL + 3)]
         w.chat.pages = [[], list(reversed(page)), list(reversed(page))]
         w.poll()
         got = w.poll()
         assert [m.content for m in got] == [f"text {i}" for i in range(MAX_PER_POLL)]
-        assert w.poll() == []                                     # the dropped ones were marked seen, not queued
+        assert w.poller.read_ok is False                          # deadlines wait for the rest
+        assert [m.content for m in w.poll()] == [f"text {i}" for i in range(MAX_PER_POLL, MAX_PER_POLL + 3)]      # D297: nothing is dropped
+        assert w.poll() == [] and w.poller.read_ok
+
+    def test_what_an_older_version_dropped_is_taken_up_once(self, w, monkeypatch) -> None:
+        import messaging.chaster_poller as cp
+        w.opt_in()
+        page = [msg(f"m{i:02}", f"text {i}", created=NOW + timedelta(minutes=11, seconds=i)) for i in range(21)]
+        w.chat.pages = [[], page, page, page, page]
+        w.poll()
+        assert len(w.poll()) == 21                                # the same marks an older version left: one poll, one time
+        monkeypatch.setattr(cp, "DROPPED_UNTIL", "2000")
+        assert w.poll() == []
+        monkeypatch.setattr(cp, "DROPPED_UNTIL", "2100")
+        w.clock.advance(timedelta(minutes=1))
+        assert [m.content for m in w.poll()] == [f"text {i}" for i in range(10, 21)]
+        monkeypatch.setattr(cp, "DROPPED_UNTIL", (w.clock.now() - timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%S"))
+        assert w.poll() == []                                     # their mark is new
 
     def test_a_message_is_recorded_before_it_is_handed_on(self, w) -> None:
         w.opt_in()

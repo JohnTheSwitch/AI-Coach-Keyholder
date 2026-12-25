@@ -10,7 +10,7 @@ Rules (every one tested):
 - A message is handed on only if it is a plain `message` (not a `log` entry) sent BY THE OPTED-IN USER's own Chaster account and created
   after arming. Anything else in the conversation (the bot's own messages, other participants, system logs) is ignored: untrusted text from
   a third party never reaches the conversation.
-- At most MAX_PER_POLL messages per conversation and poll are processed (flood control); the rest are marked seen and dropped.
+- At most MAX_PER_POLL messages per conversation and poll are processed; the rest stay unseen and come with the next poll (D297: they were dropped).
 - A message id is recorded as seen BEFORE it is handed on (at-most-once: a crash loses a message instead of answering it twice).
 - A failure in one conversation never stops the others; nothing here raises into the caller.
 """
@@ -37,7 +37,8 @@ logger = logging.getLogger("ai_coach_keyholder.messaging.chaster_poller")
 
 __all__ = ["ChasterConversationPoller", "MAX_PER_POLL", "SEEN_RETENTION", "MAX_MESSAGE_AGE"]
 
-MAX_PER_POLL = 10                        # D171: was 3; after a night with the PC off the rest of their messages was dropped unread
+MAX_PER_POLL = 100                       # D171: was 3, then 10. D297 (live, 2026-12-25): of 20 lines written one by one overnight, 11 were dropped. A whole page now
+OLD_LIMIT, DROPPED_UNTIL = 10, "2026-12-25T10:40:00"        # D297: what the old limit had dropped until then is taken up once (it is a day old at most, then this finds nothing)
 SEEN_RETENTION = timedelta(days=7)
 MAX_MESSAGE_AGE = timedelta(days=1)      # older messages are never answered (the seen list is pruned after 7 days)
 
@@ -92,7 +93,7 @@ class ChasterConversationPoller:
             return []
         raw = self._tokens.call_with_token(
             self._bot_user_id, now=now,
-            operation=lambda token: self._client.list_messages(access_token=token, conversation_id=conversation_id))
+            operation=lambda token: self._client.list_messages(access_token=token, conversation_id=conversation_id, limit=MAX_PER_POLL))
         armed_at = self._arm(user_id, conversation_id, now)
         seen = self._seen_ids(conversation_id)
         fresh = [m for m in raw if isinstance(m.get("_id"), str) and m["_id"] not in seen]
@@ -109,11 +110,28 @@ class ChasterConversationPoller:
                 eligible.append(m)
             elif m.get("user") == wearer_chaster_id:             # D155: something of theirs was not handled, and they got no answer
                 logger.warning("A Chaster message from the wearer was not handled: %s. Type %r, fields %s.", why, m.get("type"), _shape(m))
-        accepted, dropped = eligible[:MAX_PER_POLL], eligible[MAX_PER_POLL:]
-        if dropped:
-            logger.warning("Dropped %d Chaster message(s) beyond the per-poll limit.", len(dropped))
-        self._mark_seen(conversation_id, [m["_id"] for m in fresh], now)           # BEFORE handing anything on
+        eligible = self._dropped_before(conversation_id, raw, wearer_chaster_id, armed_at, now) + eligible
+        accepted, later = eligible[:MAX_PER_POLL], {m["_id"] for m in eligible[MAX_PER_POLL:]}
+        if later:
+            logger.info("%d Chaster message(s) more than one poll takes; they come with the next one.", len(later))
+            self.read_ok = False                                                   # deadlines at a start wait for them too
+        self._mark_seen(conversation_id, [m["_id"] for m in fresh if m["_id"] not in later], now)           # BEFORE handing anything on
         return [self._adapter.unify(user_id=user_id, conversation_id=conversation_id, message=m) for m in accepted]
+
+    def _dropped_before(self, conversation_id: str, raw: list[dict], wearer_chaster_id: str, armed_at: datetime, now: datetime) -> list[dict]:
+        """D297: messages an older version marked seen in one poll beyond its limit, and never handed on. Their mark is renewed first, so it happens once."""
+        with self._core.transaction() as tx:
+            rows = tx.fetch_all("SELECT message_id, seen_at FROM chaster_chat_seen WHERE conversation_id = ? AND seen_at < ?", (conversation_id, DROPPED_UNTIL))
+        seen_at, batches = {r["message_id"]: r["seen_at"] for r in rows}, {}
+        for m in sorted(raw, key=lambda m: str(m.get("createdAt", ""))):
+            if m.get("_id") in seen_at and self._refused(m, wearer_chaster_id, armed_at, now) is None:
+                batches.setdefault(seen_at[m["_id"]], []).append(m)
+        lost = [m for batch in batches.values() for m in batch[OLD_LIMIT:]]
+        if lost:
+            logger.info("%d Chaster message(s) an older version had dropped are handled now.", len(lost))
+            apply_transition(self._core, write=lambda tx, _s: [tx.execute(
+                "UPDATE chaster_chat_seen SET seen_at = ? WHERE conversation_id = ? AND message_id = ?", (_iso(now), conversation_id, m["_id"])) for m in lost])
+        return lost
 
     def _own_connection_account(self, user_id: str) -> str | None:
         connection = self._connections.get(user_id) if self._connections is not None else None

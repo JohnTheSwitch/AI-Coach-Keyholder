@@ -196,6 +196,10 @@ CAGED_CONFESSION_NOTE = (
 )
 
 
+# D297: lines written one per message, many at once: one count at the end instead of "1 counted, 19 to go", "1 counted, 18 to go", ...
+_LINES_COUNTED = re.compile(r"(\d+) counted(?:, (\d+) to go|\. That's all of them\. Good)\.")
+
+
 def _with_line(outgoing: OutgoingMessage, line: OutgoingMessage | None) -> OutgoingMessage:
     """The reply with one fixed line under it (D161)."""
     if line is None or not line.text:
@@ -398,9 +402,28 @@ class ApplicationService:
         reply = self._reply_for(user, incoming)
         if not reply.held and not more_follows.get() and self.__dict__.get("_held"):
             reply = self._answer_held(user, reply, incoming.received_at)       # D189: the messages before this one, answered by the model
+        reply = self._one_count(user.id, reply)
         plain = not reply.from_model and reply.embed is None and not reply.actions and 0 < len(reply.text) <= 300
         self._code_said[user.id] = (reply.text, incoming.received_at) if plain else None
         return self._wait_for_morning(user, incoming, reply)
+
+    def _one_count(self, user_id: str, reply: OutgoingMessage) -> OutgoingMessage:
+        """D297: while more of their messages follow, a bare line count waits; the last one says the sum."""
+        waiting = self.__dict__.setdefault("_counted", {})
+        found = _LINES_COUNTED.fullmatch(reply.text or "") if not reply.held else None
+        before = waiting.get(user_id)                                    # (how many so far, how many to go)
+        if found is not None:
+            total = int(found[1]) + (before[0] if before else 0)
+            if found[2] is not None and more_follows.get():
+                waiting[user_id] = (total, int(found[2]))
+                return OutgoingMessage(text="", held=True)
+            waiting.pop(user_id, None)
+            return replace(reply, text=f"{total}{reply.text[len(found[1]):]}")
+        if before is None or more_follows.get():
+            return reply
+        waiting.pop(user_id, None)
+        count = f"{before[0]} counted, {before[1]} to go."
+        return OutgoingMessage(text=count) if reply.held or not reply.text else replace(reply, text=f"{reply.text}\n\n{count}")
 
     def _wait_for_morning(self, user, incoming: IncomingMessage, reply: OutgoingMessage) -> OutgoingMessage:
         """D211: a late reply in the wearer's quiet hours goes to the notification queue (it waits for their morning); nothing is sent now."""
@@ -418,8 +441,14 @@ class ApplicationService:
                 decision("conversation", "A caught-up report of a finished task gets no late reply; the task's own result answers it.")
                 return OutgoingMessage(text="", held=True)
             key = f"conversation:morning:{user.id}:{incoming.external_message_id or incoming.received_at.isoformat()}"
-            _apply_transition(self._core, write=lambda tx, _s: _enqueue(tx, user_id=user.id, kind="settings", dedupe_key=key, text=reply.text,
-                                                                         embed=reply.embed, actions=reply.actions, now=now))
+
+            def write(tx, _s) -> None:
+                if _LINES_COUNTED.search(reply.text) is not None:           # D297: an older count that still waits says nothing any more
+                    tx.execute("DELETE FROM notifications WHERE user_id = ? AND status = 'pending' AND attempts = 0 AND dedupe_key LIKE 'conversation:morning:%' "
+                               "AND text GLOB '[0-9]* counted, [0-9]* to go.'", (user.id,))
+                _enqueue(tx, user_id=user.id, kind="settings", dedupe_key=key, text=reply.text, embed=reply.embed, actions=reply.actions, now=now)
+
+            _apply_transition(self._core, write=write)
         except Exception:
             logger.exception("A late reply could not wait for the morning; it is sent now.")
             return reply
