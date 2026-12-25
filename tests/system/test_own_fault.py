@@ -220,3 +220,13 @@ def test_a_task_that_came_long_after_their_answer(tmp_path, late, why) -> None:
 ])
 def test_never_giving_tasks_is_a_denial(text, wrong) -> None:
     assert denies_giving(text) is wrong
+
+
+def test_another_wearer_who_had_asked_to_skip_the_workout(tmp_path) -> None:
+    db = core(tmp_path)
+    say(db, "user", "Could I be excused from today's workout?", DAY + timedelta(hours=1))
+    late = DAY + timedelta(days=1)
+    workout = task(deadline=iso(DAY + timedelta(hours=8)), catalog_key="training:legs_a")
+    assert fault(db).task(workout, "missed", late) == "they_had_asked_to_skip_it"
+    assert fault(db, off=False).task(workout, "missed", late) is None                          # the owner's own skips still count
+    assert fault(db).task(task(deadline=iso(DAY + timedelta(hours=8))), "missed", late) is None

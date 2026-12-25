@@ -119,7 +119,11 @@ _NO_TIME = re.compile(
     r"\b(?:(?:don't|do not|won't|will not|haven't) (?:really )?(?:have|got)(?: got)? (?:any |enough |the )?time|no time|too busy|busy (?:day|today|all day)|"
     r"can(?:'t|not| not) (?:really )?(?:make it|do it|do (?:the|my|today's) (?:workout|session|training|exercises?)|work ?out|train|exercise)|"
     r"skip (?:the|my|today's|this|today) ?(?:workout|session|training|exercises?)?|(?:move|postpone|push) (?:the|my|today's) (?:workout|session|training)|"
-    r"(?:workout|session|training)\b.{0,30}\b(?:tomorrow|another day|some other (?:day|time)) (?:instead|please|ok|okay))\b")
+    r"(?:workout|session|training)\b.{0,30}\b(?:tomorrow|another day|some other (?:day|time)) (?:instead|please|ok|okay)|"
+    # Live, 2026-12-25: asked in other words, the request was read as "stop all workouts" and asked about again and again.
+    r"(?:exempt|excused|excuse me) from (?:(?:having to )?(?:do(?:ing)? )?)?(?:my|the|today's|this) (?:\w+ )?(?:workout|session|training|exercise)|"
+    r"(?:workout|session|training|exercise)(?: task)? (?:to be )?(?:exempt(?:ed)?|excused)|"
+    r"(?:workouts?|training|exercises?)\b.{0,40}\bjust (?:for )?today)\b")
 
 
 def says_no_time(text: str) -> bool:

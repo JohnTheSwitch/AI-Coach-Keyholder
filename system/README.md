@@ -235,3 +235,5 @@ the last 3 hours, while a check-in waits for an answer, on a vacation, or within
 
 `daily_evaluation.DailyEvaluationTask._look_again` (D187): the newest evaluated day is evaluated again when a check-in of it was excused afterwards and that was all
 that kept it from being clean; only without tokens and when nothing else changed the pool or the streak since.
+
+D300 (2026-12-25): `says_no_time` also reads "excused from today's workout" and "just for today"; `own_fault` does not count another wearer's missed workout once they had asked to skip it. A one-word "Alone" answers the open alone question (`obedience.service.alone_in_words`).

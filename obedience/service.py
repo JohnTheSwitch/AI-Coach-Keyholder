@@ -112,6 +112,8 @@ _NOT_ALONE_WORDS = re.compile(
 _ALONE_WORDS = re.compile(
     r"\b(?:(?:i'?m|i am|im)\s+(?:now\s+|home\s+|all\s+|finally\s+)*alone|alone\s+now|(?:i'?m|i am|im)\s+(?:now\s+)?by\s+myself|"
     r"(?:nobody|no one)(?:'s| is)\s+(?:home|here)|jsem\s+(?:te[dď]\s+)?s[aá]m[aá]?)\b", re.IGNORECASE)
+# Live, 2026-12-25: the whole answer was the one word; inside a longer sentence "alone" says nothing ("leave me alone").
+_ONLY_ALONE = re.compile(r"\s*(?:(?:yes|yeah|yep)[,.!]?\s+)?alone(?:[,]?\s+(?:now|sir|miss|ma'?am))*\s*[.!]*\s*", re.IGNORECASE)
 
 
 # Live, 2026-12-21: with the alone question open, a wearer wrote "You said that the tasks are ready now" and the chat model answered "I didn't
@@ -143,7 +145,7 @@ def alone_in_words(text: str) -> str | None:
     text = typed(text)
     if _NOT_ALONE_WORDS.search(text):
         return "discreet"
-    return "alone" if _ALONE_WORDS.search(text) else None
+    return "alone" if _ALONE_WORDS.search(text) or _ONLY_ALONE.fullmatch(text) else None
 
 
 # Owner, 2026-11-23: "I'll start myself and then we will continue after the restart". `run toy` or `run toy 45` in the DM starts the bot's

@@ -12,7 +12,7 @@ from tests.obedience.test_obedience import MORNING, U, World
 
 
 @pytest.mark.parametrize("text", ["I am alone now Sir", "I'm alone", "im home alone", "Alone now.", "I'm by myself now", "Nobody's home",
-                                  "Jsem sám", "jsem teď sama"])
+                                  "Jsem sám", "jsem teď sama", "Alone", "Yes, alone Sir."])
 def test_alone(text) -> None:
     assert alone_in_words(text) == "alone"
 
@@ -22,7 +22,7 @@ def test_not_alone(text) -> None:
     assert alone_in_words(text) == "discreet"
 
 
-@pytest.mark.parametrize("text", ["Thank you Sir", "I live alone with my dog", "Leave me alone", "Yes"])
+@pytest.mark.parametrize("text", ["Thank you Sir", "I live alone with my dog", "Leave me alone", "Yes", "Alone?", "Not a fan of being alone"])
 def test_neither(text) -> None:
     assert alone_in_words(text) is None
 

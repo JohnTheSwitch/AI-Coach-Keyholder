@@ -7,7 +7,8 @@ counts, the bot looks at whether it caused the miss itself. Until now every one 
 - its replies failed while its question was open;
 - it said there was no task while one was open;
 - it was told the task was done and did not take it in (only where a task counts on their word, without a photo);
-- they had said beforehand that they would be out or busy then.
+- they had said beforehand that they would be out or busy then;
+- another wearer had asked to skip that day's workout.
 Facts come from the records and fixed patterns, never from a model. Nothing found, or a failed read, changes nothing: the usual path goes on.
 """
 
@@ -106,7 +107,7 @@ class OwnFault:
         if outcome == "unanswered":
             checks += [lambda: self._was_off(start, end), lambda: self._replies_failed(start, end), lambda: self._said_busy(start, end)]
         if outcome == "missed":
-            checks += [lambda: self._said_done(row, start, end), lambda: self._answered_late(row, start, end)]
+            checks += [lambda: self._said_done(row, start, end), lambda: self._answered_late(row, start, end), lambda: self._asked_to_skip(row, start, end)]
         return self._first(checks, start) if outcome in ("unanswered", "missed") else None
 
     def late_relock(self, start: datetime, now: datetime) -> str | None:
@@ -175,6 +176,13 @@ class OwnFault:
         before = min(end, parse_iso(taken["at"]) - TAKEN_LATE)
         return ("their_answer_was_taken_late" if before > start and any(alone_in_words(text) == "alone" for _at, text, _m in self._messages("user", start, before))
                 else None)
+
+    def _asked_to_skip(self, row: dict, start: datetime, end: datetime) -> str | None:
+        """Live, 2026-12-25: the request was misread and the workout stayed open. Only for another wearer: plans never cost them."""
+        if not self._off_counts or not str(row.get("catalog_key") or "").startswith("training:"):
+            return None
+        from system.wearer_requests import says_no_time
+        return "they_had_asked_to_skip_it" if any(says_no_time(text) for _at, text, _m in self._messages("user", start, end)) else None
 
     def _said_busy(self, start: datetime, end: datetime) -> str | None:
         day = self._local(start).replace(hour=0, minute=0, second=0, microsecond=0)

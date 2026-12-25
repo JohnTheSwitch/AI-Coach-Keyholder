@@ -36,7 +36,9 @@ def test_not_hurt(text) -> None:
 
 @pytest.mark.parametrize("text, wanted", [
     ("I don't have time for the workout today", True), ("I can't make it today Sir", True), ("Can I skip today's session?", True), ("Could you move the workout to tomorrow please?", True),
-    ("I'm too busy today", True), ("I had a good time today", False), ("The workout was hard", False), ("What time is my workout?", False)])
+    ("I'm too busy today", True), ("I had a good time today", False), ("The workout was hard", False), ("What time is my workout?", False),
+    ("Could I be excused from today's workout?", True), ("I'd like the session to be excused", True), ("Workouts are fine, I mean just for today", True),
+    ("I enjoyed the workout today", False)])
 def test_no_time(text, wanted) -> None:
     assert says_no_time(text) is wanted
 
