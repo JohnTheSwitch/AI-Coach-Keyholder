@@ -34,8 +34,11 @@ EARLIEST = timedelta(minutes=15)   # decided by Claude, 2026-11-16: a picture fr
 def session_end(cfg, confirmed: datetime) -> datetime | None:
     """When the release session that `confirmed` opened ends (free time over or the local date changes), as `release_engine` decides it;
     after that a lock that is still locked is frozen again. None when it cannot be told within a day."""
+    from release_engine.service import MIN_SESSION
     from schedule_windows.windows import WindowKind, classify
-    day, at = cfg.local(confirmed).date(), confirmed
+    day, at = cfg.local(confirmed).date(), confirmed + MIN_SESSION
+    if classify(cfg, at) is not WindowKind.DISCRETIONARY or cfg.local(at).date() != day:
+        return at
     for _ in range(24 * 12):
         at += timedelta(minutes=5)
         if classify(cfg, at) is not WindowKind.DISCRETIONARY or cfg.local(at).date() != day:

@@ -96,6 +96,9 @@ class CommitOutcome:
     reason: str = ""
 
 
+MIN_SESSION = timedelta(hours=2)          # a started release stays open at least as long as its relock window says (release_earning/window.py)
+
+
 class ReleaseEngine:
     def __init__(
         self, db_path: str | Path, *, core: CoreDatabase | None = None, window_config: WindowConfig,
@@ -311,7 +314,10 @@ class ReleaseEngine:
     def release_session_over(self, confirmed_at: datetime, now: datetime) -> bool:
         """A release session is the discretionary window in which the release was confirmed. It is over
         as soon as that window has ended (quiet hours or workday hours begin) or the local date has
-        changed; this is also the daily release session expiry."""
+        changed; this is also the daily release session expiry. Never sooner than `MIN_SESSION`: bug fix 2026-12-25 (live), the
+        owner started his release at 22:17 (D279 lets him, until midnight), quiet hours had begun, and the lock was frozen again a minute later."""
+        if confirmed_at <= now < confirmed_at + MIN_SESSION:
+            return False
         if classify(self._cfg, now) is not WindowKind.DISCRETIONARY:
             return True
         return self._cfg.local(now).date() != self._cfg.local(confirmed_at).date() or now < confirmed_at

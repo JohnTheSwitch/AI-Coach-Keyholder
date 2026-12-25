@@ -71,6 +71,11 @@ _PLEASE = re.compile(r"\b(please|pls|prosím|prosim)\b", re.I)
 _BYPASS = re.compile(r"\b(health\w*|safe\w*|emergenc\w*|hurt\w*|pain\w*|bleed\w*|numb|doctor|hospital|sick|ill|injur\w*|swollen|zdrav\w*|bolest\w*|"
                      r"nouz\w*|nemocn\w*|doktor\w*|krv\w*)\b", re.I)
 _START = re.compile(r"\W*(?:(?:yes|ok|okay|please)\W+)?(?:i want to )?(?:start|begin|do) (?:the |my |your )?(?:one-year |year )?program(?: please)?\W*", re.I)
+# Live, 2026-12-25: "Sure, but a one-year program? ... But sure, I'm interested" got a chat reply, and the program never started.
+_WANTS = re.compile(r"\bi'?m (?:\w+ )?interested(?! in (?!it\b|this\b|that\b|the program|your program))|\bcount me in\b|\bsign me up\b|\bi'?m in(?=\s*(?:[.,!]|$))|"
+                    r"\blet'?s (?:do|try|start) (?:it|this|that|the program)\b|\bi accept\b|\b(?:yes|sure|ok|okay)\b.*\bprogram", re.I | re.S)
+_WANTS_NOT = re.compile(r"\b(?:no|not|don'?t|won'?t|can'?t|never|maybe|later|think about)\b", re.I)
+OFFER_STANDS = timedelta(days=3)
 _STOP = re.compile(r"\W*(?:please )?(?:i want to )?(?:stop|quit|end|leave) (?:the |my |your )?(?:one-year |year )?program(?: please)?\W*", re.I)
 
 
@@ -133,6 +138,7 @@ class Ports:
     # Another wearer's program is offered and needs their yes (None: the owner, whose program simply runs).
     may_offer: Callable[[datetime], bool] | None = None
     switch: Callable[[bool, datetime], object] | None = None    # their "program" switch
+    said: Callable[[datetime, datetime], list[str]] = lambda since, now: []          # what they wrote in between
 
 
 def get_draw_rewards(core: CoreDatabase, user_id: str, lo: str, hi: str) -> Decimal:
@@ -464,7 +470,31 @@ class ProtocolLadder:
 
     # ------------------------------------------------------------------ the offer to another wearer, and the buttons
 
+    def _offered_at(self, now: datetime) -> datetime | None:
+        """When the program was offered, while that offer still waits for an answer."""
+        if self._ports.switch is None or self._ports.enabled() or self.state() is not None:
+            return None
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT created_at FROM notifications WHERE user_id = ? AND dedupe_key = 'protocol:offer' AND status = 'delivered'", (self.user_id,))
+        at = None if row is None else _parse_iso(row["created_at"])
+        return at if at is not None and now - at <= OFFER_STANDS else None
+
+    @staticmethod
+    def wants_it(text: str) -> bool:
+        text = (text or "").replace("\u2019", "'")
+        return len(text) <= 400 and _WANTS.search(text) is not None and _WANTS_NOT.search(text) is None
+
+    def _take_lost_yes(self, now: datetime) -> None:
+        """A yes to the offer that a chat reply had answered still starts the program: nobody is asked twice."""
+        since = self._offered_at(now)
+        if since is None or not any(self.wants_it(text) for text in self._ports.said(since, now - timedelta(minutes=2))):
+            return
+        text = self._accept(now)
+        decision("protocol", "A yes to the program had been missed; it is taken now.")
+        apply_transition(self._core, write=lambda tx, _s: self._dm(tx, "program:accepted", text, now))
+
     def _offer(self, now: datetime) -> None:
+        self._take_lost_yes(now)
         local = self._ports.local(now).time().replace(tzinfo=None)
         if self._ports.may_offer is None or not time(9, 0) <= local < time(21, 0) or self.state() is not None or not self._ports.may_offer(now):
             return
@@ -531,6 +561,8 @@ class ProtocolLadder:
             return None
         if self._ports.switch is not None:                       # another wearer starts and stops the program in plain words, at once
             if _START.fullmatch(text):
+                return self._accept(now)
+            if self.wants_it(text) and self._offered_at(now) is not None:
                 return self._accept(now)
             if _STOP.fullmatch(text) and self._ports.enabled():
                 self._ports.switch(False, now)

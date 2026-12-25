@@ -96,6 +96,7 @@ def what_fits(*, obedience, check_ins, kinks=None, workouts=lambda: True):
 
 def build_protocol(core, *, user_id, check_ins, window_cfg, paused, todays_task_open, enabled=lambda: True, obedience=None, kinks=None,
                    workouts=lambda: True, held_from=lambda now: None, may_offer=None, switch=None):
+    from database.database import Database
     from lines.service import LineService
     from obedience.service import get_program_tasks, plan_program_task, set_program_text
     from protocol.service import ProtocolLadder, Ports
@@ -116,7 +117,7 @@ def build_protocol(core, *, user_id, check_ins, window_cfg, paused, todays_task_
         tasks=lambda lo, hi: get_program_tasks(core, user_id, lo, hi), set_text=lambda row_id, text: set_program_text(core, user_id, row_id, text),
         slot=(lambda day, minutes, now: None) if obedience is None else obedience.program_slot, day_ok=day_ok,
         training_open=(lambda now: False) if obedience is None else (lambda now: obedience.day_still_open(now, workouts=bool(workouts()))),
-        may_offer=may_offer, switch=switch))
+        may_offer=may_offer, switch=switch, said=lambda since, now: [t for _at, t in Database(core.db_path, core=core).get_user_messages_between(since, now)]))
     check_ins.inspection, check_ins.photo_words, check_ins.photo_within = ladder.inspection, ladder.photo_words, ladder.photo_within
     if obedience is not None:
         obedience.training_first = ladder.training_first

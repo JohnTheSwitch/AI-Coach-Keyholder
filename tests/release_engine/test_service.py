@@ -396,6 +396,14 @@ class TestReleaseSession:
         day = MON if hh >= 7 else MON + timedelta(days=1)
         assert eng.release_session_over(local(MON, 17, 0), local(day, hh, mm)) is over
 
+    def test_a_release_started_late_stays_open_two_hours(self, core) -> None:
+        """Bug fix 2026-12-25 (live): started at 22:17 in quiet hours, the lock was frozen again a minute later."""
+        from release_earning.window import session_end
+        eng, at = make(core), local(MON, 22, 17)
+        assert [eng.release_session_over(at, at + timedelta(minutes=m)) for m in (1, 119, 120)] == [False, False, True]
+        assert session_end(CFG, at) == at + timedelta(hours=2)
+        assert session_end(CFG, local(MON, 21, 30)) == local(MON, 23, 30) and session_end(CFG, local(MON, 17, 0)) == local(MON, 21, 55)
+
     def test_work_hours_of_the_next_day_end_the_session(self, core) -> None:
         eng = make(core)
         assert eng.release_session_over(local(MON, 17, 0), local(MON + timedelta(days=1), 10, 0)) is True

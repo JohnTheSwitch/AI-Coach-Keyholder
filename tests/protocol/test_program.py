@@ -286,3 +286,35 @@ def test_a_step_is_announced_although_the_old_ladder_had_one_with_its_number(tmp
     w.ladder.tick(MON + timedelta(days=15))
     w.ladder.tick(MON + timedelta(days=17))
     assert [n for n in w.notes() if "Tomorrow step 3 of 25" in n] and [n for n in w.notes() if n.startswith("Step 3 of 25")]
+
+
+class TestAYesInOrdinaryWords:
+    """Bug fix 2026-12-25 (live): a yes in a whole sentence got a chat reply and started nothing."""
+
+    def _offered(self, tmp_path) -> World:
+        w = World(tmp_path)
+        w.on, w.asks = False, True
+        w.ladder.tick(MON)
+        with w.core.transaction() as tx:
+            tx.execute("UPDATE notifications SET status = 'delivered'")
+        return w
+
+    @pytest.mark.parametrize("text, wanted", [
+        ("Sure, a whole year sounds long. But okay, I\u2019m interested", True), ("Count me in!", True), ("Yes, I'd like the program", True),
+        ("I'm not interested", False), ("Maybe later", False), ("Yes, I did the dishes", False), ("I'm interested in cooking", False), ("I'm in bed", False)])
+    def test_what_counts(self, tmp_path, text, wanted) -> None:
+        w = self._offered(tmp_path)
+        said = w.ladder.gate(U, text, MON + timedelta(hours=1))
+        assert (said is not None and "You're in" in said) is wanted and w.on is wanted
+
+    def test_a_missed_one_is_taken_once(self, tmp_path) -> None:
+        w = self._offered(tmp_path)
+        w.ladder._ports.said = lambda since, now: ["Good morning", "Sure, I'm interested"]
+        for minutes in (10, 20):
+            w.ladder.tick(MON + timedelta(minutes=minutes))
+        assert w.on and w.rung() == 1 and len([n for n in w.notes() if "You're in" in n]) == 1
+
+    def test_without_an_offer_nothing_starts(self, tmp_path) -> None:
+        w = World(tmp_path)
+        w.on = False
+        assert w.ladder.gate(U, "Count me in!", MON) is None and not w.on
