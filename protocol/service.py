@@ -217,7 +217,7 @@ class ProtocolLadder:
                     if tx.execute("UPDATE protocol_ladder SET rung = ?, rung_since = ?, next_at = NULL WHERE user_id = ? AND rung = ? "
                                   "AND next_at IS NOT NULL", (rung, _iso(now), self.user_id, rung - 1)).rowcount:
                         self._event(tx, "rung_started", now, rung=rung)
-                        self._dm(tx, f"protocol:rung:{rung}", f"Step {rung} of {TOP_STEP}, from now on: {step_text(rung, can)}", now)
+                        self._dm(tx, f"program:step:{rung}", f"Step {rung} of {TOP_STEP}, from now on: {step_text(rung, can)}", now)
 
                 apply_transition(self._core, write=up)
             return
@@ -240,7 +240,7 @@ class ProtocolLadder:
             if tx.execute("UPDATE protocol_ladder SET next_at = ? WHERE user_id = ? AND next_at IS NULL AND rung = ?",
                           (_iso(nxt), self.user_id, rung)).rowcount:
                 self._event(tx, "rung_announced", now, rung=rung + 1)
-                self._dm(tx, f"protocol:announce:{rung + 1}", f"{HOLD_DAYS} good days. Tomorrow step {rung + 1} of {TOP_STEP} starts: {step_text(rung + 1, can)}", now)
+                self._dm(tx, f"program:announce:{rung + 1}", f"{HOLD_DAYS} good days. Tomorrow step {rung + 1} of {TOP_STEP} starts: {step_text(rung + 1, can)}", now)
 
         apply_transition(self._core, write=announce)
 

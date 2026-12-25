@@ -273,3 +273,16 @@ def test_another_wearers_program_through_the_whole_wiring(tmp_path) -> None:
     can = what_fits(obedience=obedience, check_ins=SimpleNamespace(photos_on=lambda: False), kinks=kinks, workouts=lambda: False)()
     assert can.plug.startswith("your butt plug") and can.vibrator is None and can.wear == ("wearing nothing else",) and can.cuffs is None
     assert not can.photos and not can.photos_of_tasks and not can.workouts and can.toys
+
+
+def test_a_step_is_announced_although_the_old_ladder_had_one_with_its_number(tmp_path) -> None:
+    """Bug fix 2026-12-25: the old ladder's messages had the keys protocol:announce:3 and protocol:rung:3; the same keys would drop the new ones."""
+    from notifications.queue import enqueue_in_transaction
+    w = World(tmp_path)
+    w.climb_to(2)
+    with w.core.transaction() as tx:
+        for key in ("protocol:announce:3", "protocol:rung:3"):
+            enqueue_in_transaction(tx, user_id=U, kind="protocol", dedupe_key=key, now=MON, text="old")
+    w.ladder.tick(MON + timedelta(days=15))
+    w.ladder.tick(MON + timedelta(days=17))
+    assert [n for n in w.notes() if "Tomorrow step 3 of 25" in n] and [n for n in w.notes() if n.startswith("Step 3 of 25")]
