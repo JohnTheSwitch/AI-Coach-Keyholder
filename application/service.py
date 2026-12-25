@@ -752,10 +752,8 @@ class ApplicationService:
                     fixed = None
                 if fixed is not None:
                     # Bug fix 2026-11-16: a fixed reply (pushback, asking properly, the calm check) still answers an open check-in, or arguing
-                    # would quietly become a missed check-in. Only "Address me properly." does not: a manner rung acts when redone properly.
-                    from protocol.service import ADDRESS_ME
-                    if fixed != ADDRESS_ME:
-                        self._notify_check_in(user.id, incoming.text, incoming.received_at)
+                    # would quietly become a missed check-in.
+                    self._notify_check_in(user.id, incoming.text, incoming.received_at)
                     return OutgoingMessage(text=fixed)
 
             if self._exemption_reply is not None:

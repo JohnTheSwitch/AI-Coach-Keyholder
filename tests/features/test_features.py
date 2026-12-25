@@ -78,8 +78,8 @@ def test_the_release_window_does_not_open_when_off(tmp_path) -> None:
 def test_the_protocol_is_silent_when_off() -> None:
     from protocol.service import ProtocolLadder, Ports
     ports = Ports(local=lambda t: t, to_utc=lambda d, t: NOW, quiet_end=NOW.time(), quiet_start=NOW.time(), paused=lambda now: False,
-                  open_lines=lambda: 0, todays_task_open=lambda now: False, window_left_hours=lambda now: None, verified_since=lambda s: [],
-                  open_duty=lambda *a: None, answer_duties=lambda *a: 0, duty_misses=lambda s: 0, enabled=lambda: False)
+                  open_lines=lambda: 0, todays_task_open=lambda now: False, window_left_hours=lambda now: None,
+                  open_duty=lambda *a: None, duty_misses=lambda s: 0, enabled=lambda: False)
     ladder = ProtocolLadder(None, user_id=U, ports=ports)
     assert ladder.gate(U, "this is unfair", NOW) is None
     ladder.tick(NOW)                                   # never touches the (missing) database

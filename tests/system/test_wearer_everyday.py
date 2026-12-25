@@ -31,7 +31,7 @@ class TestReading:
     @pytest.mark.parametrize("text, wanted", [
         ("erotic tasks on", ("erotic tasks", "on")), ("`erotic tasks on`", ("erotic tasks", "on")), ("Yes Sir, erotic tasks on please", ("erotic tasks", "on")),
         ("Please turn on the daily tasks, Miss", ("erotic tasks", "on")), ("I'm ready for tasks", ("erotic tasks", "on")),
-        ("Could you switch the protocol on?", ("protocol", "on")), ("Good evening. Tasks on, please.", ("erotic tasks", "on")),
+        ("Could you switch the protocol on?", ("program", "on")), ("Good evening. Tasks on, please.", ("erotic tasks", "on")),
         ("I was only saying that I'm ready for erotic tasks from you", ("erotic tasks", "on")),
         ("Stop the tasks please", ("erotic tasks", "off")), ("I would like to turn off the lines", ("lines", "off"))])
     def test_a_switch_in_ordinary_words(self, text, wanted) -> None:

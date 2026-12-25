@@ -119,6 +119,13 @@ class TypedActions:
         return pick["action_id"] if apply_transition(self._core, write=write) else None
 
 
+def has_open_options(core: CoreDatabase, user_id: str, now: datetime) -> bool:
+    """Read-only (D299): a question with options still waits for this user's answer."""
+    with core.transaction() as tx:
+        rows = tx.fetch_all("SELECT created_at FROM chaster_typed_actions WHERE user_id = ?", (user_id,))
+    return any(now - _parse_iso(r["created_at"]) <= OPTIONS_VALID for r in rows)
+
+
 def get_last_choice(core: CoreDatabase, user_id: str, prefix: str) -> tuple[str, datetime] | None:
     """Read-only: the last typed answer whose action id starts with `prefix`, and when it was given (D173)."""
     with core.transaction() as tx:

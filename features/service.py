@@ -34,7 +34,7 @@ __all__ = ["FEATURES", "Features", "get_feature_on", "get_feature_on_in_transact
 FEATURES: dict[str, tuple[str, str]] = {
     "workouts": ("workouts", "the training plan and workout tasks"),
     "erotic_tasks": ("erotic tasks", "the daily erotic / BDSM obedience task"),
-    "protocol": ("protocol", "the protocol ladder (asking properly, title, thank-yous, kneeling)"),
+    "protocol": ("program", "the one-year program (25 steps: posture, a weekly inspection and evening, exams)"),
     "morning_report": ("morning report", "the morning report"),
     "lines": ("lines", "lines for confirmed incidents and release lines"),
     "temptations": ("temptations", "temptation offers"),
@@ -50,7 +50,7 @@ FEATURES: dict[str, tuple[str, str]] = {
     "chosen_punishments": ("chosen punishments", "the bot picks lines, kneeling or corner time (trial)"),
     "release_relock": ("release relock", "the 2-hour window to relock after a token release"),
 }
-_BY_WORDS = {words: key for key, (words, _about) in FEATURES.items()}
+_BY_WORDS = {words: key for key, (words, _about) in FEATURES.items()} | {"protocol": "protocol", "the program": "protocol"}
 
 
 def get_feature_on_in_transaction(tx: Transaction, user_id: str, feature: str) -> bool:

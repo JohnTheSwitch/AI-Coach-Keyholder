@@ -1326,13 +1326,33 @@ class TenantFactory:
         # Not the execution halt: a new wearer starts halted (no lock actions) while the bot already talks to them.
         checks.morning_suspended = lambda now, rt=runtime: rt.exemptions is not None and rt.exemptions.wear_exemption_in_force(wearer)
         checks.morning_enabled = lambda: features.is_on(wearer, "morning_report")
-        ladder = build_protocol(core, user_id=wearer, check_ins=checks, window_cfg=window,
+        def may_offer(now) -> bool:
+            """D299 (owner, 2026-12-25: "Then let the other wearers have it too"): once, while they are locked, their kinks are known and kneeling is
+            no limit of theirs, and no other question waits for their answer (a new one would replace it)."""
+            levels = runtime.kinks.levels() if runtime.kinks is not None else {}
+            if not levels or levels.get("protocol") == "limit" or runtime.obedience is None or wiring.vacation.is_paused(wearer, now):
+                return False
+            source = runtime.lock_source
+            if source is None or source.held_lock_id(now) is None or checks.morning_suspended(now):
+                return False
+            from messaging.typed_actions import has_open_options
+            return not has_open_options(core, wearer, now)
+
+        ladder = build_protocol(core, user_id=wearer, check_ins=checks, window_cfg=window, obedience=runtime.obedience, kinks=runtime.kinks,
+                                workouts=lambda: features.is_on(wearer, "workouts"), may_offer=may_offer,
+                                switch=lambda on, now: features.set(wearer, "protocol", on, now),
                                 enabled=lambda: features.is_on(wearer, "protocol"),
                                 paused=lambda now: checks.morning_suspended(now) or wiring.vacation.is_paused(wearer, now),
                                 todays_task_open=lambda now: any(t["state"].startswith(IN_CHASTER)
                                                                  for t in get_obedience_today(core, wearer, window.local(now).date().isoformat())))
         service.protocol_gate = ladder.gate
         runtime.protocol = ladder
+        from system.dm_actions import ObedienceDm, discord_user_resolver
+        runtime.dm_actions["protocol"] = ObedienceDm(ladder, resolve_user=discord_user_resolver(core), now=self._shared.clock.now)
+        if runtime.exemptions is not None:
+            runtime.exemptions.relock_words, runtime.exemptions.release_words = ladder.relock_words, ladder.release_words
+        if getattr(runtime, "release_window", None) is not None:
+            runtime.release_window.words = ladder.release_words
 
     # ------------------------------------------------------------------ parity 13: earning the release, its window, the relock picture
 

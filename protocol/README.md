@@ -5,19 +5,19 @@ model sees it?
 
 Owner, 2026-11-15/16 (roadmap 6b, 6c, 6d, P2; autonomous queue A2, A3, A4).
 
-- **Owns:** `protocol_ladder` (migration 082): rung, since when, the next rung once announced, his title for the bot, scan marks.
-- **The ladder:** rung 1 (the morning report, `supervision`) starts the ladder. A new rung after the current one held `HOLD_DAYS` (14)
-  with at most `MAX_MISSES` (1) duty misses in the last 14 days, announced a day ahead, never removed. Paused (vacation, halt, wear
-  exemption) = no climbing.
-  1. Morning report (duty). 2. Ask properly: a hygiene / exemption / release request without "please" gets only "Ask properly: please, and
-  why." (manner, no penalty). 3. Thank within 2 hours of every verified task (duty: a thank-you check-in per verified task, slots 91-93).
-  4. Title at the start of every message: `title <word>` sets it; a free-text message without it gets only "Address me properly." (manner;
-  P2). Commands and buttons never pass through this gate. 5. Weekly reflection after the Sunday review, at least 10 words, due Monday 12:00
-  (duty, slot 94). 6. Evening kneel (duty, slot 95): 10 minutes before quiet hours a Chaster task "Kneeling for the night. Photo from behind
-  only." (obedience slot 4, `plan_kneel_task`); a submitted photo answers the duty, none by 65 minutes later is a missed check-in, never an
-  obedience incident; a task slot still taken 20 minutes later skips it, and so do an exemption, a vacation or the halt.
-- **A duty miss is a missed check-in:** the rows are check-ins written by `supervision` (`open_duty`, `answer_duties`), so a miss has
-  exactly the usual consequence and counts in the day's check-ins.
+- **Owns:** `protocol_ladder` (the step in force, since when, the next one once announced, when the year was finished) and `protocol_draws`
+  (the monthly draw), migration 150.
+- **The one-year program (D299, owner 2026-12-25):** 25 steps (`program.py` holds every word). A new step after `HOLD_DAYS` (14) good days with at
+  most `MAX_MISSES` (1) missed check-in or program task, announced a day ahead; never a step back. Paused (vacation, halt, wear exemption, health
+  break) = no climbing, and the good days count from the end of a health break. An exam step (8, 14, 20, 25) also needs its exam passed; one not
+  passed comes again after two weeks.
+- **Its tasks** are obedience tasks of their own (slot 4, keys `kneel:...`): the weekly evening, exams, toy care, and the Sunday inspection of a
+  wearer without photo check-ins. This module plans and announces them; a miss becomes a missed check-in (`supervision.open_duty`, slot 95), never an
+  obedience incident; "I have plans" moves one within the week for free. With photo check-ins on, the inspection is Sunday's photo check-in.
+- **What fits** (`Can`, built in `system/protocol_wiring.py`): only gear the wearer owns and areas they love or like; a step that does not fit has
+  other words, so the year stays a year.
+- **Other wearers** are offered it once (locked, kinks known, kneeling no limit, no other question open) and start it with their yes. "stop the
+  program" ends it at once, "start the program" goes on from the same step.
 - **No debate (6b):** pushback on a rule (fixed English and Czech phrases) gets one fixed reply naming the open item (Penalty Window, lines
   owed, today's task) and "Arguing changes nothing." Nothing else that turn, no cost.
 - **Wellbeing (6d):** the Sunday review asks how he really is; for 24 hours after it, a message with hard words gets a calm fixed check

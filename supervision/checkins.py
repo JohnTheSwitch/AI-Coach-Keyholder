@@ -92,7 +92,7 @@ MORNING_ASK_FROM = time(8, 0)
 MORNING_ASK_SPAN_MINUTES = 120
 MORNING_ASK = ("Good morning. Your morning report: tell me your plan for today, in your own words. Any answer counts. "
                "Due by {due}; none by then counts as a missed check-in.")
-DUTY_SLOTS = (91, 92, 93, 94, 95)                # protocol duties (owner, 2026-11-16; protocol/): thank-yous and the weekly reflection
+DUTY_SLOTS = (91, 92, 93, 94, 95)                # protocol duties: 95 a missed evening, inspection or toy care (D299); 91-94 are old rows
 ANSWERED = "answered"        # D203: on_user_message's value for the first answer to a check-in, so the reply can say it was received
 
 # Owner, 2026-12-02 ("Check-in rescue"; 12 of 27 missed in November): one reminder for an unanswered check-in, at the later of 20 minutes after
@@ -245,6 +245,11 @@ class CheckInService:
         # D298 (owner, 2026-12-25: "I would rather have photo check-ins then having to make up something to write"): while the photo consent is on,
         # nothing has to be written: no morning report, no text check-ins, and one more photo check-in a week. Photos switched off: both come back.
         self.photo_instead = False
+        # D299 (protocol/, the one-year program): `inspection(day)` is None, or the pose of that week's Sunday ("" when it came off): Sunday then has
+        # the photo and it is one of the week's. `photo_words(now)` is added to the question; `photo_within()` a shorter time to answer, or None.
+        self.inspection: Callable[[object], str | None] = lambda day: None
+        self.photo_words: Callable[[datetime], str] = lambda now: ""
+        self.photo_within: Callable[[], timedelta | None] = lambda: None
         # D290: while `resting(now)` (a health break) only the morning report is asked; `morning_extra(now)` adds a question to it.
         self.resting: Callable[[datetime], bool] = lambda now: False
         self.morning_extra: Callable[[datetime], str | None] = lambda now: None
@@ -571,21 +576,6 @@ class CheckInService:
 
         return apply_transition(self._core, write=write)
 
-    def skip_duties(self, slots, now: datetime) -> int:
-        """Open protocol duties in `slots` are skipped (never a miss): e.g. the kneel could not go on Chaster."""
-        marks = ",".join("?" for _ in slots)
-        with self._core.transaction() as tx:
-            rows = tx.fetch_all(f"SELECT id FROM check_ins WHERE user_id = ? AND status = 'sent' AND slot_index IN ({marks})", (self._user, *slots))
-        return sum(1 for r in rows if self._cas(r["id"], ("sent",), "skipped", now))
-
-    def answer_duties(self, slots, now: datetime) -> int:
-        """Open protocol duties in `slots` still before their deadline are answered."""
-        marks = ",".join("?" for _ in slots)
-        with self._core.transaction() as tx:
-            rows = tx.fetch_all(f"SELECT id FROM check_ins WHERE user_id = ? AND status = 'sent' AND slot_index IN ({marks}) AND deadline_at >= ?",
-                                (self._user, *slots, _iso(now)))
-        return sum(1 for r in rows if self._cas(r["id"], ("sent",), "answered", now, event="check_in.answered", responded_at=_iso(now)))
-
     # ------------------------------------------------------------------ the morning report (owner, 2026-11-15)
 
     def _long_lock_extra(self, now: datetime) -> int:
@@ -763,6 +753,11 @@ class CheckInService:
         days_left = 7 - local_day.weekday()
         extra = self._long_lock_extra(now)          # read before the write: it opens its own transaction (live, 2026-11-17 00:00: nested)
         daily_photo = self._ratchet() >= 5
+        try:
+            pose = self.inspection(local_day)
+        except Exception:
+            logger.exception("Whether Sunday has an inspection could not be read; the week goes without one.")
+            pose = None
 
         def write(tx: Transaction, _s: object) -> str | None:
             if tx.fetch_one("SELECT last_drawn_date FROM photo_check_in_consent WHERE user_id = ?", (self._user,))["last_drawn_date"] == day:
@@ -770,10 +765,13 @@ class CheckInService:
             done = tx.fetch_one("SELECT COUNT(*) AS n FROM check_ins WHERE user_id = ? AND kind = 'photo' AND local_date >= ? AND local_date < ? "
                                 "AND status != 'skipped'", (self._user, week_start, day))["n"]
             remaining = PHOTO_CHECK_INS_PER_WEEK[level] + extra + (1 if self.photo_instead else 0) - int(done)
+            if pose is not None:                                         # D299: Sunday's photo is one of the week's
+                remaining = (1 if pose else 0) if local_day.weekday() == 6 else remaining - 1
+            spread = days_left - 1 if pose is not None and local_day.weekday() < 6 else days_left
             if daily_photo:
                 remaining = max(remaining, days_left)                    # D254 ratchet step 5: a photo check-in every day
             due = None
-            if remaining > 0 and self._rand() < remaining / days_left:
+            if remaining > 0 and self._rand() < remaining / spread:
                 for _ in range(10):
                     slots = slots_for_day(self._cfg, local_day, 2, self._rand)
                     if not slots:
@@ -849,8 +847,13 @@ class CheckInService:
         return row_id
 
     def _send_photo(self, row, now: datetime) -> None:
-        deadline = now + PHOTO_RESPONSE_TIMEOUT
-        prompt = photo_prompt(self._cfg.local(deadline).strftime("%H:%M"))
+        try:
+            within, words = self.photo_within(), self.photo_words(now)
+        except Exception:
+            logger.exception("The program's words for a photo check-in could not be read; it goes out as always.")
+            within, words = None, ""
+        deadline = now + (within or PHOTO_RESPONSE_TIMEOUT)
+        prompt = photo_prompt(self._cfg.local(deadline).strftime("%H:%M")) + (f" {words}" if words else "")
         if not self._cas(row["id"], ("scheduled",), "sending", now, prompt_text=prompt, event="check_in.prompt_due"):
             return
         try:
@@ -1109,7 +1112,6 @@ def excuse_missed_check_in(core: CoreDatabase, *, user_id: str, check_in_id: str
 
 
 def get_duty_misses(core: CoreDatabase, user_id: str, since: str) -> int:
-    """Read-only (protocol ladder): missed morning reports and protocol duties since an ISO time."""
+    """Read-only (the one-year program): missed check-ins of any kind and missed program tasks since an ISO time."""
     with core.transaction() as tx:
-        return int(tx.fetch_one("SELECT COUNT(*) AS n FROM check_ins WHERE user_id = ? AND status = 'missed' AND slot_index IN (90, 91, 92, 93, 94, 95) "
-                                "AND due_at >= ?", (user_id, since))["n"])
+        return int(tx.fetch_one("SELECT COUNT(*) AS n FROM check_ins WHERE user_id = ? AND status = 'missed' AND due_at >= ?", (user_id, since))["n"])

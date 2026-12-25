@@ -196,7 +196,7 @@ def says_not_alone(text: str) -> bool:
 _WORDS = {words: words for _key, (words, _about) in FEATURES.items()}
 _WORDS |= {w: "erotic tasks" for w in ("tasks", "task", "daily tasks", "daily task", "erotic task", "kinky tasks", "kink tasks", "daily erotic tasks", "daily erotic task")}
 _WORDS |= {w: "workouts" for w in ("workout", "workout tasks", "training", "training plan")}
-_WORDS |= {"reminders for duolingo": "duolingo", "morning reports": "morning report", "taskboard": "task board", "temptation": "temptations"}
+_WORDS |= {"protocol": "program", "year program": "program", "reminders for duolingo": "duolingo", "morning reports": "morning report", "taskboard": "task board", "temptation": "temptations"}
 _F = r"(?:(?:the|my|your|some|these|those|with|with the) )*(?P<f>" + "|".join(sorted((re.escape(w) for w in _WORDS), key=len, reverse=True)) + ")"
 _ASK = (r"(?:(?:can|could|will|would) (?:you|we|i)(?: please)? |let's |let us |i(?:'d| would) (?:like|love)(?: you)? to |i want(?: you)? to |i'm ready to |i am ready to |"
         r"may i |go ahead and |please |you (?:can|may) )?")

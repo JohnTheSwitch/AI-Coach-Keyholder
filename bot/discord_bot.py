@@ -224,6 +224,7 @@ class CoachKeyholderBot(discord.Client):
         self.task_board_loop = None              # task_board.service.TaskBoard.loop: the weekly task board (P1, owner 2026-11-15)
         self.self_check_loop = None              # D286: system.self_check.SelfCheck.tick, once a day
         self.corrections_loop = None             # D285: system.fact_check.FactCheck.correct_sent, every two minutes
+        self.program = None                      # protocol.service.ProtocolLadder: the owner's one-year program (D299)
         self.obedience_loop = None               # obedience.service.ObedienceTasks.loop coroutine: daily obedience tasks (Q4b)
         self.claude_ops_loop = None              # claude_ops.service.ClaudeOps.loop: Claude's queued commands (owner, 2026-12-01)
         self.health_data = None                  # health_data.service.HealthData (owner, 2026-12-03: Claude enters Apple's Sleep Score)
@@ -1856,13 +1857,21 @@ def main() -> None:
         from system.protocol_wiring import build_protocol, protocol_loop
         _cfg = window_config_from(config)
         wiring.check_ins.morning_enabled = lambda u=wiring.check_ins.user_id: features.is_on(u, "morning_report")
+        from health_break.service import get_last_health_break_end
         ladder = build_protocol(core, user_id=wiring.check_ins.user_id, check_ins=wiring.check_ins, window_cfg=_cfg,
+                                obedience=obedience, workouts=lambda u=wiring.check_ins.user_id: features.is_on(u, "workouts"),
+                                held_from=lambda now, u=wiring.check_ins.user_id: get_last_health_break_end(core, u),
                                 enabled=lambda u=wiring.check_ins.user_id: features.is_on(u, "protocol"),
                                 paused=lambda now, u=wiring.check_ins.user_id: (wiring.check_ins.morning_suspended(now) or wiring.vacation.is_paused(u, now)
                                                                                         or health_break.is_on(now)),
                                 todays_task_open=lambda now, u=wiring.check_ins.user_id: any(
                                     t["state"] == "in Chaster, photo not sent yet" for t in get_obedience_today(core, u, _cfg.local(now).date().isoformat())))
         application_service.protocol_gate = ladder.gate
+        from system.dm_actions import ObedienceDm as _ProgramDm
+        bot.dm_actions["protocol"] = _ProgramDm(ladder, resolve_user=resolve_user, now=clock.now)
+        bot.program = ladder
+        if bot.exemptions is not None:
+            bot.exemptions.relock_words = ladder.relock_words
         bot.protocol_loop = protocol_loop(ladder, clock)
         # Temptations that cost (owner, 2026-11-16; P5, queue B7).
         from system.protocol_wiring import window_left_hours_for
@@ -1874,6 +1883,7 @@ def main() -> None:
                                                                                          or (obedience is not None and "deep_diver" not in obedience.owned_gear())
                                                                                          or wiring.check_ins.morning_suspended(now)
                                                                                          or wiring.vacation.is_paused(u, now) or health_break.is_on(now) or _window_left(now) is not None))
+        temptations.waits = ladder.training_first
         from system.dm_actions import ObedienceDm as _TemptationDm
         bot.dm_actions["temptation"] = _TemptationDm(temptations, resolve_user=resolve_user, now=clock.now)
         # Owner, 2026-11-28 ("controlled by the system in every single task having it"): the bot runs the Deep Diver for an accepted temptation.
@@ -2178,6 +2188,8 @@ def main() -> None:
                                                raise_overrun=_raise_overrun,
                                                stayed_locked=lambda a, b, c=core: get_lock_stayed_locked(c, a, b),
                                                open_until=lambda t, c=_rw_cfg: session_end(c, t))
+                if getattr(bot, "program", None) is not None:
+                    release_window.words = bot.program.release_words
                 release_window.enabled = lambda u=notice_user: features.is_on(u, "release_relock")
                 bot.release_window_loop = release_window.loop(clock)
         logger.info("Lines are active: every confirmed incident gets lines in the DM.")

@@ -429,6 +429,8 @@ class ExemptionService:
         # Owner, 2026-11-15: the relock picture after a planned hygiene opening. relock_pictures(start, end) -> a verification picture in that
         # span? (None = Chaster unreadable); picture_required(relocked_at) -> was it required then?; raise_missing_picture(row, now) -> ask him.
         self.relock_pictures = None
+        self.relock_words: Callable[[], str] = lambda: ""             # D299: how the program wants the lock closed (protocol/)
+        self.release_words: Callable[[], str] = lambda: ""            # ... and opened and closed for a release
         self.picture_required = None
         self.raise_missing_picture = None
         # D159: without an owner in this database (another wearer's), `tell_owner(key, text)` reaches the person who holds the keyholder account.
@@ -792,7 +794,7 @@ class ExemptionService:
         if current["opened_at"] is None:
             return OutgoingMessage(text="I couldn't open it just now. You'll get a message as soon as I know more." + (f" {SAFETY_LINE}" if health else ""))
         text = "Opening your lock now: the combination appears in Chaster. Take the time you need, then relock there and press the button."
-        return OutgoingMessage(text=text if health else f"Opening your lock now for {minutes} minutes: the combination appears in Chaster. When you're done, relock there and press the button.",
+        return OutgoingMessage(text=text if health else f"Opening your lock now for {minutes} minutes: the combination appears in Chaster. When you're done, relock there and press the button.{self.relock_words()}",
                                actions=self._back_button(exemption_id))
 
     def _no_longer_open(self, user_id: str, exemption_id: str, *, it: str = "one") -> OutgoingMessage:
@@ -1406,7 +1408,7 @@ class ExemptionService:
             skin = (" Check your skin: redness, numbness or broken skin means you stay unlocked to heal, no consequence. Tell me if so."
                     if show else "")    # owner, 2026-11-16 (6f, A0b): once a week
             return (f"Approved: a {length} hygiene opening. I'm opening your lock now, and the combination appears in Chaster. When you're done, "
-                    f"relock there and press the button below.{skin}")
+                    f"relock there and press the button below.{self.relock_words()}{skin}")
         if self._opening is None:
             return (f"Your exemption is approved for {length}. A Penalty Window, if there is one, is paused for that time and continues where it left off. Any penalty freeze on your lock is "
                     "lifted as soon as the system is allowed to act. Tell me when you're back, or it simply ends on time.")
@@ -1539,7 +1541,7 @@ class ExemptionService:
                     "Your lock is open now: the combination appears in Chaster, which calls it a hygiene opening; it is your release, not one of "
                     "your hygiene breaks. "
                     f"It doesn't end your lock: that simply goes on once you relock. Relock in Chaster{by} and press the button when you're back. "
-                    "If you'd rather stay in, just relock right away.")
+                    f"If you'd rather stay in, just relock right away.{self.release_words()}")
             enqueue_in_transaction(tx, user_id=row["user_id"], kind="release_opening", dedupe_key=f"release:opening:{row['id']}", now=now, immediate=True,
                                    text=text, actions=self._back_button(row["id"]))
             return

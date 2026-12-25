@@ -366,7 +366,8 @@ class DailyEvaluationTask:
     def _surprise(self, lo: str, hi: str) -> Decimal:
         try:
             from obedience.service import get_surprise_rewards
-            return get_surprise_rewards(self._core, self._user, lo, hi)
+            from protocol.service import get_draw_rewards                                                  # D299: the monthly draw
+            return get_surprise_rewards(self._core, self._user, lo, hi) + get_draw_rewards(self._core, self._user, lo, hi)
         except Exception:
             logger.exception("Surprise rewards could not be read; the day counts without them.")
             return Decimal(0)

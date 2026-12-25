@@ -134,6 +134,7 @@ class Temptations:
     # ------------------------------------------------------------------ edging during a release (owner, 2026-11-28)
     # Wired in bot/discord_bot.py for his own bot: `last_release()` -> (authorization id, confirmed at) | None, `release_session_over(at, now)`,
     # `clock_now()` for the toy's callbacks. None: no release edging.
+    waits: Callable[[datetime], bool] = staticmethod(lambda now: False)          # D299: protocol.service.ProtocolLadder.training_first
     last_release: Callable[[], tuple[str, datetime] | None] | None = None
     release_session_over: Callable[[datetime, datetime], bool] | None = None
     clock_now: Callable[[], datetime] | None = None
@@ -271,6 +272,9 @@ class Temptations:
             rows = [dict(r) for r in tx.fetch_all("SELECT * FROM temptation_offers WHERE user_id = ? AND status = 'planned' AND offer_at <= ?",
                                                   (self.user_id, _iso(now)))]
         for row in rows:
+            waits = self.waits(now)                                  # D299: the day's workout comes first; the offer keeps
+            if waits and self._ports.free_time(now) and not self._ports.blocked(now):
+                continue
             if self._ports.blocked(now) or not self._ports.free_time(now):
                 self._set(row["id"], "skipped", now)
                 continue

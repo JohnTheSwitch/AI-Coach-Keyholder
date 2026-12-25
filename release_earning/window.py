@@ -55,6 +55,7 @@ class ReleaseWindow:
         # A release never opened needs no relock picture (`stayed_locked`); the DM says until when the lock can be opened (`open_until`:
         # the release session's end, after which the lock is frozen again).
         self._stayed, self._open_until = stayed_locked, open_until
+        self.words: Callable[[], str] = lambda: ""            # D299: how the program wants the lock opened and closed (protocol/)
         self.enabled: Callable[[], bool] = lambda: True       # owner, 2026-11-16 (features/): the wearer's "release relock" switch
 
     def tick(self, now: datetime) -> None:
@@ -94,7 +95,7 @@ class ReleaseWindow:
         head = (f"Your lock is open to you until {self._clock(until)}; after that it is frozen again. " if until is not None and until < due
                 else "")
         return (f"{head}Your release window: 2 hours. If you open it, relock and send the verification picture in Chaster by "
-                f"{self._clock(due)}. If you stay locked, nothing is needed.")
+                f"{self._clock(due)}. If you stay locked, nothing is needed.{self.words()}")
 
     def _check(self, now: datetime) -> None:
         with self._core.transaction() as tx:

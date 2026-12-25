@@ -122,7 +122,7 @@ COACH_DISCLOSURE = ("A coach proposes goals and commitments; they start only on 
 # Owner, 2026-11-16: what he told the first tester; the invitation they accept must say the same.
 OPERATOR_DISCLOSURE = ("Your records (messages, check-ins, tasks, your lock's data) are stored on the computer of the keyholder who invited you; "
                        "as the operator they can see them and use them to improve the system. You start at the beginner level with the extras "
-                       "(erotic tasks, workouts, temptations, protocol) off; `features` shows them and `<feature> on` starts one.")
+                       "(erotic tasks, workouts, temptations) off; `features` shows them and `<feature> on` starts one.")
 
 
 # D282 (owner, 2026-12-23): only people who want to test for a long time; leaving stays possible at any time.
@@ -151,7 +151,7 @@ def invitation_text(name: str, *, long_term: bool = True) -> str:
             "`conditioning off`, `research off` and `forget all` always work.\n"
             "- A coach proposes goals; they start only on your own button. Some Done reports are spot-checked with a Chaster photo task; "
             "`proof checks off` stops that.\n"
-            "- You start at the beginner level with the extras (erotic tasks, workouts, temptations, protocol) off; `features` shows them.\n"
+            "- You start at the beginner level with the extras (erotic tasks, workouts, temptations) off; `features` shows them.\n"
             + (LONG_TERM if long_term else "") +
             "Reply `accept` to join or `decline` to refuse. Nothing happens until you accept.")
 

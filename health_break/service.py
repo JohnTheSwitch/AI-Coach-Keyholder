@@ -51,6 +51,13 @@ def get_health_break(core: CoreDatabase, user_id: str, at: datetime) -> dict | N
     return None if row is None else dict(row)
 
 
+def get_last_health_break_end(core: CoreDatabase, user_id: str) -> datetime | None:
+    """Read-only (D299): when the wearer's last health break ended, or None."""
+    with core.transaction() as tx:
+        row = tx.fetch_one("SELECT MAX(ended_at) AS at FROM health_breaks WHERE user_id = ? AND ended_at IS NOT NULL", (user_id,))
+    return None if row is None or row["at"] is None else _parse_iso(row["at"])
+
+
 def health_break_between_in_transaction(tx: Transaction, user_id: str, lo: str, hi: str) -> bool:
     """Read-only: a break ran at some time in [lo, hi] (ISO strings)."""
     return tx.fetch_one("SELECT 1 FROM health_breaks WHERE user_id = ? AND started_at <= ? AND COALESCE(ended_at, until) > ? LIMIT 1",

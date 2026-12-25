@@ -174,6 +174,7 @@ ALONE, DISCREET = "alone", "discreet"
 BUSY = "busy"
 # D233 (owner, 2026-12-17: "I don't think a rope harness should be in that because that takes some time to do"): only what goes on in a minute.
 BACKGROUND_KEYS = ("wear_diver_long", "wear_bijou_long", "wear_collar_long", "plug_quiet")
+EXAM_PASSED = "You passed your exam. Very good. +{reward} toward your next token."            # D299
 SURPRISE_SHARE = 0.2                     # owner, 2026-11-15 (research a): about 1 in 5 verified tasks...
 SURPRISE_REWARD = "0.05"                 # ...adds this to the token pool, unannounced until it happens
 # Owner, 2026-12-02 ("Can we invent anything else to help me?" -> "Earn task on request"): the extra task he asks for (`extra task`, slot 1)
@@ -805,6 +806,7 @@ def get_obedience_today(core: CoreDatabase, user_id: str, local_date: str, clock
                 if r["catalog_key"].startswith("training:short:") else
                 "training session" if r["catalog_key"].startswith("training:") else
                 "optional obedience task (skipping it when asked costs nothing; once he takes it, it counts)" if r["slot"] in (OPTIONAL_SLOT, *DOOR_SLOTS) else (
+            "task of their one-year program (a weekly evening, an inspection, toy care or an exam; not doing it is a missed check-in)" if r["catalog_key"].startswith(PROGRAM) else
             "task-board task" if r["catalog_key"].startswith("board:") else "task set by Claude" if r["catalog_key"] == CLAUDE_KEY else
             "punishment your keyholder chose" if r["catalog_key"].startswith(PUNISH_KEY) else "obedience task"))
         state = _STATE_WORDS.get(r["status"], r["status"])
@@ -830,10 +832,10 @@ def get_obedience_today(core: CoreDatabase, user_id: str, local_date: str, clock
 
 
 def get_verified_task_ids_since(core: CoreDatabase, user_id: str, since: str) -> list[str]:
-    """Read-only (protocol rung 3, forms of address): ids of tasks verified since an ISO time."""
+    """Read-only (forms of address): ids of tasks verified since an ISO time."""
     with core.transaction() as tx:
         return [r["id"] for r in tx.fetch_all("SELECT id FROM obedience_tasks WHERE user_id = ? AND status = 'passed' AND outcome = 'verified' "
-                                              "AND decided_at >= ? AND catalog_key != 'kneel:evening'", (user_id, since))]
+                                              "AND decided_at >= ? AND catalog_key NOT LIKE 'kneel:%'", (user_id, since))]
 
 
 def get_surprise_rewards(core: CoreDatabase, user_id: str, lo: str, hi: str):
@@ -873,7 +875,7 @@ def get_task_keys(core: CoreDatabase, user_id: str, task_ids: list[str]) -> dict
 def get_plans_days(core: CoreDatabase, user_id: str, start: str, end: str) -> list[str]:
     """Read-only (owner, 2026-11-29): the local dates from `start` to `end` (inclusive) on which a task came off for "I have plans"."""
     with core.transaction() as tx:
-        rows = tx.fetch_all("SELECT DISTINCT local_date FROM obedience_tasks WHERE user_id = ? AND outcome = 'plans' AND local_date BETWEEN ? AND ? "
+        rows = tx.fetch_all("SELECT DISTINCT local_date FROM obedience_tasks WHERE user_id = ? AND outcome = 'plans' AND catalog_key NOT LIKE 'kneel:%' AND local_date BETWEEN ? AND ? "
                             "ORDER BY local_date", (user_id, start, end))
     return [r["local_date"] for r in rows]
 
@@ -921,30 +923,44 @@ def plan_board_task(core: CoreDatabase, user_id: str, day: date, key: str, text:
     return row_id if apply_transition(core, write=write) else None
 
 
-KNEEL_KEY = "kneel:evening"
-KNEEL_TEXT = "Kneeling for the night. Photo from behind only."
-KNEEL_NOTE = "Kneel for 5 minutes, then the photo. It's your protocol's evening duty: none counts as a missed check-in, nothing more."
-KNEEL_START_BY = timedelta(minutes=20)    # not in Chaster by then (the task slot stayed taken): skipped, never missed
+PROGRAM = "kneel:"                        # D299: catalog keys of the one-year program's tasks (protocol/program.py): kneel:evening, kneel:exam:1, ...
+PROGRAM_NOTE = "It's part of your program: not doing it counts as a missed check-in, nothing more. Stop at once if anything hurts or goes numb."
+PROGRAM_START_BY = timedelta(minutes=45)  # not in Chaster by then (the task slot stayed taken): skipped, never missed
 
 
-def plan_kneel_task(core: CoreDatabase, user_id: str, day: date, planned_at: datetime, now: datetime) -> str | None:
-    """Protocol rung 6 (owner, 2026-11-15/16; queue A3): the evening kneel as an obedience task in slot 4, outside free time allowed. A miss
-    is a missed check-in (the protocol's duty), never an obedience failure. None when today's is already planned."""
+def plan_program_task(core: CoreDatabase, user_id: str, day: date, key: str, text: str, planned_at: datetime, now: datetime) -> str | None:
+    """D299: an evening, an exam, a Sunday inspection or toy care of the one-year program, in slot 4 (one a day). A miss is a missed check-in
+    (protocol/ writes it), never an obedience failure. None when today already has one."""
+    assert key.startswith(PROGRAM)
     row_id = str(uuid.uuid4())
 
     def write(tx: Transaction, _s: object) -> bool:
-        return tx.execute("INSERT OR IGNORE INTO obedience_tasks (id, user_id, local_date, catalog_key, text, planned_at, status, created_at, slot, anytime) "
-                          "VALUES (?, ?, ?, ?, ?, ?, 'planned', ?, 4, 1)",
-                          (row_id, user_id, day.isoformat(), KNEEL_KEY, KNEEL_TEXT, _iso(planned_at), _iso(now))).rowcount == 1
+        return tx.execute("INSERT OR IGNORE INTO obedience_tasks (id, user_id, local_date, catalog_key, text, planned_at, status, created_at, slot) "
+                          "VALUES (?, ?, ?, ?, ?, ?, 'planned', ?, 4)",
+                          (row_id, user_id, day.isoformat(), key, text, _iso(planned_at), _iso(now))).rowcount == 1
 
     return row_id if apply_transition(core, write=write) else None
 
 
-def get_kneel_status(core: CoreDatabase, user_id: str, local_date: str) -> str | None:
-    """Read-only (protocol rung 6): today's kneel task status, or None."""
+def get_program_tasks(core: CoreDatabase, user_id: str, start: date, end: date) -> list[dict]:
+    """Read-only (D299): the program's tasks of these local dates (inclusive)."""
     with core.transaction() as tx:
-        row = tx.fetch_one("SELECT status FROM obedience_tasks WHERE user_id = ? AND local_date = ? AND catalog_key = ?", (user_id, local_date, KNEEL_KEY))
-    return None if row is None else row["status"]
+        return [dict(r) for r in tx.fetch_all("SELECT id, local_date, catalog_key AS key, status, outcome FROM obedience_tasks WHERE user_id = ? "
+                                              "AND catalog_key LIKE 'kneel:%' AND local_date BETWEEN ? AND ? ORDER BY local_date",
+                                              (user_id, start.isoformat(), end.isoformat()))]
+
+
+def set_program_text(core: CoreDatabase, user_id: str, row_id: str, text: str) -> bool:
+    """D299: the evening the wearer picked, while it is not out yet."""
+    return bool(apply_transition(core, write=lambda tx, _s: tx.execute(
+        "UPDATE obedience_tasks SET text = ? WHERE id = ? AND user_id = ? AND status = 'planned' AND catalog_key LIKE 'kneel:%'",
+        (text, row_id, user_id)).rowcount == 1))
+
+
+def program_reward(key: str) -> str | None:
+    """D299: what a passed exam pays toward a token; None for everything else."""
+    from protocol.program import EXAM_REWARD
+    return EXAM_REWARD.get(int(key.rsplit(":", 1)[1])) if key.startswith("kneel:exam:") else None
 
 
 def get_obedience_state(core: CoreDatabase, row_id: str) -> tuple[str, str | None] | None:
@@ -994,6 +1010,7 @@ class ObedienceTasks:
         # stepped aside for a board task he started. Wired by the bot to lines.LineService.yield_sheet.
         self.yield_slot = None
         self._ports = ports
+        self.training_first: Callable[[datetime], bool] = lambda now: False      # D299, step 5 of the program (protocol/): the extras wait
         self.toy = None              # toy_control.session.ToySessions (owner, 2026-11-17): set by the bot for the owner only
         self.toy_levels = None       # toy_control.store.ToyLevels: his own level, moved by his answer after each session
         self._toy_paused: dict[str, datetime] = {}   # row id -> when he pressed Pause (owner, 2026-11-23); a restart ends the session anyway
@@ -1109,6 +1126,20 @@ class ObedienceTasks:
     def _fits(self, row: dict) -> Callable[[datetime], bool]:
         """When this task may be out: a training session of another wearer the whole day, anything else in free time."""
         return self._ports.workout_time if row.get("details") and self._ports.workout_time is not None else self._ports.free_time
+
+    def day_still_open(self, now: datetime, *, workouts: bool) -> bool:
+        """D299: today's training session (without a plan: today's own task) is still to be done, or was not done. Off, moved or never planned is
+        no reason to wait."""
+        rows = [r for r in self._todays(now) if (r["catalog_key"].startswith("training:") and not r["catalog_key"].startswith("training:short:")
+                                                 if workouts else r.get("slot") == 0)]
+        return any(r["status"] in ("planned", "asking", "assigned", "failed") for r in rows)
+
+    def program_slot(self, day: date, minutes: int, now: datetime) -> datetime | None:
+        """D299: the latest moment of `day` (today) at which a program task of `minutes` still fits with its photo hour, in the hours their tasks
+        may come. None when none is left."""
+        moments = [at for at in self._moments(now, self._ports.task_time or self._ports.free_time)
+                   if (self._ports.task_time or self._ports.free_time)(at + timedelta(minutes=minutes) + PHOTO_DEADLINE)]
+        return moments[-1] if moments and self._ports.today(now) == day else None
 
     def _moments(self, now: datetime, fits: Callable[[datetime], bool]) -> list[datetime]:
         """Today's moments, 15 minutes apart, at which a task may come with its photo hour still inside."""
@@ -1717,8 +1748,8 @@ class ObedienceTasks:
             if self._close(row, "skipped", "no_free_slot", now) and not self._ports.paused(now):   # the free time is over: no task today, no consequence
                 self._tell_moved(row, "no free time was left", now)
             return False
-        if row["catalog_key"] == KNEEL_KEY and now > _parse_iso(row["planned_at"]) + KNEEL_START_BY:
-            self._close(row, "skipped", "no_free_slot", now)            # rung 6: the slot stayed taken, so the kneel is skipped, never missed
+        if row["catalog_key"].startswith(PROGRAM) and now > _parse_iso(row["planned_at"]) + PROGRAM_START_BY:
+            self._close(row, "skipped", "no_free_slot", now)            # D299: the slot stayed taken, so it moves to another day, never missed
             return False
         if asked and row.get("mode") is None:
             # Live, 2026-12-17: an optional task's unanswered alone question was told "Today's task is waiting" once the day's other
@@ -1745,7 +1776,7 @@ class ObedienceTasks:
                                                                  "as that one is done, and its time starts then."))
                 apply_transition(self._core, write=tell)
             return False                                                # tried again next pass
-        key, text, mode, note = row["catalog_key"], row["text"], row.get("mode"), (KNEEL_NOTE if row["catalog_key"] == KNEEL_KEY else "")
+        key, text, mode, note = row["catalog_key"], row["text"], row.get("mode"), (PROGRAM_NOTE if row["catalog_key"].startswith(PROGRAM) else "")
         if key == ASK_KEY:
             if row["status"] == "planned":
                 self._ask(row, now)
@@ -1793,7 +1824,7 @@ class ObedienceTasks:
         else:
             version = "" if self._ports.only_alone(now) else {ALONE: "the full version, you're alone", DISCREET: "a discreet version",
                                                               BUSY: "one to wear while you do other things"}.get(mode, "")
-            what = ("Your board task" if row.get("slot") == 2 else "Your task from Claude" if row.get("slot") == CLAUDE_SLOT else
+            what = (("Your exam" if key.startswith("kneel:exam:") else "Your program task") if key.startswith(PROGRAM) else "Your board task" if row.get("slot") == 2 else "Your task from Claude" if row.get("slot") == CLAUDE_SLOT else
                     "Your punishment" if row.get("slot") == PUNISH_SLOT else "Your closed-door task" if row.get("slot") in DOOR_SLOTS else "Your task for today")
             head = f"{what} is in Chaster now ({version}):" if version else f"{what} is in Chaster now:"
             erotic = not key.startswith(("workout_", "board:")) or key.startswith("board:e:")
@@ -2175,6 +2206,8 @@ class ObedienceTasks:
         match = _EXTRA_TASK.fullmatch(said)
         if user_id != self.user_id or match is None:
             return None
+        if self.training_first(now):
+            return "First things first: today's workout (or task) isn't in yet. Ask me again when it is."
         if not self._ports.feature_on("erotic_tasks"):
             return "Erotic tasks are switched off for you."
         if self._ports.in_exemption() or self._ports.paused(now):
@@ -2337,6 +2370,10 @@ class ObedienceTasks:
         status = review.get("status")
         if row["status"] == "assigned" or row["review_status"] != status:
             self._update(row["id"], status="submitted", submitted_at=_iso(submitted) if submitted else None, review_status=status)
+        exam = program_reward(row["catalog_key"])
+        if exam is not None and (status == "verified" or submitted is not None and now > submitted + VOTE_LIMIT and status != "rejected"):
+            self._close(row, "passed", "verified" if status == "verified" else "unknown", now, surprise=exam, text=EXAM_PASSED.format(reward=exam))
+            return 1
         if status == "verified":
             # Training and board tasks pay their own rewards, so they never draw a surprise.
             own = not row["catalog_key"].startswith(("training:", "board:", "kneel:"))
@@ -2382,6 +2419,8 @@ class ObedienceTasks:
                     "(\"Goblet squat 20 lb 12, 12, 10\"), and I keep track.")
         if own and row.get("slot") == 1:
             surprise, text = EXTRA_REWARD, f"Good. Your extra task counts as done: +{EXTRA_REWARD} toward your next token."
+        elif (exam := program_reward(row["catalog_key"])) is not None:
+            surprise, text = exam, EXAM_PASSED.format(reward=exam)
         elif own and self._rng.random() < SURPRISE_SHARE:
             surprise, text = SURPRISE_REWARD, f"Good. Your task counts as done. And a surprise: +{SURPRISE_REWARD} toward your next token."
         self._update(row["id"], submitted_at=_iso(at or now), review_status=HIS_WORD)
@@ -2450,8 +2489,10 @@ class ObedienceTasks:
         return said
 
     def _fail(self, row: dict, reason: str, now: datetime) -> int:
-        if row["catalog_key"] == KNEEL_KEY:                              # rung 6: the protocol's duty decides it (a missed check-in), never an incident
-            self._close(row, "failed", reason, now)
+        if row["catalog_key"].startswith(PROGRAM):                       # D299: a missed check-in (protocol/), never an incident
+            again = row["catalog_key"].startswith("kneel:exam:")
+            if not self._own_fault(row, reason, now):
+                self._close(row, "failed", reason, now, text="Not passed this time. You try the exam again in two weeks." if again else None)
             return 1
         if row["catalog_key"].startswith("training:short:"):             # Q4c: the short session is optional, missing it costs nothing
             if self._close(row, "skipped", reason, now):
@@ -2544,6 +2585,8 @@ class ObedienceTasks:
         if not self._close(row, "cancelled", "plans", now):
             return "That task is already decided."
         decision("obedience", "A task came off for the wearer's plans; no consequence.", task=row["catalog_key"])
+        if row["catalog_key"].startswith(PROGRAM):                       # D299: free, and no paused day
+            return "Enjoy your plans. This moves to another day, free."
         full_training = row["catalog_key"].startswith("training:") and not row["catalog_key"].startswith("training:short:")
         if full_training:
             return self._honest_day(f"{PLANS_DONE_TRAINING} {moved_line(self._landing(row))}", now)
