@@ -1898,6 +1898,7 @@ def main() -> None:
             _engine = wiring.release_engine
             temptations.last_release = lambda u=wiring.check_ins.user_id, e=_engine: e.last_confirmed_release(u)
             temptations.release_session_over = _engine.release_session_over
+            temptations.resting = health_break.is_on
             temptations.clock_now = clock.now
         bot.temptations_loop = temptations.loop(clock)
     if exemption_dm is not None and detectors.signals is not None:

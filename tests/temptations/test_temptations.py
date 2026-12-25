@@ -251,3 +251,15 @@ def test_his_offer_can_be_accepted_with_a_vibrator_on_the_cage(tmp_path) -> None
     reply = t2.press(user_id=U, row_id=offer2["id"], action="acceptcage", now=at)
     assert isinstance(reply, OutgoingMessage) and reply.actions[0].label == "It's on: run it" and "strap it against the cage" in reply.text
     assert isinstance(t2.press(user_id=U, row_id=offer2["id"], action="toy", now=at), OutgoingMessage) and t2.toy.started == [15]
+
+
+def test_no_edging_offer_during_a_health_break(tmp_path) -> None:
+    db = core(tmp_path)
+    t = TestTemptations()._t(db, rolls=[0.99, 0.99])
+    t.toy, t.last_release, t.release_session_over, resting = object(), (lambda: ("auth-1", NOW)), (lambda at, now: False), [True]
+    t.resting = lambda now: resting[0]
+    t.tick(NOW + timedelta(minutes=5))
+    assert TestTemptations()._rows(db, "SELECT * FROM release_edges") == []
+    resting[0] = False
+    t.tick(NOW + timedelta(minutes=6))
+    assert len(TestTemptations()._rows(db, "SELECT * FROM release_edges")) == 1

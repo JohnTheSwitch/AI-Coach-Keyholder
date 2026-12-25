@@ -135,6 +135,7 @@ class Temptations:
     # Wired in bot/discord_bot.py for his own bot: `last_release()` -> (authorization id, confirmed at) | None, `release_session_over(at, now)`,
     # `clock_now()` for the toy's callbacks. None: no release edging.
     waits: Callable[[datetime], bool] = staticmethod(lambda now: False)          # D299: protocol.service.ProtocolLadder.training_first
+    resting: Callable[[datetime], bool] = staticmethod(lambda now: False)        # owner, 2026-12-25: no edging offer during a health break
     last_release: Callable[[], tuple[str, datetime] | None] | None = None
     release_session_over: Callable[[datetime, datetime], bool] | None = None
     clock_now: Callable[[], datetime] | None = None
@@ -148,7 +149,7 @@ class Temptations:
             if now > _parse_iso(r["offered_at"]) + EDGE_OFFER_FOR:
                 self._edge_set(r["id"], "expired", now, only_from=("offered",))
         release = self.last_release()
-        if release is None:
+        if release is None or self.resting(now):
             return
         auth_id, confirmed_at = release
         if now - confirmed_at > EDGE_OFFER_FOR or now < confirmed_at:
