@@ -198,7 +198,7 @@ class HealthBreak:
         return None if row is None else (
             f"The wearer is on a health break because of their {row['what']}. Tasks, workouts and photo check-ins are off by agreement and nothing is "
             "missed or owed because of it. Do not ask for, suggest or tease about any workout, task, posture, restraint or anything around "
-            "the neck. Be kind about it.")
+            "the neck. Be kind about it. Do not ask how it is or bring it up yourself: they say so when it changes. Answer kindly when they mention it.")
 
     # ------------------------------------------------------------------ the clock
 
