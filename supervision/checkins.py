@@ -256,6 +256,8 @@ class CheckInService:
         # Owner, 2026-11-16 (6e, A5): how many days the current lock has run, or None; +1 photo check-in a week from 7 days, +2 from 21.
         self.lock_days: Callable[[datetime], float | None] = lambda now: None
         self.online_since: datetime | None = None
+        # D303: `not_yet(now)`: this wearer's check-ins have not begun (no lock connected so far). As during a pause: none is asked, none is a miss.
+        self.not_yet: Callable[[datetime], bool] = lambda now: False
         # D187 (owner, 2026-12-12): `own_hours()` -> the wearer's own check-in hours (local from, to) or None (supervision/check_in_window.py).
         self.own_hours: Callable[[], tuple | None] = lambda: None
         # D285 (owner, 2026-12-23): `own_fault(asked at, deadline, any_answer=)` -> why a miss is the bot's own doing, or None (system/own_fault.py).
@@ -290,6 +292,11 @@ class CheckInService:
                 logger.exception("Check-in escalation failed; will retry next cycle.")
 
     def _is_paused(self, now: datetime) -> bool:
+        try:
+            if self.not_yet(now):
+                return True
+        except Exception:
+            log_fallback(logger, "Whether the check-ins have begun could not be read; they go on.")
         try:
             return bool(self._paused(now))
         except Exception:

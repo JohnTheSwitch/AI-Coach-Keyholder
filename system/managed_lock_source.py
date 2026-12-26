@@ -123,6 +123,14 @@ class ManagedLockObservationSource:
             return False
         return tenant.pairing_confirmed_at is None or _parse_iso(row["fetched_at"]) >= tenant.pairing_confirmed_at
 
+    def never_connected(self) -> bool:
+        """D303: no lock of this wearer was ever connected and read (they just joined). Once one was, this stays False: disconnecting it later
+        (`reject lock`) is no way out of the check-ins. `known_unlocked` stays False meanwhile: unknown is never "unlocked"."""
+        if self._ready_tenant() is not None:
+            return False
+        with self._core.transaction() as tx:
+            return tx.fetch_one("SELECT 1 FROM managed_lock_observations LIMIT 1") is None
+
     def held_lock_id(self, now: datetime | None = None) -> str | None:
         """The confirmed paired lock, or None when there is none or it is known to have ended: nothing is sent to a lock that is over."""
         tenant = self._ready_tenant()

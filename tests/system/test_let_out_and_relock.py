@@ -300,6 +300,31 @@ class TestANewLock:
         life.live(3)
         assert life.door.hours == [2.0] and life.releases() == ["provider_confirmed"]
 
+    def test_check_ins_begin_with_the_first_lock_and_their_time_zone(self, tmp_path) -> None:
+        """D303, live 2026-12-26: check-ins (and three misses) before any lock was connected, at the owner's hours."""
+        from system.wearer_locale import WearerLocaleStore
+        e = E2E(tmp_path)
+        now, checks, source = e.w.clock.now(), e.runtime.wiring.check_ins, e.runtime.lock_source
+        WearerLocaleStore(e.runtime.core).set_timezone("Europe/Berlin", now=now)
+        assert source.never_connected() and checks._is_paused(now)                        # a time zone alone is not enough
+        e.reg.pair_lock(e.tenant_id, lock_id=LOCK, chaster_account_id=ACCOUNT, actor="system", now=now)
+        assert checks._is_paused(now)                                                     # paired, not confirmed
+        e.reg.confirm_pairing(e.tenant_id, actor="wearer_chaster_account", now=now)
+        assert not source.never_connected() and not checks._is_paused(now)
+
+    def test_an_unknown_time_zone_holds_the_check_ins_two_days_at_most(self, life) -> None:
+        checks, now = life.runtime.wiring.check_ins, life.reg.get(life.tenant_id).pairing_confirmed_at
+        with life.runtime.core.transaction() as tx:
+            tx.execute("DELETE FROM wearer_locale")
+        assert checks._is_paused(now) and checks._is_paused(now + timedelta(hours=47))
+        assert not checks._is_paused(now + timedelta(hours=49))
+
+    def test_disconnecting_the_lock_later_is_no_way_out_of_the_check_ins(self, life) -> None:
+        life.live(1)
+        life.runtime.lock_source.refresh(life.w.clock.now())
+        life.runtime.lock_source._ready_tenant = lambda: None
+        assert life.runtime.lock_source.never_connected() is False
+
     def test_never_read_is_not_unlocked(self, tmp_path) -> None:
         assert E2E(tmp_path).runtime.lock_source.known_unlocked() is False
 

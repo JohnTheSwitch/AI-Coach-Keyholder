@@ -22,7 +22,7 @@ import dataclasses
 import logging
 import uuid
 from dataclasses import dataclass, field, replace
-from datetime import datetime, time as datetime_time
+from datetime import datetime, time as datetime_time, timedelta
 from pathlib import Path
 from typing import Callable
 
@@ -68,6 +68,7 @@ __all__ = ["SharedServices", "TenantRuntime", "TenantFactory", "tenant_config", 
 
 # The consent_log target of an accepted invitation (= system.tenant_gateway.CONSENT_TARGET, which imports this module indirectly; a test keeps them equal).
 TENANT_CONSENT_TARGET = "multi_wearer_keyholder"
+ZONE_WAIT = timedelta(days=2)          # D303: how long a connected lock waits for their time zone before the check-ins begin anyway
 
 
 @dataclass(frozen=True)
@@ -360,6 +361,8 @@ class TenantFactory:
             keyholder_connections=s.keyholder_connections, keyholder_token_manager=s.keyholder_token_manager, halt_source=s.platform_halt,
             observation_source=source, telemetry_consent_target=TENANT_CONSENT_TARGET, telemetry_tenant_id=tenant.id, notifications=queue)
         wiring.wearer_unlocked = source.known_unlocked              # D159: no check-ins, and a paused day, while they wear no lock
+        if wiring.check_ins is not None:
+            wiring.check_ins.not_yet = self._check_ins_not_yet(tenant.id, core, source)
         if wiring.release_engine is not None:
             providers = providers + (ReleasePhaseContextProvider(get_phase=wiring.release_phase),)
         providers = providers + (IronContractContextProvider(is_locked=wiring.iron_contract.locked_for_context),)
@@ -548,6 +551,19 @@ class TenantFactory:
             wiring.daily.first_day = window.local(tenant.accepted_at).date()         # D157: never a day before they joined
         logger.info("Tenant %s is ready (%d note(s)).", tenant.id, len(runtime.notes))
         return runtime
+
+    def _check_ins_not_yet(self, tenant_id: str, core: CoreDatabase, source):
+        """D303 (live, 2026-12-26: someone who had just joined got a morning report and two check-ins at the owner's hours, before a lock was
+        connected, and three misses): the check-ins begin once a lock is connected and their time zone is known, or ZONE_WAIT after connecting."""
+        def not_yet(now) -> bool:
+            if source.never_connected():
+                return True
+            if WearerLocaleStore(core).get().timezone is not None:
+                return False
+            tenant = self._registry.get(tenant_id)
+            return tenant is not None and tenant.pairing_confirmed_at is not None and now - tenant.pairing_confirmed_at < ZONE_WAIT
+
+        return not_yet
 
     def _pairing_notice(self, tenant_id: str, user_id: str, core: CoreDatabase):
         """D158: a lock paired without the wearer's `confirm lock` is told to them once, with the two ways to stop it."""
