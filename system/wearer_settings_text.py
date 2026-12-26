@@ -22,7 +22,7 @@ from dataclasses import dataclass
 
 from system.wearer_locale import normalize_country, valid_timezone
 
-__all__ = ["Setting", "split_settings", "timezone_from_words", "country_from_words", "asks_what_next", "bare_timezone"]
+__all__ = ["Setting", "split_settings", "timezone_from_words", "country_from_words", "asks_what_next", "asks_how_to_lock", "bare_timezone"]
 
 # A country's zone, for "europe" with the holiday country known (live, 2026-12-20). Only countries with one zone.
 _COUNTRY_ZONE = {"DE": "Europe/Berlin", "AT": "Europe/Vienna", "CH": "Europe/Zurich", "CZ": "Europe/Prague", "SK": "Europe/Bratislava",
@@ -148,6 +148,15 @@ def split_settings(text: str) -> tuple[list[Setting], str]:
 def asks_what_next(text: str) -> bool:
     """ "What can or should we do next?", "what now", "how does this work": a new wearer asking for the next step."""
     return isinstance(text, str) and len(text) <= 300 and _NEXT.search(text) is not None
+
+
+_LOCK_PASSWORD = re.compile(r"\bpassword\b[^?.!\n]{0,60}\block(?!\s*(?:box|screen))\w*|\block(?!\s*(?:box|screen))\w*[^?.!\n]{0,60}\bpassword\b"
+                            r"|\bhow (?:do|can|should) i (?:lock (?:up|myself|in)\b|join (?:the|your|this) lock\b)", re.IGNORECASE)
+
+
+def asks_how_to_lock(text: str) -> bool:
+    """D305: "I need the password to be able to lock myself", "how do I join your lock?": a new wearer who can't get into the lock."""
+    return isinstance(text, str) and len(text) <= 300 and _LOCK_PASSWORD.search(text) is not None
 
 
 def bare_timezone(text: str, holiday_country: str | None) -> str | None:

@@ -4,23 +4,29 @@ system/wearer_next_steps.py
 D157 (live, 2026-12-10): the first invited wearer finished onboarding and asked what comes next. The model may not name a command, so it told
 them to take a deep breath. The steps still open are facts, so code says them: at the end of onboarding, and whenever a wearer asks what is next while one is open. With none open the conversation answers as before.
 Read-only.
+
+D305 (live, 2026-12-26): asked for the password to lock themselves, the model claimed to keep it. While no lock is connected, code answers
+that question and tells the person with the keyholder account that the wearer is waiting.
 """
 
 from __future__ import annotations
 
 from system.wearer_locale import WearerLocaleStore
-from system.wearer_settings_text import asks_what_next
+from system.wearer_settings_text import asks_how_to_lock, asks_what_next
 
 __all__ = ["WearerNextSteps"]
 
 
 class WearerNextSteps:
-    def __init__(self, runtime, registry) -> None:
+    def __init__(self, runtime, registry, *, tell_keyholder=None) -> None:
         self._runtime = runtime
         self._registry = registry
+        self._tell = tell_keyholder
 
     def __call__(self, text: str | None = None) -> str | None:
         """`text` None: onboarding just ended. Otherwise only an answer when the message asks for the next step."""
+        if text is not None and asks_how_to_lock(text) and (answer := self._how_to_lock()) is not None:
+            return answer
         if text is not None and not asks_what_next(text):
             return None
         steps = self.open_steps()
@@ -28,6 +34,20 @@ class WearerNextSteps:
             return None
         return ("Next, in this order (you can send several in one message):\n" + "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1))
                 + "\nCheck-ins come by themselves: answer each one when it arrives.")
+
+    def _how_to_lock(self) -> str | None:
+        tenant = self._registry.get(self._runtime.tenant_id)
+        if tenant is None or tenant.lock_id:
+            return None
+        told = self._tell is not None
+        if told:
+            self._tell("lock_how", "They ask how to get into your lock (a password?) and no lock of theirs is connected yet. "
+                                   "I don't hold any lock password, so please send them what they need.")
+        then = ("Once you are locked in, I connect it by myself within ten minutes." if tenant.joined_over_chaster else
+                "Once you are locked in, your keyholder pairs the lock with me and you confirm it here.")
+        return ("I don't hold any lock password, and I can't lock you from here: that happens in Chaster. If Chaster asks for a password "
+                "to join the lock, it comes from the person who invited you." + (" I've told them you're waiting." if told else " Ask them for it.")
+                + " " + then)
 
     def open_steps(self) -> list[str]:
         rt, steps = self._runtime, []

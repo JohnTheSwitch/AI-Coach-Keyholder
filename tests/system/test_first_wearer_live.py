@@ -14,7 +14,7 @@ import pytest
 from kinks.service import KinkProfile
 from system.tenant_loops import TenantLoopSupervisor
 from system.wearer_locale import WearerLocale, WearerLocaleStore
-from system.wearer_settings_text import Setting, asks_what_next, split_settings, timezone_from_words
+from system.wearer_settings_text import Setting, asks_how_to_lock, asks_what_next, split_settings, timezone_from_words
 from tests.lines.test_lines import NOW, core
 from tests.system.test_chaster_wearer_e2e import E2E, e  # noqa: F401
 from tests.system.test_tenant_gateway import G
@@ -51,6 +51,16 @@ class TestTheMessageItself:
         assert not asks_what_next("what are you doing next week?") and not asks_what_next("next time I'll win")
 
 
+class TestHowToLock:
+    @pytest.mark.parametrize("said", ["I need the password to be able to lock myself", "What is the lock password?", "how do I join your lock"])
+    def test_the_question_is_recognised(self, said) -> None:
+        assert asks_how_to_lock(said)
+
+    @pytest.mark.parametrize("said", ["the lockbox is closed", "I forgot my password for work", "keep me locked", "I locked myself in"])
+    def test_other_talk_is_not(self, said) -> None:
+        assert not asks_how_to_lock(said)
+
+
 class TestOverChasterFromTheFirstMessage:
     def test_everything_is_kept_before_onboarding_is_done(self, e) -> None:  # noqa: F811
         said = e.say(THEIRS)
@@ -81,6 +91,14 @@ class TestOverChasterFromTheFirstMessage:
         assert "timezone" not in left and "limits hard" not in left and "I connect it by myself" in left
         e.runtime.application_service.next_steps.open_steps = lambda: []
         assert e.say("what now") == "a reply"
+
+    def test_a_lock_password_question_is_answered_by_code_and_the_keyholder_is_told(self, e) -> None:  # noqa: F811
+        for text in ("hi", "english", "neutral", "alex"):
+            e.say(text)
+        told = []
+        e.runtime.application_service.next_steps._tell = lambda key, text: told.append(key)
+        said = e.say("I need the password to be able to lock myself")
+        assert "I don't hold any lock password" in said and "I've told them" in said and told == ["lock_how"]
 
     def test_a_day_before_they_joined_is_not_theirs(self, e) -> None:  # noqa: F811
         daily = e.runtime.wiring.daily

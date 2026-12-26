@@ -188,6 +188,9 @@ lock that isn't his: an invited person needs to accept, a wearer needs the pairi
 
 ## A wearer's first messages (D157, live 2026-12-10)
 
+- **How to get into the lock** (D305, live 2026-12-26): asked for a lock password, the model claimed to keep one. While no lock is connected,
+  code answers (the bot holds no password; it comes from whoever invited them) and tells the keyholder account that they are waiting.
+
 - **Settings in plain words, several at once** (`system/wearer_settings_text.py`): `Timezone eastern USA. Public holidays US`, `kinks ...` and
   `limits ...` lines are found in any message, on Discord and Chaster, also before onboarding is done. Kinks and limits count only at the start
   of a line, a zone or a country only when it is understood for certain. The rest of the message goes on to be answered: it may hold a health need.

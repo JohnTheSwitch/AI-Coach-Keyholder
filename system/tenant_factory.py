@@ -519,7 +519,8 @@ class TenantFactory:
             from system.discord_move import DiscordMoveDm
             runtime.dm_actions["discord"] = DiscordMoveDm(self._registry, tenant.id, app_id=s.discord_app_id, now=s.clock.now)
         from system.wearer_next_steps import WearerNextSteps
-        service.next_steps = WearerNextSteps(runtime, self._registry)                # D157: what is still open, said by code
+        service.next_steps = WearerNextSteps(runtime, self._registry,                  # D157: what is still open, said by code
+                                             tell_keyholder=self._teller(tenant.id) if s.notify_owner is not None else None)
         runtime.extra_ticks.append(("lock pairing", self._pairing_notice(tenant.id, wearer.id, core)))
         if exemptions is not None and exemptions.opens_locks:
             runtime.extra_ticks.append(("ways out", self._ways_out_notice(tenant.id, wearer.id, core, exemptions)))
