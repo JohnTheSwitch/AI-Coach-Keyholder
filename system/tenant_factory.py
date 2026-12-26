@@ -521,6 +521,11 @@ class TenantFactory:
         from system.wearer_next_steps import WearerNextSteps
         service.next_steps = WearerNextSteps(runtime, self._registry,                  # D157: what is still open, said by code
                                              tell_keyholder=self._teller(tenant.id) if s.notify_owner is not None else None)
+        service.next_steps.now = s.clock.now
+        if chat and (ledger := getattr(s.conversation_client, "ledger", None)) is not None:        # D306: he may have written to them himself
+            chat[2].settles = f"wearer:{tenant.id}:lock_how"
+            service.next_steps.written_by_hand = lambda r=chat[3]["routes"], w=wearer.id: max(
+                (at for u, c in r.list_chaster_conversations() if u == w and (at := ledger.last(c)) is not None), default=None)
         runtime.extra_ticks.append(("lock pairing", self._pairing_notice(tenant.id, wearer.id, core)))
         if exemptions is not None and exemptions.opens_locks:
             runtime.extra_ticks.append(("ways out", self._ways_out_notice(tenant.id, wearer.id, core, exemptions)))

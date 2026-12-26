@@ -58,6 +58,8 @@ def _why(response) -> str:
 
 
 class ChasterConversationClient:
+    ledger = None                          # D306: messaging.by_hand.HandWritten, set by the bot: what it sent, and when he wrote himself
+
     def send_message(self, *, access_token: str, conversation_id: str, message: str, attachments: str | None = None) -> dict:
         """Returns the created MessageForPublic as a raw dict. Raises ChasterLockApiError (a subclass-compatible error that the
         token manager understands: status 401 triggers one refresh) on any failure. `attachments` is a token from `upload_pictures`."""

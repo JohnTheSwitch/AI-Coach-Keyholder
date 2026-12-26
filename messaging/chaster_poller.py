@@ -9,7 +9,7 @@ Rules (every one tested):
 - Ordering of the provider's page is not assumed; messages are sorted by `createdAt` here.
 - A message is handed on only if it is a plain `message` (not a `log` entry) sent BY THE OPTED-IN USER's own Chaster account and created
   after arming. Anything else in the conversation (the bot's own messages, other participants, system logs) is ignored: untrusted text from
-  a third party never reaches the conversation.
+  a third party never reaches the conversation. Of a message the owner wrote by hand from the keyholder account only the time is noted (D306).
 - At most MAX_PER_POLL messages per conversation and poll are processed; the rest stay unseen and come with the next poll (D297: they were dropped).
 - A message id is recorded as seen BEFORE it is handed on (at-most-once: a crash loses a message instead of answering it twice).
 - A failure in one conversation never stops the others; nothing here raises into the caller.
@@ -27,6 +27,7 @@ from chaster.token_manager import ChasterTokenManager
 from infrastructure.clock import Clock
 from infrastructure.database import Database as CoreDatabase
 from infrastructure.database import Transaction, apply_transition
+from infrastructure.decision_log import conversation_log
 from infrastructure.time_format import iso as _iso
 from infrastructure.time_format import parse_iso as _parse_iso
 from messaging.chaster_adapter import ChasterMessagingAdapter, picture_urls
@@ -69,6 +70,7 @@ class ChasterConversationPoller:
         self._bot_user_id = bot_user_id
         self._clock = clock
         self._account_of = chaster_account_of or self._own_connection_account
+        self.settles: str | None = None      # D306: the key of a notice to the owner that a message he writes himself settles
         self.read_ok = True                  # D171: whether the last round could read every conversation (deadlines wait for that at a start)
 
     def poll_once(self) -> list[UnifiedMessage]:
@@ -103,6 +105,7 @@ class ChasterConversationPoller:
             self._mark_seen(conversation_id, [m["_id"] for m in fresh], now)
             return []
 
+        self._by_hand(conversation_id, fresh)
         eligible = []
         for m in fresh:
             why = self._refused(m, wearer_chaster_id, armed_at, now)
@@ -117,6 +120,14 @@ class ChasterConversationPoller:
             self.read_ok = False                                                   # deadlines at a start wait for them too
         self._mark_seen(conversation_id, [m["_id"] for m in fresh if m["_id"] not in later], now)           # BEFORE handing anything on
         return [self._adapter.unify(user_id=user_id, conversation_id=conversation_id, message=m) for m in accepted]
+
+    def _by_hand(self, conversation_id: str, fresh: list[dict]) -> None:
+        """D306: notes when the owner wrote here himself from the keyholder account (the time, never the text)."""
+        ledger = getattr(self._client, "ledger", None)
+        account = self._own_connection_account(self._bot_user_id) if ledger is not None and fresh else None
+        at = ledger.look(conversation_id, fresh, account=account, answers=self.settles) if account else None
+        if at is not None:
+            conversation_log("The owner wrote here by hand (Chaster).", at=_iso(at))
 
     def _dropped_before(self, conversation_id: str, raw: list[dict], wearer_chaster_id: str, armed_at: datetime, now: datetime) -> list[dict]:
         """D297: messages an older version marked seen in one poll beyond its limit, and never handed on. Their mark is renewed first, so it happens once."""

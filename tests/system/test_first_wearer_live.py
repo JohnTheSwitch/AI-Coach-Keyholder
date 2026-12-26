@@ -96,9 +96,14 @@ class TestOverChasterFromTheFirstMessage:
         for text in ("hi", "english", "neutral", "alex"):
             e.say(text)
         told = []
-        e.runtime.application_service.next_steps._tell = lambda key, text: told.append(key)
+        e.runtime.application_service.next_steps._tell = lambda key, text: told.append(key.split(":")[0])
         said = e.say("I need the password to be able to lock myself")
         assert "I don't hold any lock password" in said and "I've told them" in said and told == ["lock_how"]
+        steps, at = e.runtime.application_service.next_steps, NOW                     # D306: he has written to them himself since
+        steps.now, steps.written_by_hand = (lambda: at + timedelta(hours=1)), (lambda: at)
+        said = e.say("What is the lock password?")
+        assert "look there first" in said and told == ["lock_how"]
+        assert "I've told them" in e.say("What is the lock password?") and told == ["lock_how"] * 2
 
     def test_a_day_before_they_joined_is_not_theirs(self, e) -> None:  # noqa: F811
         daily = e.runtime.wiring.daily

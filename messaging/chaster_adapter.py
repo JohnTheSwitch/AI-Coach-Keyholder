@@ -150,6 +150,7 @@ class ChasterMessagingAdapter(BaseMessagingAdapter):
     def send_whole(self, conversation_id: str, content: str) -> bool:
         """D287: the owner's own message in one piece, without "(1/2)" (1,700 characters went through on 2026-12-23)."""
         try:
+            self._note(conversation_id, content)
             self._tokens.call_with_token(self._bot_user_id, now=self._clock.now(), operation=lambda token: self._client.send_message(
                 access_token=token, conversation_id=conversation_id, message=content))
             return True
@@ -158,6 +159,12 @@ class ChasterMessagingAdapter(BaseMessagingAdapter):
             return False
 
     # ------------------------------------------------------------------ internals
+
+    def _note(self, conversation_id: str, text: str) -> None:
+        """D306: before it is sent, so a poll in between never takes it for one he wrote by hand."""
+        ledger = getattr(self._client, "ledger", None)
+        if ledger is not None:
+            ledger.note_sent(conversation_id, text, self._clock.now())
 
     def _upload(self, pictures: tuple[bytes, ...]) -> str | None:
         """D117: the attachment token for these pictures, or None (no pictures, a client without uploads, or a failed upload)."""
@@ -190,6 +197,7 @@ class ChasterMessagingAdapter(BaseMessagingAdapter):
                     self._pause(CHUNK_PAUSE_SECONDS)                  # never two messages in the same second: their order in the chat is not certain then
                 extra = {"attachments": attachment} if attachment else {}
                 attachment = None                                     # the pictures go with the first chunk only
+                self._note(conversation_id, chunk)
                 self._tokens.call_with_token(
                     self._bot_user_id, now=self._clock.now(),
                     operation=lambda token, c=chunk, x=extra: self._client.send_message(

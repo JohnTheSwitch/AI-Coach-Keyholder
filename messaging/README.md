@@ -27,6 +27,8 @@ check-in sender onto the adapter (the check-in port needs the delivered / undeli
   The first poll only arms (no history replay); only plain `message` entries sent by the user's own Chaster account after arming and not older than a day are
   handed on (the bot's own messages, other participants and system logs are ignored); at most 3 per poll; ids are recorded as seen BEFORE hand-over
   (at-most-once). The provider's page order is not assumed.
+- `by_hand.py` (D306): the bot and the owner write from the same keyholder account. A digest of every message the bot sends is kept, so one without a
+  digest was written by hand; its time goes to `chaster_by_hand` in the owner's database, never its text.
 - `channel_service.py` + the `channel status|discord|chaster` commands: the per-user opt-in. `channel chaster` needs the flag, the user's Chaster
   connection, a bot connection with the `messaging` scope and an EXISTING Chaster conversation with the bot account (the user messages it first).
   Switching back is `channel discord`, only from Discord.

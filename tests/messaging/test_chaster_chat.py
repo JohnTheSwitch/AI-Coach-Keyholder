@@ -561,6 +561,50 @@ class TestRouterWithChaster:
         assert w.poll() == [] and len(w.chat.sent) == 1
 
 
+class TestWrittenByHand:
+    """D306 (owner, 2026-12-26): the bot and the owner write from the same account; only the time of his own message is noted."""
+
+    def polled(self, w, *messages):
+        from messaging.by_hand import HandWritten
+        with w.core.transaction() as tx:
+            tx.execute("UPDATE schema_version SET applied_at = ? WHERE version = 151", (NOW.isoformat().replace("+00:00", "Z"),))
+        w.chat.ledger = HandWritten(w.core)
+        w.opt_in()
+        w.chat.pages = [[], list(messages)]
+        w.poll()
+        return w.chat.ledger
+
+    def test_his_own_message_is_noted_without_its_text(self, w) -> None:
+        ledger = self.polled(w, msg("m1", "the code is blue", sender="chaster-bot"))
+        assert w.poll() == [] and ledger.last(CONV) == NOW + timedelta(minutes=11) and ledger.last("other") is None
+        with w.core.transaction() as tx:
+            assert "blue" not in str([dict(r) for r in tx.fetch_all("SELECT * FROM chaster_by_hand")])
+
+    def test_what_the_bot_sent_is_never_his(self, w) -> None:
+        ledger = self.polled(w, msg("m1", "Tom &amp; Jerry", sender="chaster-bot"), msg("m2", "whole  text", sender="chaster-bot"),
+                             msg("m3", "hi", sender="someone"), msg("m4", "hello"), msg("m5", "locked", sender="chaster-bot", kind="log"),
+                             msg("m6", "before this existed", sender="chaster-bot", created=NOW - timedelta(hours=1)))
+        assert w.adapter.send_now(CONV, "Tom & Jerry") and w.adapter.send_whole(CONV, "whole text")
+        assert [m.content for m in w.poll()] == ["hello"] and ledger.last(CONV) is None
+
+    def test_a_long_message_in_parts_is_the_bots_too(self, w) -> None:
+        w.adapter._pause = lambda _s: None
+        ledger = self.polled(w)
+        assert w.adapter.send_now(CONV, "- a line with a few words\n" * 150) and len(w.chat.sent) > 1
+        w.chat.pages = [[msg(f"p{i}", text, sender="chaster-bot") for i, (_, text) in enumerate(w.chat.sent)]]
+        assert w.poll() == [] and ledger.last(CONV) is None
+
+    def test_it_takes_back_the_notice_it_settles(self, w) -> None:
+        from notifications.queue import NotificationQueue
+        queue = NotificationQueue(core=w.core)
+        ledger = self.polled(w, msg("m1", "here you are", sender="chaster-bot"))
+        queue.enqueue(user_id=w.user.id, kind="wearer", dedupe_key="wearer:t:lock_how:2026-12-26", text="They wait.", now=NOW)
+        w.poller.settles = "wearer:t:lock_how"
+        assert w.poll() == [] and ledger.last(CONV) is not None
+        with w.core.transaction() as tx:
+            assert tx.fetch_one("SELECT COUNT(*) AS n FROM notifications WHERE dedupe_key LIKE 'wearer:t:lock_how%' AND status = 'pending'")["n"] == 0
+
+
 def test_the_migration_is_additive(tmp_path) -> None:
     core = CoreDatabase(tmp_path / "t.db")
     _apply_migrations(core)

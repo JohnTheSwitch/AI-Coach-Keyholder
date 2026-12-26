@@ -6,15 +6,20 @@ them to take a deep breath. The steps still open are facts, so code says them: a
 Read-only.
 
 D305 (live, 2026-12-26): asked for the password to lock themselves, the model claimed to keep it. While no lock is connected, code answers
-that question and tells the person with the keyholder account that the wearer is waiting.
+that question and tells the person with the keyholder account that the wearer is waiting. D306: not when that person has written to them by
+hand within a day; then the answer points to that message, and only asking once more tells them.
 """
 
 from __future__ import annotations
+
+from datetime import timedelta
 
 from system.wearer_locale import WearerLocaleStore
 from system.wearer_settings_text import asks_how_to_lock, asks_what_next
 
 __all__ = ["WearerNextSteps"]
+
+BY_HAND_COUNTS = timedelta(days=1)
 
 
 class WearerNextSteps:
@@ -22,6 +27,8 @@ class WearerNextSteps:
         self._runtime = runtime
         self._registry = registry
         self._tell = tell_keyholder
+        self.now = self.written_by_hand = None       # D306: the clock, and when the keyholder last wrote to them by hand
+        self._pointed_to = None
 
     def __call__(self, text: str | None = None) -> str | None:
         """`text` None: onboarding just ended. Otherwise only an answer when the message asks for the next step."""
@@ -39,9 +46,14 @@ class WearerNextSteps:
         tenant = self._registry.get(self._runtime.tenant_id)
         if tenant is None or tenant.lock_id:
             return None
+        written = self.written_by_hand() if self.written_by_hand is not None else None
+        if written is not None and written != self._pointed_to and self.now() - written <= BY_HAND_COUNTS:
+            self._pointed_to = written
+            return ("I don't hold any lock password, and I can't lock you from here: that happens in Chaster. The person who invited you has "
+                    "written to you in this chat: look there first. If what you need isn't in it, ask me again and I'll tell them.")
         told = self._tell is not None
         if told:
-            self._tell("lock_how", "They ask how to get into your lock (a password?) and no lock of theirs is connected yet. "
+            self._tell("lock_how" + (f":{self.now().date()}" if self.now is not None else ""), "They ask how to get into your lock (a password?) and no lock of theirs is connected yet. "
                                    "I don't hold any lock password, so please send them what they need.")
         then = ("Once you are locked in, I connect it by myself within ten minutes." if tenant.joined_over_chaster else
                 "Once you are locked in, your keyholder pairs the lock with me and you confirm it here.")

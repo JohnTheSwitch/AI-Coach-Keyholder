@@ -1127,6 +1127,8 @@ def main() -> None:
     # Chaster chat (Phase C): off unless ENABLE_CHASTER_MESSAGING; every user must also opt in with `channel chaster`.
     message_routes = MessageRouteRepository(config.db_path, core=core)
     chat_client = ChasterConversationClient()
+    from messaging.by_hand import HandWritten
+    chat_client.ledger = HandWritten(core)                                 # D306: when the owner wrote to a wearer himself
     chat_ready = bool(config.enable_chaster_messaging and chaster_connections is not None and chaster_token_manager is not None
                       and config.chaster_execution_keyholder_user_id)
     if config.enable_chaster_messaging and not chat_ready:
