@@ -2344,13 +2344,14 @@ def main() -> None:
             from features.service import get_feature_on as _chats_on
             from system.conversation_starter import ConversationStarter
             from system.protocol_wiring import window_left_hours_for as _left
+            from training_only.service import get_training_only_running as _unlocked_quiet
             _him, _pw = wiring.check_ins.user_id, _left(core)
             _owes = getattr(application_service, "respect_owed", None)
             bot.conversation_starter_loop = ConversationStarter(
                 core, user_id=_him, window_config=quiet_config_from(config), write_first=lambda now: application_service.write_first(_him, now),
                 enabled=lambda: _chats_on(core, _him, "chats"),
                 paused=lambda now: (wiring.vacation is not None and wiring.vacation.is_paused(_him, now)) or _pw(now) is not None
-                or (_owes is not None and _owes())).loop(clock)
+                or (_owes is not None and _owes()) or _unlocked_quiet(core, _him)).loop(clock)      # D310
         except Exception:
             logger.exception("Writing first could not be set up for him; NOT active.")
     bot.notifications = notification_loop(owner_dispatcher, clock)

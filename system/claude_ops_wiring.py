@@ -144,9 +144,9 @@ def build_claude_ops(core, *, owner_user_id: str, obedience=None, signals=None, 
         from infrastructure.database import apply_transition
         from notifications.queue import enqueue_in_transaction
         text = str(args["text"]).strip()
-        apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=owner_user_id, kind="claude_coach",
-                                                                           dedupe_key=f"claude:cmd:{now.isoformat()}:{hash(text)}", text=text, now=now))
-        return "queued"
+        sent = apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=owner_user_id, kind="claude_coach",
+                                                                                  dedupe_key=f"claude:cmd:{now.isoformat()}:{hash(text)}", text=text, now=now))
+        return "queued" if sent else "not sent: he is unlocked and wants to be left alone (D310)"
     handlers["note"] = note
 
     if obedience is not None:

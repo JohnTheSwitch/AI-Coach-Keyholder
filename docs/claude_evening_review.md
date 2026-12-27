@@ -47,7 +47,8 @@ Every use goes in the journal with its evidence and in that evening's note to hi
 3. **Pattern analysis** against the journal: workouts skipped or moved, when he really trains, avoidance (dodged tasks, "Someone's
    around", health buttons, late relocks), what works on him, mood and life context; good streaks too.
 4. **Journal** at `data/claude_journal/YYYY-MM-DD.md` (gitignored, private): what happened, patterns, decisions and why, what to watch.
-5. **One message at most** when it adds something: `py -m cli claude-note --owner-id <OWNER_USER_ID> --text "..." --yes` (arrives as
+5. **No message while he is unlocked** (D310, owner 2026-12-27: "Let me be when I'm unlocked"): no verdict, no reminder, nothing about relocking or
+   training; the CLI refuses it. Only a note about another wearer who needs him goes (`--about-wearer`). Locked: **one message at most** when it adds something: `py -m cli claude-note --owner-id <OWNER_USER_ID> --text "..." --yes` (arrives as
    "From Claude"; a message only, no state change). Strict, attentive, specific; sets an expectation for tomorrow, especially training;
    no Trust numbers; 2-5 sentences, English.
 6. **Correct things with the tools, not with code** (D88): `py -m cli claude --owner-id <OWNER_USER_ID> status` shows what is open with ids;

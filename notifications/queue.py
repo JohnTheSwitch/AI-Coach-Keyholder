@@ -23,7 +23,7 @@ from infrastructure.database import Database as CoreDatabase
 from infrastructure.database import Transaction, apply_transition
 from infrastructure.time_format import iso as _iso
 
-__all__ = ["drop_lead_while_waiting", "Notification", "NotificationQueue", "DeliveryResult", "enqueue_in_transaction", "get_waiting_keys", "get_held_keys", "set_deferral", "take_folded_in_transaction", "RETRY_DELAYS", "MAX_ATTEMPTS", "STALE_CLAIM"]
+__all__ = ["LEFT_OUT_WHILE_UNLOCKED", "drop_lead_while_waiting", "Notification", "NotificationQueue", "DeliveryResult", "enqueue_in_transaction", "get_waiting_keys", "get_held_keys", "set_deferral", "take_folded_in_transaction", "RETRY_DELAYS", "MAX_ATTEMPTS", "STALE_CLAIM"]
 
 # Rising delays, then once an hour: a long outage is ridden out, and a dead channel stops after about a day.
 RETRY_DELAYS = (timedelta(minutes=1), timedelta(minutes=2), timedelta(minutes=5), timedelta(minutes=15), timedelta(minutes=30))
@@ -31,6 +31,12 @@ LATER_DELAY = timedelta(hours=1)
 MAX_ATTEMPTS = 30
 STALE_CLAIM = timedelta(minutes=5)              # a row left `sending` by a crash goes back in the queue
 MAX_TEXT = 3900
+# D310 (owner, 2026-12-27: "Let me be when I'm unlocked"): what the bot starts by itself. While a training-only period runs (no lock for 30
+# minutes) none of it is queued, and it doesn't come later either. Answers to him, open questions with a deadline, the bot's own health and
+# anything about another wearer still come.
+LEFT_OUT_WHILE_UNLOCKED = frozenset({
+    "claude_coach", "conversation", "daily_evaluation", "duolingo", "effects", "effects_small", "evening_summary", "health_pattern", "milestone",
+    "obedience_task", "sleep_photo", "task_board", "temptation", "training", "weekly_review"})
 
 
 class DeliveryResult(StrEnum):
@@ -111,9 +117,22 @@ def take_folded_in_transaction(tx: Transaction, *, user_id: str, kinds: frozense
     return [r["text"] for r in rows]
 
 
+def _left_alone(tx: Transaction, user_id: str, kind: str) -> bool:
+    """D310: he is unlocked and this is something the bot would only say by itself. A failed read never holds a notice back."""
+    if kind not in LEFT_OUT_WHILE_UNLOCKED:
+        return False
+    try:
+        return tx.fetch_one("SELECT 1 FROM training_only_periods WHERE user_id = ? AND ended_at IS NULL", (user_id,)) is not None
+    except Exception:
+        return False
+
+
 def enqueue_in_transaction(tx: Transaction, *, user_id: str, kind: str, dedupe_key: str, text: str, now: datetime, embed: EmbedSpec | None = None,
                            actions: tuple[ActionSpec, ...] = (), immediate: bool = False) -> bool:
-    """True when a new row was written, False when `dedupe_key` was already queued. `immediate` skips quiet hours: only for what the user is waiting for."""
+    """True when a new row was written, False when `dedupe_key` was already queued or he is left alone while unlocked (D310). `immediate` skips
+    quiet hours: only for what the user is waiting for."""
+    if _left_alone(tx, user_id, kind):
+        return False
     due = (_deferred(user_id, kind, now) if not immediate and not actions and embed is None else None) or now
     cursor = tx.execute(
         "INSERT OR IGNORE INTO notifications (id, user_id, kind, dedupe_key, text, embed_json, actions_json, immediate, status, next_attempt_at, created_at) "

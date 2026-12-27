@@ -1,14 +1,16 @@
 """
 training_only/service.py
 
-Training-only mode (D255, owner 2026-12-20, idea 11; step 7 of the approved order): while he is unlocked, only the training keeps going.
+Training-only mode (D255, owner 2026-12-20, idea 11; step 7 of the approved order): while he is unlocked, only the training plan keeps running,
+and since D310 (owner, 2026-12-27: "Let me be when I'm unlocked") without a word from the bot.
 
 1. The question it answers: is he unlocked now, so that only the training plan runs?
 2. State it owns: `training_only_periods` (migration 143), written only here.
 3. Interpretation: a period starts when, for SETTLE, the lock search finds no lock of his (`known_unlocked`, the same signal that pauses check-ins) and
    the `training_only` switch is on; it ends at relock (or when the switch goes off). While it runs:
-   - training sessions come in a DM and a screenshot of his workout app verifies them (obedience `_give_unlocked`); a missed one costs nothing;
-   - Sleep Score, Duolingo, the training log and conversation go on as always;
+   - the bot starts nothing (`notifications.queue.LEFT_OUT_WHILE_UNLOCKED`): no session notices, summaries, reminders or notes from Claude;
+   - a workout he does anyway counts with a screenshot of his workout app (obedience `_give_unlocked`); a missed one costs nothing;
+   - a Sleep Score, Duolingo or training-log message he sends counts, and he gets answers as always;
    - erotic tasks, check-ins and every lock rule are off (no lock: they already wait), tease rewards can't start;
    - a running penalty window is frozen (freeze reason `training_only`) and resumes at relock; owed lines don't grow (unlocked days are paused).
 4. Read API: `get_training_only_running(core, user_id)`.
@@ -32,14 +34,12 @@ from infrastructure.pass_errors import log_fallback, log_pass_failure
 from infrastructure.time_format import iso as _iso
 from notifications.queue import enqueue_in_transaction
 
-__all__ = ["TrainingOnly", "get_training_only_running", "FEATURE", "START_TEXT"]
+__all__ = ["TrainingOnly", "get_training_only_running", "FEATURE"]
 
 logger = logging.getLogger(__name__)
 
 SETTLE = timedelta(minutes=30)       # unlocked this long first: picking up a new lock right after the old one isn't a mode change
-FEATURE = ("training only", "while you're unlocked, only the training plan keeps going")
-START_TEXT = ("You're unlocked, so it's training only now: your training sessions come here, and a screenshot of the finished workout in your "
-              "app counts. No erotic tasks and no lock rules; owed lines and your penalty window wait until you're locked again.")
+FEATURE = ("training only", "while you're unlocked, I leave you alone; a workout you do still counts")
 
 
 def get_training_only_running(core: CoreDatabase, user_id: str) -> bool:
@@ -85,9 +85,7 @@ class TrainingOnly:
                            (period, self.user_id, _iso(now), window))
                 write_event(tx, DomainEvent(event_type="training_only.started", source_module="training_only", occurred_at=now,
                                             payload={"user_id": self.user_id, "period_id": period, "window_frozen": window is not None}))
-                enqueue_in_transaction(tx, user_id=self.user_id, kind="training_only", dedupe_key=f"training_only:start:{period}", now=now,
-                                       immediate=True, text=START_TEXT)
-                return True
+                return True                                    # D310: nothing is said about it
 
             if apply_transition(self._core, write=write):
                 decision("training_only", "Training-only mode started (he is unlocked).", window_frozen=window is not None)
@@ -109,8 +107,8 @@ class TrainingOnly:
                                                          "window_frozen": bool(current["window_id"])}))
                     enqueue_in_transaction(tx, user_id=self.user_id, kind="training_only", dedupe_key=f"training_only:end:{current['id']}",
                                            now=now, immediate=True,
-                                           text=("Locked again: training only is over and everything runs as before"
-                                                 + (f". While you were unlocked you did {verified} of {given} training sessions." if given else ".")))
+                                           text=("Locked again: everything runs as before"
+                                                 + (f". While you were unlocked you did {verified} {'workout' if verified == 1 else 'workouts'}." if verified else ".")))
                 return bool(done)
 
             if apply_transition(self._core, write=end):

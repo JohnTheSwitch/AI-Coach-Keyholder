@@ -9,7 +9,7 @@ import pytest
 from infrastructure.database import Database as CoreDatabase
 from penalty_engine.models import FreezeReason
 from tests.migrated import apply_all_migrations
-from training_only.service import SETTLE, START_TEXT, TrainingOnly, get_training_only_running
+from training_only.service import SETTLE, TrainingOnly, get_training_only_running
 
 T0 = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
 ME = "u-owner"
@@ -40,7 +40,7 @@ def test_it_starts_after_the_settle_time_and_ends_at_relock(fx) -> None:
     assert mode.tick(T0 + SETTLE + timedelta(minutes=5)) is None                                    # once
     state["unlocked"] = False
     assert mode.tick(T0 + timedelta(days=2)) == "ended" and not get_training_only_running(core, ME) and state["resumed"] == ["w1"]
-    assert texts(core) == [START_TEXT, "Locked again: training only is over and everything runs as before. While you were unlocked you did 1 of 2 training sessions."]
+    assert texts(core) == ["Locked again: everything runs as before. While you were unlocked you did 1 workout."]      # D310: nothing at the start
 
 
 def test_switched_off_it_never_starts(fx) -> None:
@@ -97,3 +97,65 @@ def test_the_real_penalty_engine_freezes_and_resumes_for_training_only(tmp_path)
     pen.resume("w1", FreezeReason.TRAINING_ONLY, now=T0 + timedelta(hours=30))
     window = pen.get_active_or_frozen_penalty_window()
     assert window.status == PenaltyWindowStatus.ACTIVE and abs(window.accumulated_active_hours - 2.0) < 1e-6
+
+
+# ---------------------------------------------------------------- D310: "Let me be when I'm unlocked"
+
+def unlock(core, user=ME) -> None:
+    from infrastructure.database import apply_transition
+    apply_transition(core, write=lambda tx, _s: tx.execute(
+        "INSERT INTO training_only_periods (id, user_id, started_at) VALUES ('p1', ?, ?)", (user, T0.isoformat())))
+
+
+def relock(core) -> None:
+    from infrastructure.database import apply_transition
+    apply_transition(core, write=lambda tx, _s: tx.execute("UPDATE training_only_periods SET ended_at = ?", (T0.isoformat(),)))
+
+
+def test_unlocked_nothing_it_starts_itself_is_sent_or_kept_for_later(tmp_path) -> None:
+    from notifications.queue import LEFT_OUT_WHILE_UNLOCKED, NotificationQueue
+    core = CoreDatabase(tmp_path / "q.db")
+    apply_all_migrations(core)
+    queue = NotificationQueue(core=core)
+    unlock(core)
+    for kind in sorted(LEFT_OUT_WHILE_UNLOCKED):
+        assert not queue.enqueue(user_id=ME, kind=kind, dedupe_key=f"{kind}:1", text="hello", now=T0, immediate=True)
+    for kind in ("settings", "infraction_wearer", "owner_lock", "wearer", "keyholder_inbox"):          # answers, open questions, other wearers
+        assert queue.enqueue(user_id=ME, kind=kind, dedupe_key=f"{kind}:1", text="hello", now=T0)
+    assert queue.enqueue(user_id="u-other", kind="weekly_review", dedupe_key="other:1", text="hello", now=T0)
+    relock(core)
+    assert len(texts(core)) == 6
+    assert queue.enqueue(user_id=ME, kind="weekly_review", dedupe_key="weekly:2", text="hello", now=T0)
+
+
+def test_a_note_from_claude_is_refused_unless_it_is_about_another_wearer(tmp_path, monkeypatch) -> None:
+    import io
+    from types import SimpleNamespace
+    import cli.main as m
+    core = CoreDatabase(tmp_path / "n.db")
+    apply_all_migrations(core)
+    unlock(core)
+    monkeypatch.setattr(m, "_owner_core", lambda args, out: (SimpleNamespace(owner_user_id=ME), core))
+    out = io.StringIO()
+    note = dict(owner_id=ME, text="Train tomorrow.", yes=True)
+    assert m.run_claude_note(SimpleNamespace(**note), out=out, now=lambda: T0) == 3 and "unlocked" in out.getvalue() and texts(core) == []
+    assert m.run_claude_note(SimpleNamespace(**{**note, "text": "A new wearer waits for you."}, about_wearer=True), out=out, now=lambda: T0) == 0
+    assert texts(core) == ["A new wearer waits for you."]
+
+
+def test_a_health_break_does_not_ask_or_run_out_while_unlocked(tmp_path) -> None:
+    from health_break.service import ASK_BEFORE, LENGTH, HealthBreak, get_health_break
+    core = CoreDatabase(tmp_path / "h.db")
+    apply_all_migrations(core)
+    hb = HealthBreak(core, user_id=ME)
+    hb.start("knee", reason="test", now=T0)
+    unlock(core)
+    before = texts(core)
+    at = T0
+    while at < T0 + LENGTH + timedelta(days=3):
+        at += timedelta(hours=6)
+        hb.tick(at)
+    assert texts(core) == before and get_health_break(core, ME, at) is not None
+    relock(core)
+    hb.tick(at + ASK_BEFORE)
+    assert len(texts(core)) == len(before) + 1 and "still hurt" in texts(core)[-1]

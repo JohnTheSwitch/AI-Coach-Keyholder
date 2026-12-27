@@ -232,6 +232,11 @@ class HealthBreak:
             ended = []
             for r in tx.fetch_all("SELECT * FROM health_breaks WHERE user_id = ? AND ended_at IS NULL", (self.user_id,)):
                 until = _parse_iso(r["until"])
+                if (r["asked_at"] is None and until - ASK_BEFORE <= now < until and tx.fetch_one(
+                        "SELECT 1 FROM training_only_periods WHERE user_id = ? AND ended_at IS NULL", (self.user_id,)) is not None):
+                    # D310: unlocked, he is left alone, so the question and the end wait until he is locked again.
+                    tx.execute("UPDATE health_breaks SET until = ? WHERE id = ?", (_iso(until + ASK_BEFORE), r["id"]))
+                    continue
                 if until <= now:
                     self._close(tx, r, at=until, reason="lapsed", now=now)
                     enqueue_in_transaction(tx, user_id=self.user_id, kind="settings", dedupe_key=f"health_break:ended:{r['id']}", now=now,

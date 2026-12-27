@@ -683,9 +683,13 @@ def run_claude_note(args, *, out, now, sources=None) -> int:
 
     from infrastructure.database import apply_transition
     from notifications.queue import enqueue_in_transaction
-    at = now()
-    apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=config.owner_user_id, kind=CLAUDE_NOTE_KIND,
-                                                                       dedupe_key=f"claude:note:{_uuid.uuid4()}", text=text, now=at))
+    at, about = now(), getattr(args, "about_wearer", False)
+    sent = apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=config.owner_user_id, kind="wearer" if about else CLAUDE_NOTE_KIND,
+                                                                              dedupe_key=f"claude:note:{_uuid.uuid4()}", text=text, now=at))
+    if not sent:
+        print("Not sent: he is unlocked and wants to be left alone until he locks again (D310). Don't send it another way; put it in the "
+              "journal. Only a note about another wearer who needs him may go: --about-wearer.", file=out)
+        return 3
     print("Queued: the bot sends it on its next pass.", file=out)
     return 0
 
@@ -1857,6 +1861,7 @@ def main(argv: list[str], *, out: TextIO | None = None,
     cn.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
     cn.add_argument("--text", required=True)
     cn.add_argument("--yes", action="store_true", help="confirm")
+    cn.add_argument("--about-wearer", action="store_true", help="D310: it is about another wearer who needs the owner, so it goes even while he is unlocked")
     cn.add_argument("--tenant", help="D207: another wearer's tenant id; the message goes to them in the keyholder's voice")
     pe = sub.add_parser("penalty-window-end", help="LIVE, owner only (2026-11-29): end the running Penalty Window now (manual termination).")
     pe.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")

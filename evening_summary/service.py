@@ -145,8 +145,9 @@ class EveningSummary:
             take_folded_in_transaction(tx, user_id=self.user_id, kinds=SMALL_EFFECTS, now=now)     # the record already lists them
             tx.execute("INSERT INTO evening_summaries (user_id, local_date, sent_at, folded) VALUES (?, ?, ?, ?)",
                        (self.user_id, day, _iso(now), len(folded)))
-            enqueue_in_transaction(tx, user_id=self.user_id, kind="evening_summary", dedupe_key=f"evening_summary:{day}",
-                                   text=self._with_folded(base, folded), now=now, immediate=True)
+            if not enqueue_in_transaction(tx, user_id=self.user_id, kind="evening_summary", dedupe_key=f"evening_summary:{day}",
+                                          text=self._with_folded(base, folded), now=now, immediate=True):
+                return False                                          # D310: unlocked, he is left alone; the day stays marked
             write_event(tx, DomainEvent(event_type="evening_summary.sent", source_module="evening_summary", occurred_at=now,
                                         payload={"user_id": self.user_id, "local_date": day, "folded": len(folded)}))
             return True
