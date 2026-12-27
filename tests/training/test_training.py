@@ -59,6 +59,17 @@ def test_back_after_a_break_and_deload(tmp_path) -> None:
     assert "deload week" in deload.details
 
 
+def test_a_long_break_makes_that_part_lighter(tmp_path) -> None:
+    p = plan(tmp_path)
+    for week in range(3):
+        p.day_task(SATURDAY + timedelta(days=7 * week))
+    p.done_on = lambda d: d <= (SATURDAY + timedelta(days=14)).isoformat()
+    soon = p.day_task(SATURDAY + timedelta(days=21))
+    assert "back after a break" not in soon.details
+    late = p.day_task(SATURDAY + timedelta(days=35))
+    assert "back after a break: lighter" in late.details
+
+
 def test_progression_from_logs(tmp_path) -> None:
     p = plan(tmp_path)
     assert p.log(U, "log squat 105 4x9", MORNING).text == "Logged: Back squat. Stay at this weight until every set reaches 10."

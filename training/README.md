@@ -19,6 +19,7 @@ on 2026-11-14 in his workout chat (`plan.py`: exercises, sets, rep ranges, start
 - **Progression:** `log squat 105 4x9` or `log squat 105 10,10,9,10` (`log pullups 8,8,7` for body weight). Every set at the top of the
   range = +2.5 kg next time (one plate on the leg machines, 4 kg on the cable stack); body-weight work: "make it harder". The first two
   leg days run the return-from-break rule (squat 95 kg, the rest -10 %, one set fewer); every 7th week is a deload week (half the sets).
+  After 14 days without legs or without upper body (verified or logged), that part's next session is lighter the same way (2026-12-27).
 - **Everything he does can be logged (D129, owner 2026-12-06: "make sure that every workout can be fully and properly logged, even the
   weighted pull ups"):** sets at different weights (`log bench 75x5 75x4 60x10`: one `training_logs` row per weight; the heaviest weight's
   sets decide the progression, lighter ones are warm-up or back-off sets; a single `3x8` is still sets x reps unless the first number can

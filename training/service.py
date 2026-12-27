@@ -12,6 +12,7 @@ session becomes that day's obedience task (obedience/service.py asks `day_task`)
   session is optional ("skip it and continue at the weekend"): missing it costs nothing.
 - Weights: his current weight per exercise (`training_weights`, the plan's start weight until he logs). The first two leg days run the
   plan's return-from-break rule (squat 95 kg, the rest -10 %, one set fewer); every 7th week is a deload week (half the sets).
+  After 14 days without legs or without upper body, that part's next session is lighter the same way.
 - `log squat 105 4x9` or `log squat 105 10,10,9,10` (pull-ups and other body-weight work: `log pullups 8,8,7`): when every set reaches the
   top of the range, the next session gets +step (2.5 kg on the bar, one plate on the machines). Owner, 2026-12-06 (D129): also sets at
   different weights (`log bench 75x5 75x4 60x10`), added weight (`log pullups +15 7,6,5`), exercises outside the plan, several lines.
@@ -53,6 +54,7 @@ __all__ = ["TrainingPlan", "TrainingDay", "named_exercises", "DELOAD_EVERY_WEEKS
 
 DELOAD_EVERY_WEEKS = 7
 RETURN_LEG_DAYS = 2
+BREAK_DAYS = 14          # this long without a body part and its next session is lighter
 EXTRA_WORDS = frozenset({"extra training", "extra workout", "extra session", "extra training session", "fourth session",
                          "trénink navíc", "trenink navic", "extra trénink", "extra trenink"})
 # Live, 2026-12-03 07:52: "I wanna workout today" went to the model, which told him to "go for a run" although a short session was planned
@@ -154,8 +156,10 @@ class TrainingPlan:
         self._record(day, session, makeup_of=made_up[1] if made_up is not None else None)
         title, keys = plan.sessions[session]
         deload = self._deload_week(day)
-        returning = session.startswith("legs") and self._leg_days_before(day) < RETURN_LEG_DAYS
-        lines = [f"**{title}**" + (" (deload week: half the sets)" if deload else "") + ("" if not returning else " (back after a break: lighter)" if plan.return_squat is not None else
+        first_ones = session.startswith("legs") and self._leg_days_before(day) < RETURN_LEG_DAYS
+        rusty = self._after_a_break(plan, day, session.startswith("legs"))
+        returning = first_ones or rusty
+        lines = [f"**{title}**" + (" (deload week: half the sets)" if deload else "") + ("" if not returning else " (back after a break: lighter)" if rusty or plan.return_squat is not None else
                                                                                                     " (your first ones: a little easier)")]
         if session in plan.warm_up:
             lines.append(plan.warm_up[session])
@@ -543,6 +547,19 @@ class TrainingPlan:
     def _leg_days_before(self, day: date) -> int:
         return len(self._leg_days_done(day))
 
+    def _after_a_break(self, plan: Plan, day: date, legs: bool) -> bool:
+        """Legs or upper body trained before, but not in the last `BREAK_DAYS` days: a verified session or a logged exercise counts."""
+        keys = {k for name, (_, ks) in plan.sessions.items() if name.startswith("legs") == legs for k in ks}
+        with self._core.transaction() as tx:
+            sessions = tx.fetch_all("SELECT local_date, session_key FROM training_sessions WHERE user_id = ? AND local_date < ?",
+                                    (self.user_id, day.isoformat()))
+            logs = tx.fetch_all("SELECT substr(logged_at, 1, 10) AS d, exercise FROM training_logs WHERE user_id = ? AND logged_at < ?",
+                                (self.user_id, day.isoformat()))
+        done = [r["local_date"] for r in sessions if r["session_key"].startswith("legs") == legs
+                and (self.done_on is None or self.done_on(r["local_date"]))]
+        done += [r["d"] for r in logs if r["exercise"] in keys]
+        return bool(done) and (day - date.fromisoformat(max(done))).days >= BREAK_DAYS
+
     def weight(self, key: str) -> float:
         with self._core.transaction() as tx:
             row = tx.fetch_one("SELECT weight FROM training_weights WHERE user_id = ? AND exercise = ?", (self.user_id, key))
@@ -556,7 +573,7 @@ class TrainingPlan:
         load = self.weight(ex.key)
         if returning:
             sets = max(1, sets - 1)
-            load = plan.return_squat if ex.key == "squat" and plan.return_squat is not None else (math.floor(load * 0.9 / ex.step) * ex.step if ex.step and ex.unit in ("kg", "kg/hand", "lb", "lb/hand") else load)
+            load = min(load, plan.return_squat) if ex.key == "squat" and plan.return_squat is not None else (math.floor(load * 0.9 / ex.step) * ex.step if ex.step and ex.unit in ("kg", "kg/hand", "lb", "lb/hand") else load)
         if deload:
             sets = max(1, math.ceil(sets / 2))
         what = sets_text(ex, sets, _load(ex, load, plan.mass))
