@@ -115,3 +115,37 @@ def test_claude_starts_it_and_can_order_nothing_meanwhile(hb) -> None:
     assert h["health-break-end"]({}, "r", T0) == "health break ended" and get_health_break(hb.core, ME, T0) is None
     with pytest.raises(CommandRefused):
         h["health-break-end"]({}, "r", T0)
+
+
+def test_she_never_starts_about_it(hb) -> None:
+    """D307 (live, 2026-12-27): the message she starts herself asked how it is, a day after he had said to stop."""
+    from types import SimpleNamespace
+    from application.service import ApplicationService
+    hb.start("knee", reason="r", now=T0)
+    seen = []
+
+    def service(*drafts):
+        left = list(drafts)
+
+        def generate(**kw):
+            seen.append(kw["extra_system_context"])
+            return SimpleNamespace(text=left.pop(0))
+        s = SimpleNamespace(_conversation_engine=SimpleNamespace(generate_response=generate), health_break=hb, _opened={},
+                            onboarding_service=SimpleNamespace(is_complete=lambda p: True,
+                                                               get_or_create_preferences=lambda u, now: (SimpleNamespace(identity_id="x"), False)))
+        return lambda now=T0: ApplicationService.write_first(s, ME, now)
+
+    assert service("How's your knee?", "How was the film?")() == "How was the film?"
+    assert "Do not ask how it is" in seen[0] and "something else entirely" in seen[1]
+    assert service("How's your knee?", "Does it still hurt?")() is None
+    assert service("How was the film?")() == "How was the film?"
+    hb.end(T0)
+    assert service("How's your knee after the run?")() == "How's your knee after the run?" and "health break" not in seen[-1]
+
+
+def test_a_reply_does_not_ask_about_it_unless_he_did(hb) -> None:
+    hb.start("knee", reason="r", now=T0)
+    said = "Good, that counts. How's your knee today? Tell me about the film."
+    assert hb.without_asking(said, "Here is my score", T0) == "Good, that counts. Tell me about the film."
+    assert hb.without_asking(said, "My knee is worse", T0) == said and hb.without_asking("How's your knee?", "hi", T0) == "Mm. Noted."
+    assert hb.without_asking("Rest that knee.", "hi", T0) == "Rest that knee."

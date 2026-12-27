@@ -32,6 +32,8 @@ from infrastructure.time_format import iso as _iso
 from infrastructure.time_format import parse_iso as _parse_iso
 from notifications.queue import enqueue_in_transaction
 
+_AILING = r"hurt\w*|pain\w*|aches?|aching|sore\w*|injur\w*|heal(?:ing|ed)?|health break|feeling (?:any )?better|recover\w*"        # D307
+
 __all__ = ["HealthBreak", "PausedOrResting", "get_health_break", "health_break_between_in_transaction", "LENGTH", "ASK_BEFORE"]
 
 logger = logging.getLogger(__name__)
@@ -199,6 +201,22 @@ class HealthBreak:
             f"The wearer is on a health break because of their {row['what']}. Tasks, workouts and photo check-ins are off by agreement and nothing is "
             "missed or owed because of it. Do not ask for, suggest or tease about any workout, task, posture, restraint or anything around "
             "the neck. Be kind about it. Do not ask how it is or bring it up yourself: they say so when it changes. Answer kindly when they mention it.")
+
+    def brings_it_up(self, text: str, now: datetime) -> bool:
+        """D307: whether a text she starts herself speaks of what hurts, or of pain or health at all, while a break runs."""
+        row = get_health_break(self._core, self.user_id, now)
+        return row is not None and re.search(rf"\b(?:{re.escape(row['what'])}|{_AILING})\b", text, re.IGNORECASE) is not None
+
+    def without_asking(self, reply: str, their_text: str, now: datetime) -> str:
+        """D307: a reply without a question about what hurts, unless their own message spoke of it."""
+        row = get_health_break(self._core, self.user_id, now)
+        if row is None or re.search(rf"\b(?:{re.escape(row['what'])}|{_AILING})\b", their_text or "", re.IGNORECASE):
+            return reply
+        asks = re.compile(rf"\b{re.escape(row['what'])}\b[^.!?]*\?", re.IGNORECASE)
+        if asks.search(reply) is None:
+            return reply
+        kept = " ".join(s for s in re.split(r"(?<=[.!?])\s+", reply) if asks.search(s) is None).strip()
+        return kept or "Mm. Noted."
 
     # ------------------------------------------------------------------ the clock
 

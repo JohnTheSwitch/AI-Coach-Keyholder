@@ -137,6 +137,7 @@ OPENER_NOTE = ("You are writing to the user first, unprompted, because you like 
                "told you about their life (plans, family, work, something they made or did; in the notes or the conversation above) and ask one question about it, "
                "the way a friend would; a workout or a task only if they told you nothing else. No task, "
                "no deadline, no photo, nothing about the release or the timer, no reminder of a duty, and no stock greeting like \"Hey there\".")
+OPENER_ELSE = "Write about something else entirely: nothing about their body, health, pain or how they are feeling."
 _HELD_LOCK = threading.Lock()
 
 
@@ -495,9 +496,16 @@ class ApplicationService:
             preferences, created = self.onboarding_service.get_or_create_preferences(user_id, now=now)
             if created or not self.onboarding_service.is_complete(preferences) or preferences.identity_id is None:
                 return None
-            response = self._conversation_engine.generate_response(subject_key=user_id, current_user_message=OPENER_CUE, language="en",
-                                                                   identity_id=preferences.identity_id, now=now, extra_system_context=OPENER_NOTE,
-                                                                   remember_exchange=False)
+            resting = self.health_break if getattr(self, "health_break", None) is not None and self.health_break.user_id == user_id else None
+            rest = resting.tone(now) if resting is not None else None             # D307 (live, 2026-12-27): only her answers knew it, not what she starts
+            for note in (OPENER_NOTE, f"{OPENER_NOTE}\n\n{OPENER_ELSE}"):
+                response = self._conversation_engine.generate_response(subject_key=user_id, current_user_message=OPENER_CUE, language="en", identity_id=preferences.identity_id,
+                                                                       now=now, extra_system_context=f"{note}\n\n{rest}" if rest else note, remember_exchange=False)
+                if not rest or not resting.brings_it_up(response.text or "", now):
+                    break
+            else:
+                decision("conversation_starter", "Her first message spoke of the health break twice; it is not sent.")
+                return None
         except Exception:
             logger.exception("The keyholder's first message could not be written; maybe on the next try.")
             return None
@@ -918,6 +926,11 @@ class ApplicationService:
                 return self._with_self_report(_with_line(OutgoingMessage(text=CHECK_IN_RECEIVED_WITHOUT_MODEL), kept), user.id, incoming.text, incoming.received_at,
                                               parts=parts)
             said = finish_reply(response.text, incoming.text, confession=bool(confession), task_open=self._task_open(user.id, incoming.received_at))
+            if getattr(self, "health_break", None) is not None and user.id == self.health_break.user_id:
+                try:
+                    said = self.health_break.without_asking(said, incoming.text or "", incoming.received_at)      # D307
+                except Exception:
+                    log_fallback(logger, "The health break could not be read; the reply stays as it is.")
             if self.fact_check is not None and (right := self.fact_check(response.text, incoming.received_at)) is not None:
                 decision("conversation", "The reply denied what the records show; the records answered instead.")
                 said = right
