@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 from infrastructure.text import plain_text
 
-__all__ = ["rule_question", "rule_answer", "hygiene_answer", "answers_again", "RuleFacts", "RULES_FIXED_AT", "ANSWER_AGAIN_FOR", "CHASTER_TASKS_FIXED_AT"]
+__all__ = ["rule_question", "rule_answer", "hygiene_answer", "answers_again", "RuleFacts", "RULES_FIXED_AT", "ANSWER_AGAIN_FOR", "CHASTER_TASKS_FIXED_AT", "HOW_OFTEN_FIXED_AT"]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -41,6 +41,8 @@ _TOPICS = tuple((topic, re.compile(_LEAD + "(?:" + pattern + ")" + _TAIL)) for t
                 rf"|how (?:do|does) (?:{_MY} )?(?:release|releases|token|tokens|release tokens) work|how (?:is|are) (?:{_MY} )?(?:release|releases|tokens) earned"
                 rf"|what (?:is|are|s|'s) (?:{_MY} )?(?:token|tokens|release token|release tokens)(?: for)?|what do i (?:have to|need to|must) do (?:to (?:earn|get) (?:{_MY} )?(?:release|token)|to be released)"
                 r"|when (?:will|do|can|could|may|am) i (?:be |get |going to be |going to get )?(?:released|unlocked|out|let out|free|freed|a release|my release)"
+                # D309 (live, 2026-12-26: "how often will I be released if I'm good?" got only "I keep the schedule to myself")
+                r"|(?:do you have |have you )?(?:any )?(?:idea |ideas |thoughts |plans? )?(?:on |about |of )?how often (?:will |can |do |would |could |may |should )?(?:i|i'll|i'd|you|you'll)(?: be| get| have| let| release| unlock)\b.*"
                 rf"|how many tokens (?:do i have|have i got|have i earned|are there|do i need)|do i have (?:a|any) tokens?"
                 # D198 (live, 2026-12-12: a question about earning tokens, inside a longer message, got "There isn't a token system" from the model)
                 r"|(?:are there|is there|do you have|do you give(?: out)?) (?:any |a )?(?:release )?(?:tokens?|token system)(?: (?:that |which )?i (?:can|could|may) (?:earn|get|win))?(?: .*)?"
@@ -102,6 +104,7 @@ ANSWER_AGAIN_FOR = timedelta(days=2)
 _FIRST_WORDS = {"release": "You earn it.", "hygiene": "For a hygiene break", "chaster_tasks": "every task I give you"}
 # D204: a second round, for a question met by a model that was not loaded (its own notice key, so it is sent even after the first round's)
 CHASTER_TASKS_FIXED_AT = datetime(2026, 12, 14, 18, 30, tzinfo=timezone.utc)
+HOW_OFTEN_FIXED_AT = datetime(2026, 12, 27, 13, 0, tzinfo=timezone.utc)      # D309: a third, for "how often will I be released?"
 
 
 def answers_again(messages: list[tuple[str, str, str]], facts: RuleFacts, topics: tuple[str, ...] = ("release", "hygiene")) -> str | None:

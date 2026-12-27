@@ -86,3 +86,34 @@ def test_a_report_about_the_chaster_app_is_no_status_question() -> None:
     from chaster.llm_tools import is_chaster_status_query
     assert not is_chaster_status_query("Your earlier message only reached me now, not at the same time as the others. Maybe the Chaster app was slow.")
     assert is_chaster_status_query("chaster status") and is_chaster_status_query("How much time is left on Chaster?")
+
+
+class TestCountedAfterwards:
+    """D309 (live, 2026-12-26): asked after the release whether it counts as the weekly time too; the model gave no answer. Invented words."""
+    SAID = "We were together during my release, Mistress. Should it count as my weekly time with my wife too?"
+
+    @pytest.mark.parametrize("text, yes", [(SAID, True), ("I'd say this release counts as our partner release", True), ("Does my release count against my weekly time?", False),
+                                           ("When is my release?", False), ("Count my reps, please", False), ("My release shouldn't count as the weekend release", False)])
+    def test_the_words(self, text, yes) -> None:
+        from exemptions.service import counts_as_partner_time
+        assert counts_as_partner_time(text) is yes
+
+    def test_it_counts_once_and_the_token_is_back(self, tmp_path) -> None:
+        w = PipelineWorld(tmp_path)
+        s = weekend_service(w.core, Opening())
+        _release(w.core, ended=True)
+        at, before = OPENED + timedelta(hours=8), bal(w.core)
+        assert s.count_as_partner(U, self.SAID, at) is None                              # without the switch nothing changes
+        set_partner_weekend(w.core, U, True, NOW)
+        assert s.count_as_partner(U, self.SAID, OPENED + timedelta(days=3)) is None      # another day: that weekend is over
+        assert "token you spent on it is back" in s.count_as_partner(U, self.SAID, at).text and bal(w.core) == before + 1
+        assert s.count_as_partner(U, self.SAID, at) is None and not s.count_missed(U, [self.SAID], at) and bal(w.core) == before + 1
+
+    def test_one_the_model_answered_is_made_good(self, tmp_path) -> None:
+        w = PipelineWorld(tmp_path)
+        s = weekend_service(w.core, Opening())
+        set_partner_weekend(w.core, U, True, NOW)
+        _release(w.core, ended=True)
+        assert not s.count_missed(U, ["good morning"], OPENED + timedelta(hours=8)) and s.count_missed(U, ["hi", self.SAID], OPENED + timedelta(hours=8))
+        [note] = rows(w.core, "SELECT text FROM notifications WHERE dedupe_key LIKE 'exemption:counted:%'")
+        assert "count as both" in note["text"] and "is back" in note["text"]

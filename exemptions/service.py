@@ -103,6 +103,20 @@ _PARTNER = re.compile(r"\b(partner (release|unlock|opening)|release (with|for) (
                       r"partnersk\w* (uvoln\w*|otev\w*))\b", re.IGNORECASE)
 
 
+# D309 (live, 2026-12-26): "I used my release with my partner; it should count as my weekly time with them too" got no answer from the model.
+_COUNTS = re.compile(r"\bcounts? (?:it |that |this )?(?:as|for|toward\w*)\b")
+_THEIR_TIME = re.compile(r"\b(?:week(?:ly|end\w*)?|partner|free) (?:release|opening|unlock|time|one)\b|\btime with my (?:wife|husband|spouse|partner|girlfriend|boyfriend|fiancee?)\b")
+
+
+def counts_as_partner_time(message: str) -> bool:
+    """The wearer proposes that a release they had counts as the weekend's time with their partner."""
+    if not isinstance(message, str) or len(message) > 1000:
+        return False
+    text = plain_text(message)
+    return ("release" in text and _COUNTS.search(text) is not None and _THEIR_TIME.search(text) is not None
+            and re.search(r"(?:\bnot|\bnever|n't)\b[^.?!]{0,15}\bcount|\bcounts? against\b", text) is None)
+
+
 def is_partner_request(message: str) -> bool:
     """Deterministic, and it only offers buttons: the press commits."""
     return isinstance(message, str) and len(message) <= 300 and _PARTNER.search(message) is not None
@@ -540,6 +554,35 @@ class ExemptionService:
     def partner_free(self, user_id: str, now: datetime) -> bool:
         """D153, D166: their free partner release is on, it is the weekend in their own time zone, and this weekend's one is not used yet."""
         return self._weekend(user_id, now) == "free"
+
+    def _count_release(self, user_id: str, now: datetime) -> str | None:
+        """D309: this weekend's latest opened release becomes the free partner opening (D201), its token comes back; the text for them, or None."""
+        if self._weekend(user_id, now) != "free":
+            return None
+        start = _iso(weekend_start(now.astimezone(self.local_zone)).astimezone(timezone.utc))
+        with self._core.transaction() as tx:
+            row = tx.fetch_one("SELECT id, status FROM wear_exemptions WHERE user_id = ? AND decided_by = ? AND opened_at >= ? ORDER BY opened_at DESC LIMIT 1",
+                               (user_id, RELEASE, start))
+        ends = None if row is None else release_to_partner(self._core, row["id"], now=now)
+        if ends is None:
+            return None
+        until = f" Relock in Chaster by {ends.astimezone(self.local_zone):%H:%M}." if row["status"] == "approved" and ends > now else ""
+        return ("Then it counts as this weekend's free time with your partner, and you don't pay for it twice: the release token you spent on it is back. "
+                f"The next free one is next weekend.{until}")
+
+    def count_as_partner(self, user_id: str, text: str, now: datetime) -> OutgoingMessage | None:
+        said = self._count_release(user_id, now) if counts_as_partner_time(text) else None
+        return None if said is None else OutgoingMessage(text=said)
+
+    def count_missed(self, user_id: str, texts: list[str], now: datetime) -> bool:
+        """The same for a message the model answered instead; told in a notice, once by itself (a release is converted once)."""
+        said = self._count_release(user_id, now) if any(counts_as_partner_time(t) for t in texts) else None
+        if said is None:
+            return False
+        apply_transition(self._core, write=lambda tx, _s: enqueue_in_transaction(
+            tx, user_id=user_id, kind="settings", dedupe_key=f"exemption:counted:{now.date()}", now=now,
+            text=f"About your release and your time with your partner: you asked whether it can count as both. {said}"))
+        return True
 
     def _weekend(self, user_id: str, now: datetime) -> str | None:
         """"free", "used" (this weekend's free one was taken), or None on any other day or without the switch. One that never opened the lock

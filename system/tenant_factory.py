@@ -545,6 +545,11 @@ class TenantFactory:
         self._lost_yes(runtime, core, db, now)
         self._gear_yes(runtime, core, db, now)
         self._answer_again(runtime, core, now)
+        if exemptions is not None:
+            try:                                                        # D309: one the model answered in its place
+                exemptions.count_missed(wearer.id, db.get_user_texts_since(now - timedelta(days=2)), now)
+            except Exception:
+                logger.exception("A release to count as the weekend's could not be looked for; they can say it again.")
         runtime.application_service.answer_later = True                 # D205: a message the model can't answer now is answered later, never "I can't"
         runtime.extra_ticks.append(("answer later", runtime.application_service.answer_later_now))
         from schedule_windows.windows import WindowKind, classify
@@ -982,9 +987,10 @@ class TenantFactory:
     def _answer_again(runtime, core: CoreDatabase, now) -> None:
         """D198, once: a question about the hygiene opening or the release that an older version answered wrongly gets its answer. D204: a second
         round, for "are my tasks in Chaster?". Never raises."""
-        from system.wearer_rules import ANSWER_AGAIN_FOR, CHASTER_TASKS_FIXED_AT, RULES_FIXED_AT
+        from system.wearer_rules import CHASTER_TASKS_FIXED_AT, HOW_OFTEN_FIXED_AT, RULES_FIXED_AT
         for fixed_at, key, topics in ((RULES_FIXED_AT, "settings:rules_again", ("release", "hygiene")),
-                                      (CHASTER_TASKS_FIXED_AT, "settings:rules_again:d204", ("chaster_tasks",))):
+                                      (CHASTER_TASKS_FIXED_AT, "settings:rules_again:d204", ("chaster_tasks",)),
+                                      (HOW_OFTEN_FIXED_AT, "settings:rules_again:d309", ("release",))):
             TenantFactory._answer_round(runtime, core, now, fixed_at, key, topics)
 
     @staticmethod
@@ -1830,6 +1836,9 @@ class TenantFactory:
         def reply(user_id, text, now):
             if user_id != wearer_id:
                 return None
+            counted = service.count_as_partner(user_id, text, now)         # D309: "can my release count as our weekly time?"
+            if counted is not None:
+                return counted
             asked = (HYGIENE if is_hygiene_request(text) else PARTNER if is_partner_request(text) else EXEMPTION if is_exemption_request(text)
                      else let_out_request(text))           # D159: "can you unlock me to clean?", in their own words
             if asked == HYGIENE:

@@ -36,6 +36,7 @@ class TestRuleQuestions:
     @pytest.mark.parametrize("text", [
         "Hello Sir, I'm doing fine and keeping busy, and I wanted to ask, could I earn tokens toward a release one day? Not now, just in general. "
         "I like it when the answer is up to you, and I will accept whatever you decide about it.",
+        "Thanks Miss. Do you have any idea how often I'll be let out if I behave?  E.g., once a week?", "How often will I get a release?",
         "Is there a token system?", "Can I earn tokens somehow?"])
     def test_tokens(self, text) -> None:
         assert rule_question(text) == "release"
@@ -47,7 +48,7 @@ class TestRuleQuestions:
     def test_hygiene(self, text) -> None:
         assert rule_question(text) == "hygiene"
 
-    @pytest.mark.parametrize("text", ["I need a hygiene break", "I had a lovely walk. My knee is fine.", "Are there any other rules?"])
+    @pytest.mark.parametrize("text", ["I need a hygiene break", "I had a lovely walk. My knee is fine.", "How often do you write to me?", "Are there any other rules?"])
     def test_not_these(self, text) -> None:
         assert rule_question(text) is None
 
