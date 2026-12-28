@@ -22,7 +22,7 @@ from features.service import FEATURES
 from infrastructure.text import plain_text
 from schedule_settings.alone import CLOCK, DAY_NAMES, Hours, read_hours
 
-__all__ = ["switch_request", "wants_a_task", "wants_to_stop", "says_back", "safeword", "alone_from_words", "work_hours_from_words", "hours_alone",
+__all__ = ["offers_time_for_a_task", "switch_request", "wants_a_task", "wants_to_stop", "says_back", "safeword", "alone_from_words", "work_hours_from_words", "hours_alone",
            "says_done", "says_not_alone", "never_again", "AloneWords", "says_unwell", "says_no_time", "explains"]
 
 _POLITE = (r"(?:yes|yeah|yep|ok|okay|sure|alright|of course|please|pls|sir|mistress|miss|madam|ma'?am|master|coach|hi|hello|hey|thank you|thanks|and|so|then|"
@@ -274,6 +274,30 @@ _MORE_TASKS = re.compile(r"\b(?:give|send|assign|set|get|have|want|need|like|lov
                          r"|^(?:more|extra) tasks\b|\btasks more often\b")
 _LIGHT_TASKS = re.compile(r"\btasks?\b(?: \w+){0,6} (?:light|easy)\b|\b(?:can|could)(?: \w+){0,2} do more\b.*\btasks?\b|\btasks?\b.*\b(?:can|could)(?: \w+){0,2} do more\b")
 _NOT_MORE = re.compile(r"\b(?:not|no|never|less|fewer|without|too (?:many|much|hard)|enough|work|boss|\w+n't|dont|cant|wont|why|if (?:i|you) (?:had|gave|give)|(?:to|my) (?:others|subs?))\b")
+
+
+# D311 (live, 2026-12-28): "you can give me a task today, as long as it's before five" inside a longer answer to a check-in.
+_OFFERS = re.compile(r"\byou (?:can|could|may) (?:also |even |always )?(?:give|send|assign|set) me (?P<what>(?:[\w'-]+ ){0,4}?tasks?)\b"
+                     r"|\bi(?:'ll| will)? (?:have|'ve got|got) (?:some |the |enough |plenty of )?time for (?P<what2>(?:[\w'-]+ ){0,3}?tasks?)\b")
+_NO_OFFER = re.compile(r"\b(?:not|never|\w+n't|if|unless|tomorrow|yesterday|wish)\b|\b(?:exercise|workout|training|work|house|chore)\s+tasks?$")
+
+
+def offers_time_for_a_task(text: str, here: datetime, *, day_start: time = time(7, 0)) -> Hours | None:
+    """They offer to do a task today until a time they name: the hours from now until then. None without a time, or for exercise only."""
+    if not isinstance(text, str) or len(text) > 1500:
+        return None
+    today = (here.date().isoformat(),)
+    for sentence in re.split(r"(?<=[.!?;])\s+|\n+", " ".join(plain_text(text).split())):
+        if sentence.rstrip().endswith("?"):
+            continue
+        for m in _OFFERS.finditer(sentence):
+            what = m.group("what") or m.group("what2")
+            if _NO_OFFER.search(sentence[:m.start()]) or _NO_OFFER.search(what) or re.search(r"\b(?:tomorrow|next week)\b", sentence):
+                continue
+            hours = _hours_in(sentence[m.end():], here, today, day_start)
+            if hours is not None:
+                return hours
+    return None
 
 
 def wants_more_tasks(text: str) -> bool:

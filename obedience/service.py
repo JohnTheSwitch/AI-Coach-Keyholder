@@ -1152,6 +1152,18 @@ class ObedienceTasks:
             at += PLAN_STEP
         return out
 
+    def day_is_free(self, now: datetime) -> bool:
+        """Read-only (D311): today has no daily task yet, and one may come."""
+        day = self._ports.today(now)
+        return (self._row_for(day) is None and not self._ports.paused(now) and not self._ports.in_exemption()
+                and day.weekday() not in self.task_free_weekdays)
+
+    def plan_today(self, now: datetime) -> bool:
+        """D311: today's task is planned now if it can be. True when one is waiting."""
+        self._plan(now)
+        row = self._row_for(self._ports.today(now))
+        return row is not None and row["status"] == "planned"
+
     def replan_today(self, now: datetime) -> bool:
         """D161: the hours they are alone changed. Today's task, while it is only planned and outside them, moves to a moment inside; without
         one left it comes off with no consequence. True when it moved."""

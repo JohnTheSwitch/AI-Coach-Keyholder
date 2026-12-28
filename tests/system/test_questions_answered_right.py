@@ -190,3 +190,62 @@ def test_asking_whether_a_task_can_come(text, wanted) -> None:
     """D206 (live, 2026-12-14): "are you able to give a task now?" went to the model, which was not there."""
     from system.wearer_requests import wants_a_task
     assert wants_a_task(text) is wanted
+
+
+class TestAnOfferOfTime:
+    """D311 (live, 2026-12-28): a wearer offered time for a task in a check-in answer and nothing came. Invented wording."""
+
+    HERE = NOW.replace(hour=10, minute=0, second=0, microsecond=0)
+    OFFER = "I'm off today. You can send me chore tasks and you can send me a kinky task, as long as it's done before 4pm. Then I bake bread."
+
+    @pytest.mark.parametrize("text, end", [(OFFER, 16), ("I have time for an erotic task until 15:00", 15), ("You could give me a task today, before 2pm", 14)])
+    def test_it_is_read_with_its_time(self, text, end) -> None:
+        from system.wearer_requests import offers_time_for_a_task
+        hours = offers_time_for_a_task(text, self.HERE)
+        assert hours is not None and hours[0].hour == 10 and hours[1].hour == end
+
+    @pytest.mark.parametrize("text", ["You can give me a task tomorrow before 4pm", "You can't give me a task before 4pm", "Can you give me a task before 4pm?",
+                                      "You can give me exercise tasks until 4pm", "If you can give me a task before 4pm I'd be happy", "You can give me a task", "You can give me advice until 4pm",
+                                      "You can give me a task before 9am"])
+    def test_other_talk_is_no_offer(self, text) -> None:
+        from system.wearer_requests import offers_time_for_a_task
+        assert offers_time_for_a_task(text, self.HERE) is None
+
+    def _ready(self, day, free=True, planned=True):
+        everyday, plans = day.rt.everyday, []
+        everyday._on = lambda feature: True
+        everyday.obedience = SimpleNamespace(day_is_free=lambda now: free, plan_today=lambda now: plans.append(now) or planned, has_task_now=lambda: False)
+        everyday.gear = None
+        return everyday, plans
+
+    def test_the_hours_are_kept_and_the_task_is_planned(self, day) -> None:
+        everyday, plans = self._ready(day)
+        said = everyday.notice(day.user, self.OFFER, self.HERE)
+        said = getattr(said, "text", said)
+        here = everyday._local(self.HERE)
+        assert "a task comes today" in said and "whether you're alone" in said and len(plans) == 1 and everyday._alone.hours.covers(here)
+        assert everyday.offered(self.OFFER, self.HERE) is None and len(plans) == 1              # once
+
+    def test_not_when_today_had_its_task_or_for_yesterdays_words(self, day) -> None:
+        everyday, plans = self._ready(day, free=False)
+        assert everyday.offered(self.OFFER, self.HERE) is None
+        everyday, plans = self._ready(day)
+        assert everyday.offered(self.OFFER, self.HERE, at=self.HERE - timedelta(days=1)) is None and plans == []
+
+    def test_a_missed_offer_is_taken_up_at_the_next_start(self, day) -> None:
+        from system.tenant_factory import TenantFactory
+        everyday, plans = self._ready(day)
+        core = day.rt.features._core
+        db = SimpleNamespace(get_user_messages_between=lambda a, b: [(self.HERE - timedelta(hours=1), self.OFFER)])
+        for _ in range(2):
+            TenantFactory._offered_today(day.rt, core, db, self.HERE)
+        with core.transaction() as tx:
+            rows = [r["text"] for r in tx.fetch_all("SELECT text FROM notifications WHERE dedupe_key LIKE 'settings:offered:%'")]
+        assert len(rows) == 1 and rows[0].startswith("You offered") and len(plans) == 1
+
+
+def test_an_offered_day_really_gets_its_task(tmp_path) -> None:
+    from tests.obedience.test_obedience import MORNING, World
+    w = World(tmp_path)
+    assert w.tasks.day_is_free(MORNING) and w.tasks.plan_today(MORNING)
+    assert not w.tasks.day_is_free(MORNING) and w.row()["status"] == "planned"

@@ -543,6 +543,7 @@ class TenantFactory:
         self._new_kink_areas(runtime, core, db, tenant, now)
         self._listed_gear(runtime, core, db, tenant, now)
         self._lost_yes(runtime, core, db, now)
+        self._offered_today(runtime, core, db, now)
         self._gear_yes(runtime, core, db, now)
         self._answer_again(runtime, core, now)
         if exemptions is not None:
@@ -861,6 +862,25 @@ class TenantFactory:
                                                                                   dedupe_key=key, text=text, actions=actions, now=now))
         except Exception:
             logger.exception("A lost yes could not be applied; the wearer can say it again.")
+
+    @staticmethod
+    def _offered_today(runtime, core: CoreDatabase, db, now) -> None:
+        """D311: an offer of time for a task from the last hours that nothing acted on. Safe to repeat: with a task planned nothing happens. Never raises."""
+        day = getattr(runtime, "everyday", None)
+        if day is None:
+            return
+        try:
+            from datetime import datetime, timedelta
+            from infrastructure.database import apply_transition
+            from notifications.queue import enqueue_in_transaction
+            for at, text in reversed(list(db.get_user_messages_between(now - timedelta(hours=10), now))):
+                said = day.offered(text, now, at=at if isinstance(at, datetime) else datetime.fromisoformat(str(at).replace("Z", "+00:00")))
+                if said is not None:
+                    apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=runtime.wearer_user_id, kind="settings",
+                                                                                      dedupe_key=f"settings:offered:{now.date().isoformat()}", text=said.strip("()"), now=now))
+                    return
+        except Exception:
+            logger.exception("An offer of time for a task could not be taken up; the wearer can ask for a task.")
 
     @staticmethod
     def _gear_yes(runtime, core: CoreDatabase, db, now) -> None:

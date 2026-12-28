@@ -38,7 +38,7 @@ from system.wearer_rules import rule_answer, rule_question
 from system.wearer_intent import may_be_a_request
 from system.wearer_words import gym_from_words
 from obedience.naming import task_name
-from system.wearer_requests import (finds_tasks_light, wants_more_tasks, AloneWords, alone_from_words, hours_alone, safeword, says_back, never_again, says_done, says_no_time, says_session_done, says_unwell, explains, about_the_plan, says_not_alone, switch_request, wants_a_task, wants_to_stop,
+from system.wearer_requests import (offers_time_for_a_task, finds_tasks_light, wants_more_tasks, AloneWords, alone_from_words, hours_alone, safeword, says_back, never_again, says_done, says_no_time, says_session_done, says_unwell, explains, about_the_plan, says_not_alone, switch_request, wants_a_task, wants_to_stop,
                                     work_hours_from_words)
 
 logger = logging.getLogger("ai_coach_keyholder.system.wearer_everyday")
@@ -611,12 +611,26 @@ class Everyday:
         there is neither. `at`: when they wrote it, for an older message."""
         if user_id != self._user:
             return None
-        saved = [line for line in (self._hours_notice(user_id, text, now, at=at), self._plan_notice(text, now)) if line is not None]
+        saved = [line for line in (self._hours_notice(user_id, text, now, at=at), self._plan_notice(text, now), self.offered(text, now, at=at)) if line is not None]
         hours = "\n".join(saved) or None
         asked = self.gear.notice(user_id, text, now, sure=tuple(gym_from_words(text))) if self.gear is not None else None
         if asked is None:
             return hours
         return asked if hours is None else replace(asked, text=f"{hours}\n{asked.text}")
+
+    def offered(self, text: str, now: datetime, *, at: datetime | None = None) -> str | None:
+        """D311 (live, 2026-12-28): they said a task could come today until a time, and only the model answered. Those hours are kept for today and
+        today's task is planned inside them; it still asks first whether they are alone. None when there is no such offer or no task can come."""
+        here = self._local(now)
+        hours = offers_time_for_a_task(text, here, day_start=self._day_start)
+        if (hours is None or self.obedience is None or not self._on("erotic_tasks") or self._alone.hours.covers(here)
+                or self._local(at or now).date() != here.date() or not self.obedience.day_is_free(now)):
+            return None
+        self._alone.set({here.date().isoformat(): hours}, now)
+        if not self.obedience.plan_today(now):
+            return None
+        decision("obedience", "The wearer offered time for a task today; one is planned.", until=f"{hours[1]:%H:%M}")
+        return f"(You offered, so a task comes today, before {hours[1]:%H:%M}. I ask first whether you're alone.)"
 
     def _plan_notice(self, text: str, now: datetime) -> str | None:
         """D180: what their machine can't do changes the plan's wording at once, not only today's session."""
