@@ -133,6 +133,17 @@ def asks_about_task(text: str) -> bool:
             and _OTHER_MATTER.search(text) is None and not is_plans_mention(text))
 
 
+# Live, 2026-12-28: "yes, I'm ready now" to the open alone question went to the chat model, which answered nonsense. It says neither way, so the
+# question is shown again in code.
+_ONLY_READY = re.compile(r"\W*(?:(?:yes|yeah|yep|ok(?:ay)?)\W+)?(?:(?:sir|miss|ma'?am)\W+)?(?:(?:i'?m|i am)\s+)?ready(?:\s+(?:now|sir|miss|ma'?am))*\W*",
+                         re.IGNORECASE)
+
+
+def says_ready(text: str) -> bool:
+    """A bare "I'm ready": not an answer to "are you alone", and nothing else in it."""
+    return _ONLY_READY.fullmatch((text or "").replace("\u2019", "'")) is not None
+
+
 def reports_task_done(text: str) -> bool:
     """A short plain "I am done with the task" (D269: caught up hours later, code's own verdict on the task answers it)."""
     text = text or ""
@@ -2726,13 +2737,13 @@ class ObedienceTasks:
         if user_id != self.user_id:
             return None
         action = alone_in_words(text)
-        if action is None and not asks_about_task(text):
+        if action is None and not (asks_about_task(text) or says_ready(text)):
             return None
         row = self._row_for(self._ports.today(now))
         if row is None or row["status"] != "asking":
             return None
         if action is None:
-            decision("obedience", "Asked about the task while the alone question is open; the question is shown again.")
+            decision("obedience", "Asked about the task, or ready for it, while the alone question is open; the question is shown again.")
             card, actions = self._ask_card(row, now)
             return OutgoingMessage(text=card.replace("Your task for today is ready.", "Yes, your task for today is ready.", 1), actions=actions)
         decision("obedience", "The alone question was answered in words.", action=action)

@@ -75,6 +75,25 @@ def test_a_phones_apostrophe(text, meant) -> None:
     assert alone_in_words(text) == meant
 
 
+@pytest.mark.parametrize("text", ["Yes miss, I’m ready now", "Ready", "ok I am ready Sir."])
+def test_ready_shows_the_open_question_again(tmp_path, text) -> None:
+    """Live, 2026-12-28: the chat model answered it with nonsense."""
+    w = World(tmp_path)
+    w.tasks.tick(MORNING)
+    assert w.tasks.alone_answer(U, text, MORNING) is None                            # not asked yet
+    due = w.due()
+    w.tasks.tick(due)
+    card = w.tasks.alone_answer(U, text, due)
+    assert card.text.startswith("Yes, your task for today is ready. Are you alone right now?")
+    assert w.row()["status"] == "asking"
+
+
+@pytest.mark.parametrize("text", ["I'm not ready", "Ready for bed", "Dinner is ready", "Yes"])
+def test_other_words_are_not_ready(text) -> None:
+    from obedience.service import says_ready
+    assert not says_ready(text)
+
+
 def _said(w, at, text) -> None:
     with w.core.transaction() as tx:
         tx.execute("INSERT INTO conversation_messages (created_at, role, content) VALUES (?, 'user', ?)", (at.strftime("%Y-%m-%dT%H:%M:%S.%fZ"), text))
