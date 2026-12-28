@@ -130,7 +130,8 @@ def build_detectors(config, core: CoreDatabase, *, token_manager, lock_client, c
         return out
     trust = TrustManager(config.db_path, core=core)
     directory = LockDirectory(token_manager=token_manager, lock_client=lock_client, connections=connections)
-    on_vacation = (lambda u, start, end: vacation.is_paused(u, start) or vacation.is_paused(u, end)) if vacation is not None else None
+    away = None if vacation is None else getattr(vacation, "is_vacation", vacation.is_paused)       # D312: a silence excuses no opening; see `silent_at`
+    on_vacation = (lambda u, start, end: away(u, start) or away(u, end)) if vacation is not None else None
     excuses = Excuses(core, on_vacation=on_vacation)
 
     def register(signal: Signal, now: datetime) -> None:

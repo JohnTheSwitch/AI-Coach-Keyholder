@@ -118,11 +118,13 @@ def take_folded_in_transaction(tx: Transaction, *, user_id: str, kinds: frozense
 
 
 def _left_alone(tx: Transaction, user_id: str, kind: str) -> bool:
-    """D310: he is unlocked and this is something the bot would only say by itself. A failed read never holds a notice back."""
+    """D310: he is unlocked, or (D312) a wearer has gone silent, and this is something the bot would only say by itself. A failed read never
+    holds a notice back."""
     if kind not in LEFT_OUT_WHILE_UNLOCKED:
         return False
     try:
-        return tx.fetch_one("SELECT 1 FROM training_only_periods WHERE user_id = ? AND ended_at IS NULL", (user_id,)) is not None
+        return (tx.fetch_one("SELECT 1 FROM training_only_periods WHERE user_id = ? AND ended_at IS NULL", (user_id,)) is not None
+                or tx.fetch_one("SELECT 1 FROM silence_breaks WHERE user_id = ? AND ended_at IS NULL", (user_id,)) is not None)
     except Exception:
         return False
 

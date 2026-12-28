@@ -34,6 +34,7 @@ class _Routed:
             logger.warning("A button of a kind not available for this wearer was pressed (%s:%s, %s).", self._scope, action, wearer or "owner or unknown")
             return NOT_YET
         with about_wearer(wearer):
+            self._actions.heard(discord_user_id)
             return facade.press(discord_user_id=discord_user_id, action=action, ident=ident)
 
 
@@ -52,6 +53,13 @@ class TenantAwareActions(dict):
         """The additional wearer's tenant id, for the log lines (D155); None for the owner or a stranger."""
         tenant = self._router.route_discord(str(discord_user_id)).tenant
         return None if tenant is None or tenant.is_tenant_zero else tenant.id
+
+    def heard(self, discord_user_id: str) -> None:
+        """D312: a button is a sign of an additional wearer."""
+        tenant = self.wearer_of(discord_user_id)
+        runtime = self._supervisor.runtimes.get(tenant) if tenant is not None else None
+        if getattr(runtime, "silence", None) is not None:
+            runtime.silence.heard(runtime.clock.now())
 
     def facade_for(self, scope: str, discord_user_id: str):
         route = self._router.route_discord(str(discord_user_id))

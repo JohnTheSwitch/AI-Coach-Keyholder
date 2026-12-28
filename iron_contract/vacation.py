@@ -66,6 +66,7 @@ class VacationService:
         self.db_path = Path(db_path)
         self._core = core if core is not None else CoreDatabase(self.db_path)
         self._tz = ZoneInfo(timezone_name)
+        self.silence = None                       # D312: silence.service.Silence of an additional wearer: what a vacation pauses, a silence pauses too
 
     def _midnight(self, day: date) -> datetime:
         return datetime.combine(day, time(0, 0), tzinfo=self._tz)
@@ -131,6 +132,10 @@ class VacationService:
             return self._open_in(tx, user_id, now)
 
     def is_paused(self, user_id: str, at: datetime) -> bool:
+        """A vacation runs at `at`, or (D312) the wearer has gone silent."""
+        return self.is_vacation(user_id, at) or (self.silence is not None and self.silence.is_on(user_id, at))
+
+    def is_vacation(self, user_id: str, at: datetime) -> bool:
         with self._core.transaction() as tx:
             return self.running_id_in(tx, user_id, at) is not None
 
@@ -141,7 +146,9 @@ class VacationService:
         return None if row is None else row["id"]
 
     def covers(self, user_id: str, start: datetime, end: datetime) -> bool:
-        """True when [start, end) lies entirely inside one vacation (a fully paused day)."""
+        """True when [start, end) lies entirely inside one vacation or one silence (a fully paused day)."""
+        if self.silence is not None and self.silence.covers(user_id, start, end):
+            return True
         with self._core.transaction() as tx:
             return tx.fetch_one("SELECT 1 FROM vacations WHERE user_id = ? AND status = 'scheduled' AND start_at <= ? AND end_at >= ? LIMIT 1",
                                 (user_id, _iso(start), _iso(end))) is not None

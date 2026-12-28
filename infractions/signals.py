@@ -608,6 +608,8 @@ class InfractionSignals:
 
     def advance(self, now: datetime, *, window_of: Callable[[Signal], tuple[datetime, datetime]]) -> int:
         """One pass: take in what waits for nobody, retry judging, act on deadlines, confirm what stayed unexplained. Returns how many Incidents counted."""
+        if self.on_hold(now):
+            return 0                                 # D312: nobody is there to answer; every question waits until they write
         self._adopt(now)
         self._drop_allowed_overruns(now)
         self._hold_unseen(now)
@@ -738,6 +740,20 @@ class InfractionSignals:
             return moved
 
         return apply_transition(self._core, write=write) or 0
+
+    # D312: `on_hold(at)`: the wearer had gone silent then (silence/service.py); set by the wiring of an additional wearer
+    on_hold = staticmethod(lambda at: False)
+
+    def give_time_back(self, *, since: datetime, now: datetime) -> int:
+        """D312: they write again after a silence. Open questions get back the time it lasted, and at least a day to answer."""
+        moved = self.extend_for_downtime(down_since=since, back_at=now)
+
+        def write(tx: Transaction, _s: object) -> None:
+            tx.execute("UPDATE infraction_signals SET review_after = ? WHERE status = 'waiting' AND review_after < ?",
+                       (_iso(now + timedelta(days=1)), _iso(now + timedelta(days=1))))
+
+        apply_transition(self._core, write=write)
+        return moved
 
     def extend_for_downtime(self, *, down_since: datetime, back_at: datetime) -> int:
         """Owner, 2026-11-10: nobody can answer a bot that is off. Every deadline still open when it went down moves by the time it was down."""
@@ -950,6 +966,8 @@ class InfractionSignals:
             return "never_opened"
         if row["window_start"] and row["window_end"]:
             start, end = parse_iso(row["window_start"]), parse_iso(row["window_end"])
+            if signal.kind is SignalKind.OBEDIENCE_MISSED and self.on_hold(end):
+                return "silent"                      # D312: its time ran out after they had gone silent
         elif window_of is not None:
             start, end = window_of(signal)
         else:

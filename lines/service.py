@@ -249,6 +249,9 @@ class LineService:
         from health_break.service import health_break_between_in_transaction
         if health_break_between_in_transaction(tx, self.user_id, lo_s, hi_s):
             return                                               # D290
+        from silence.service import silence_between_in_transaction
+        if silence_between_in_transaction(tx, self.user_id, lo_s, hi_s):
+            return                                               # D312
         if tx.fetch_one("SELECT 1 FROM line_assignments WHERE user_id = ? AND progress_at >= ? AND progress_at <= ? LIMIT 1",
                         (self.user_id, lo_s, hi_s)):
             return

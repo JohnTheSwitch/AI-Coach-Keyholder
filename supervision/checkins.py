@@ -49,6 +49,7 @@ from notifications.queue import enqueue_in_transaction
 from schedule_windows.windows import WindowConfig, WindowKind, classify, is_non_working_day
 from supervision.checkin_evaluator import RUBRIC_VERSION, Verdict
 from supervision.checkin_schedule import slots_for_day
+from supervision.early_plan import plan_for
 from supervision.escalation import CheckInEscalation
 from supervision.models import TrustLevel, check_ins_per_day, trust_level
 from supervision.photo_check_ins import (
@@ -92,6 +93,7 @@ MORNING_ASK_FROM = time(8, 0)
 MORNING_ASK_SPAN_MINUTES = 120
 MORNING_ASK = ("Good morning. Your morning report: tell me your plan for today, in your own words. Any answer counts. "
                "Due by {due}; none by then counts as a missed check-in.")
+EARLY_PLAN = "(their plan, told before the question)"         # D312
 DUTY_SLOTS = (91, 92, 93, 94, 95)                # protocol duties: 95 a missed evening, inspection or toy care (D299); 91-94 are old rows
 ANSWERED = "answered"        # D203: on_user_message's value for the first answer to a check-in, so the reply can say it was received
 
@@ -345,6 +347,10 @@ class CheckInService:
         if user_id != self._user or not isinstance(text, str) or not text.strip():
             return False
         text = text.strip()[:_MAX_RESPONSE_CHARS]
+        try:
+            self._take_early_plan(text, now)
+        except Exception:
+            log_fallback(logger, "Whether the message tells the next day's plan could not be read; the morning report is asked as usual.")
         if self.morning_on and self._ask_morning(now):
             return False                # his first message of the day is not the report: the report is what he sends after the question
 
@@ -699,6 +705,41 @@ class CheckInService:
                        (str(uuid.uuid4()), self._user, day.isoformat(), MORNING_SLOT, int(level), _iso(due), prompt, _iso(now), _iso(now)))
 
         apply_transition(self._core, write=write)
+
+    def _take_early_plan(self, text: str, now: datetime) -> bool:
+        """D312 (owner, 2026-12-28): a plan told the evening before, overnight or before the question is that day's morning report."""
+        if not self.morning_on or self._photo_only():
+            return False
+        day = plan_for(text, self._cfg.local(now))
+        if day is None or self._morning_held(now) or self._is_paused(now):
+            return False
+        level, due, stamp = self._level() or TrustLevel(4), self._morning_due(day), _iso(now)
+        name = "today" if day == self._cfg.local(now).date() else "tomorrow"
+
+        def write(tx: Transaction, _s: object) -> bool:
+            row = tx.fetch_one("SELECT id, status, due_at FROM check_ins WHERE user_id = ? AND local_date = ? AND slot_index = ?",
+                               (self._user, day.isoformat(), MORNING_SLOT))
+            if row is None and now < due:
+                row_id = str(uuid.uuid4())
+                tx.execute("INSERT INTO check_ins (id, user_id, local_date, slot_index, level, due_at, status, prompt_text, response_text, sent_at, "
+                           "responded_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'answered', ?, ?, ?, ?, ?, ?)",
+                           (row_id, self._user, day.isoformat(), MORNING_SLOT, int(level), _iso(due), EARLY_PLAN, text, stamp, stamp, stamp, stamp))
+            elif row is not None and row["status"] == "scheduled" and stamp < row["due_at"]:
+                row_id = row["id"]
+                tx.execute("UPDATE check_ins SET status = 'answered', prompt_text = ?, response_text = ?, sent_at = ?, responded_at = ?, updated_at = ? WHERE id = ?",
+                           (EARLY_PLAN, text, stamp, stamp, stamp, row_id))
+            else:
+                return False                       # already asked: the message answers it the usual way
+            write_event(tx, DomainEvent(event_type="check_in.answered", source_module="supervision", occurred_at=now,
+                                        payload={"check_in_id": row_id, "trust_domain": self._domain}))
+            enqueue_in_transaction(tx, user_id=self._user, kind="check_in", dedupe_key=f"check_in:early_plan:{row_id}", now=now, immediate=True,
+                                   text=f"That's your plan for {name}, so your morning report is in already. I won't ask for it again.")
+            return True
+
+        taken = apply_transition(self._core, write=write)
+        if taken:
+            decision("check_ins", "The plan came before the question: it is the morning report.", local_date=day.isoformat())
+        return bool(taken)
 
     def _ask_morning(self, now: datetime, why: str = "on his first message of the day") -> bool:
         """The question goes out (at its random time, or earlier on his first message of the day), due at the report's time. True when it

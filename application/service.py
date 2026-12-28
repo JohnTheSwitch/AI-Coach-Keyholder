@@ -271,6 +271,7 @@ class ApplicationService:
         self.lines = None
         self.fact_check = None                  # D285: (reply, at) -> the records' answer when the reply denies what they show, or None
         self.ratchet_tone = None                 # D254: `() -> str | None`, the ratchet's step 1 (a stricter tone); set by the wiring
+        self.silence = None                      # D312: silence.service.Silence of an additional wearer
         self.health_break = None                 # D290: health_break.service.HealthBreak
         self.gaming = None                       # D248: gaming.service.GamingMode, the owner's "gaming" / "gaming off"
         self.respect = None             # D186: protocol.respect.RespectRule.before_model, right before the conversation (owner only)
@@ -883,6 +884,14 @@ class ApplicationService:
                     rest = None
                 if rest:
                     chat_context = rest if chat_context is None else f"{chat_context}\n\n{rest}"
+            if getattr(self, "silence", None) is not None and user.id == self.silence.user_id:
+                try:
+                    back = self.silence.tone(incoming.received_at)
+                except Exception:
+                    log_fallback(logger, "Whether they were silent could not be read; the reply goes without it.")
+                    back = None
+                if back:
+                    chat_context = back if chat_context is None else f"{chat_context}\n\n{back}"
             context_kwargs: dict = (
                 {"extra_system_context": chat_context, "remember_exchange": True} if chat_context is not None else {}
             )

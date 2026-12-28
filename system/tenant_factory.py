@@ -138,9 +138,12 @@ class TenantRuntime:
     lock_source: object | None = None                 # system.managed_lock_source.ManagedLockObservationSource of THIS tenant's paired lock
     schedule: object | None = None                    # schedule_settings.service.ScheduleSettings of THIS wearer (D151)
     kinks: object | None = None                       # kinks.service.KinkProfile of THIS wearer (D152)
+    silence: object | None = None                     # silence.service.Silence of THIS wearer (D312)
 
     def handle_message(self, incoming: IncomingMessage) -> OutgoingMessage:
         """The tenant's own application entry (the Discord routing of E3 calls it). It never sees another tenant's data."""
+        if self.silence is not None:
+            self.silence.heard(getattr(incoming, "received_at", None) or self.clock.now(), self.clock.now())
         said = self.application_service.handle_message(incoming)
         return replace(said, text=without_fault(said.text)) if isinstance(said, OutgoingMessage) else said
 
@@ -164,6 +167,12 @@ class TenantRuntime:
     def cycle(self) -> bool:
         """One staggered periodic cycle of this tenant, under its own database lease. False when another instance holds the lease."""
         w = self.wiring
+        self.move_deadlines(self.clock.now())              # first: the silence below needs to know how long the bot was off
+        if self.silence is not None:
+            try:
+                self.silence.tick(self.clock.now())        # D312: before anything below asks something of them
+            except Exception:
+                log_pass_failure(logger, "Whether the wearer of tenant %s has gone silent could not be read; will retry next cycle.", self.tenant_id)
         if self.opt_outs is not None:
             try:
                 self.opt_outs.tick(self.clock.now())       # parity 10: switch-offs asked about after 24 h while locked, in this tenant only
@@ -187,7 +196,6 @@ class TenantRuntime:
                 tick(self.clock.now())
             except Exception:
                 log_pass_failure(logger, "The %s pass of tenant %s failed; will retry next cycle.", name, self.tenant_id)
-        self.move_deadlines(self.clock.now())
         if self.detectors is not None:
             try:
                 self.detectors.run(self.clock.now())        # parity 6: the wearer's own detectors and questions, in this tenant only
@@ -533,6 +541,7 @@ class TenantFactory:
         if recovered is not None:
             self._tell_recovered(core, wearer.id, recovered, service.next_steps() or "", now)
         self._everyday(runtime, service, core, window, exemptions)
+        self._silence(runtime, service, core, window)
         service.lock_read_by_keyholder = by_keyholder
         service.held_lock_days = lambda now, src=source: (found[1] if (found := src.lock_days(now)) is not None else None)
         self._recover_own_words(runtime, core, db, tenant, now)
@@ -563,6 +572,30 @@ class TenantFactory:
             wiring.daily.first_day = window.local(tenant.accepted_at).date()         # D157: never a day before they joined
         logger.info("Tenant %s is ready (%d note(s)).", tenant.id, len(runtime.notes))
         return runtime
+
+    def _silence(self, runtime, service, core: CoreDatabase, window) -> None:
+        """D312 (owner, 2026-12-28): two days without a word: nothing more is asked of them and nothing counts until they write."""
+        from silence.service import Silence
+        wiring, wearer = runtime.wiring, runtime.wearer_user_id
+        checks, signals = wiring.check_ins, getattr(runtime.detectors, "signals", None)
+        silence = runtime.silence = service.silence = Silence(
+            core, user_id=wearer, local=window.local, unlocked=wiring.known_unlocked, not_yet=checks.not_yet if checks is not None else lambda now: False,
+            tell_owner=self._teller(runtime.tenant_id) if self._shared.notify_owner is not None else None)
+
+        def quiet(now) -> bool:
+            return silence.is_on(wearer, now)
+
+        if wiring.vacation is not None:
+            wiring.vacation.silence = silence                              # everything a vacation pauses
+        if signals is not None:
+            signals.on_hold = quiet
+            silence.on_end = lambda since, now: signals.give_time_back(since=since, now=now)
+        if runtime.lines is not None:
+            runtime.lines.resting = quiet
+        task = wiring.release_task
+        if task is not None and getattr(task, "user_id", None) == wearer:                 # the lock stays closed
+            busy = task.release_busy
+            task.release_busy = lambda now: quiet(now) or (busy is not None and busy(now))
 
     def _check_ins_not_yet(self, tenant_id: str, core: CoreDatabase, source):
         """D303 (live, 2026-12-26: someone who had just joined got a morning report and two check-ins at the owner's hours, before a lock was
@@ -1993,6 +2026,8 @@ class TenantFactory:
             now, done = s.clock.now(), None
             moment, late = moment_of(unified, now)                 # D171: one sent while the PC was off counts at the time it was sent
             runtime = holder.get("runtime")
+            if getattr(runtime, "silence", None) is not None:
+                runtime.silence.heard(moment, now)                 # D312
             pre = s.chaster_pre.get("fn")
             if pre is not None:
                 try:
