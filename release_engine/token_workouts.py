@@ -8,7 +8,9 @@ pays one token.
 1. Points: a clean day counts half (CLEAN_FACTOR); WORKOUT_POINTS and WEEK_POINTS replace the older training bonuses. A workout's points always
    count, also on a paused day or one with an incident, and also when its photo is confirmed after the day was evaluated.
 2. Rest: one paid workout a day, MAX_PAID in any 7 days. A workout over the limit still counts toward the pair.
-3. In force only from the relock after the first release confirmed after `arm` (owner: "only after I relock after my next release").
+3. In force only from the relock after the first release confirmed after `arm` (owner: "only after I relock after my next release"). D318 (owner,
+   2026-12-29): `rearm_at` sets a rule that had started back to waiting; it starts with his next lock, however the one at that time ended, and
+   never during a health break.
 4. Waived while illness or injury has kept him from full workouts for HEALTH_DAYS, and once points have been ready for LONGEST_WAIT days (owner,
    2026-12-06: "I will always eventually get released even if I missed all the workouts").
 
@@ -39,7 +41,7 @@ MAX_PAID = 4
 HEALTH_DAYS = 7
 LONGEST_WAIT = 28
 NAMES = {"upper": "a full upper body workout", "legs": "a full leg workout"}
-STARTED = ("You're locked again after your release, so the new token rule starts now: every token needs one full upper body and one full leg "
+STARTED = ("You're locked again, so the token rule starts now: every token needs one full upper body and one full leg "
            "workout. Workouts earn more, plain clean days less, and your points wait until the pair is done. Plans still cost nothing, and "
            "health always comes first.")
 
@@ -79,9 +81,13 @@ def drop_day_in_transaction(tx: Transaction, user_id: str, day: str) -> None:
 class TokenWorkouts:
     def __init__(self, core: CoreDatabase, *, user_id: str, local: Callable[[datetime], datetime],
                  sessions: Callable[[str, str], list[dict]], last_release: Callable[[], tuple[str, datetime] | None],
-                 relocked_since: Callable[[datetime], datetime | None]) -> None:
+                 relocked_since: Callable[[datetime], datetime | None], rearm_at: datetime | None = None,
+                 new_lock_since: Callable[[datetime], datetime | None] = lambda at: None,
+                 resting: Callable[[datetime], bool] = lambda now: False, rested_at: Callable[[], datetime | None] = lambda: None) -> None:
         """`sessions(start, end)`: the training tasks of those local dates (obedience.service.get_training_rows); `last_release()`: the newest confirmed
-        release; `relocked_since(at)`: when he was locked again after a release at `at`, or None while that is not known."""
+        release; `relocked_since(at)`: when he was locked again after a release at `at`, or None while that is not known. D318: `new_lock_since(at)`: the first reading of another lock than
+        the one worn at `at`; `resting(now)`: a health break runs; `rested_at()`: when the last one ended."""
+        self._rearm_at, self._new_lock, self._resting, self._rested_at = rearm_at, new_lock_since, resting, rested_at
         self._core, self._user, self._local = core, user_id, local
         self._sessions, self._last_release, self._relocked = sessions, last_release, relocked_since
 
@@ -93,8 +99,13 @@ class TokenWorkouts:
         return None if row is None else dict(row)
 
     def arm(self, now: datetime) -> None:
-        """The rule waits for his next release from now on. Once."""
-        if self._rule() is None:
+        """The rule waits for his next release from now on. Once; D318: and once more when it was armed before `rearm_at`."""
+        rule = self._rule()
+        if rule is not None and self._rearm_at is not None and parse_iso(rule["armed_at"]) < self._rearm_at:
+            apply_transition(self._core, write=lambda tx, _s: tx.execute(
+                "UPDATE token_workout_rule SET armed_at = ?, release_at = NULL, started_at = NULL WHERE user_id = ?", (iso(self._rearm_at), self._user)) and None)
+            decision("token_workouts", "The workout pair per token waits for his next lock.", armed_at=iso(self._rearm_at))
+        if rule is None:
             apply_transition(self._core, write=lambda tx, _s: tx.execute(
                 "INSERT OR IGNORE INTO token_workout_rule (user_id, armed_at) VALUES (?, ?)", (self._user, iso(now))) and None)
 
@@ -102,25 +113,30 @@ class TokenWorkouts:
         rule = self._rule()
         if rule is None or rule["started_at"]:
             return False
-        last = self._last_release()
-        if last is None or last[1] <= parse_iso(rule["armed_at"]):
+        if self._resting(now):
             return False
-        at = self._relocked(last[1])
+        armed, last = parse_iso(rule["armed_at"]), self._last_release()
+        if last is not None and last[1] <= armed:
+            last = None
+        at = (self._relocked(last[1]) if last is not None else None) or self._new_lock(armed)
         if at is None:
             return False
+        rested = self._rested_at()
+        if rested is not None and at < rested <= now:
+            at = rested                                    # a health break ran when he locked: it starts when the break ended
 
         def write(tx: Transaction, _s: object) -> bool:
             if not tx.execute("UPDATE token_workout_rule SET release_at = ?, started_at = ? WHERE user_id = ? AND started_at IS NULL",
-                              (iso(last[1]), iso(at), self._user)).rowcount:
+                              (iso(last[1]) if last is not None else None, iso(at), self._user)).rowcount:
                 return False
             write_event(tx, DomainEvent(event_type="token_workouts.started", source_module="release_engine", occurred_at=now,
                                         payload={"started_at": iso(at)}))
-            enqueue_in_transaction(tx, user_id=self._user, kind="token_workouts", dedupe_key=f"token_workouts:started:{self._user}", text=STARTED, now=now)
+            enqueue_in_transaction(tx, user_id=self._user, kind="token_workouts", dedupe_key=f"token_workouts:started:{self._user}:{rule['armed_at']}", text=STARTED, now=now)
             return True
 
         started = bool(apply_transition(self._core, write=write))
         if started:
-            decision("token_workouts", "The workout pair per token is in force: he relocked after his release.", started_at=iso(at))
+            decision("token_workouts", "The workout pair per token is in force: he is locked again.", started_at=iso(at))
         return started
 
     def start_day(self) -> date | None:

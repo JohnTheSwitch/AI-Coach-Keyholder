@@ -170,11 +170,13 @@ def test_the_relock_is_a_new_lock_or_the_same_one_a_day_later(w) -> None:
     assert get_relocked_since(w.core, later) is None
     read(local(day(4), 20), "b")
     assert get_relocked_since(w.core, later) == local(day(4), 20)
+    from system.keyholder_lock_source import get_new_lock_since
+    assert get_new_lock_since(w.core, local(day(0), 20)) == local(day(0), 21) and get_new_lock_since(w.core, later) is None
 
 
 def test_his_install_only() -> None:
     text = (Path(__file__).parent.parent.parent / "system" / "composition.py").read_text(encoding="utf-8")
-    assert "if out.daily.release_forecast and TOKEN_WORKOUT_RULE:              # D273" in text and "clock.now()" not in text[text.index("# D273"):]
+    assert "if out.daily.release_forecast:                                     # D273" in text and "clock.now()" not in text[text.index("# D273"):]
 
 
 def test_the_first_evaluation_pass_arms_it(tmp_path) -> None:
@@ -186,3 +188,36 @@ def test_the_first_evaluation_pass_arms_it(tmp_path) -> None:
     world.task.workouts = rule(world, release=("r", local(MON, 9)), relock=local(MON, 20))
     world.task.run(local(MON, 21))
     assert world.task.workouts.in_force(day(1)) and not world.task.workouts.in_force(day(0))
+
+
+def test_set_back_it_waits_for_the_next_lock_and_the_end_of_a_health_break(w) -> None:
+    """D318 (owner, 2026-12-29): off for the trial lock he wears, back with his next lock once he can work out again."""
+    from system.keyholder_lock_source import get_new_lock_since
+    seen = {"lock": None, "resting": True, "rested": None}
+
+    def again() -> TokenWorkouts:
+        return TokenWorkouts(w.core, user_id=U, local=CFG.local, sessions=lambda a, b: get_training_rows(w.core, U, a, b),
+                             last_release=lambda: ("r", local(MON - timedelta(days=1), 17)), relocked_since=lambda at: local(MON - timedelta(days=1), 19),
+                             rearm_at=local(MON, 9), new_lock_since=lambda at: seen["lock"], resting=lambda now: seen["resting"], rested_at=lambda: seen["rested"])
+    assert w.task.workouts.in_force(day(1))
+    w.task.workouts = r = again()
+    r.arm(local(MON, 10))
+    assert not r.in_force(day(1)) and r.waits_for(local(day(1), 10)) is None
+    seen["resting"] = False
+    assert not r.start_if_relocked(local(MON, 11))                                       # still the lock he wore then
+    seen.update(lock=local(day(2), 12), resting=True)
+    assert not r.start_if_relocked(local(day(2), 13))                                    # locked anew, but on a health break
+    seen.update(resting=False, rested=local(day(4), 12))
+    assert r.start_if_relocked(local(day(4), 13)) and r.start_day() == day(4)
+    r.arm(local(day(5), 9))
+    assert r.in_force(day(5)) and not r.start_if_relocked(local(day(5), 9))              # set back once only
+    with w.core.transaction() as tx:
+        assert len(tx.fetch_all("SELECT 1 FROM notifications WHERE kind = 'token_workouts'")) == 2
+    assert get_new_lock_since(w.core, local(MON, 9)) is None                             # no lock was known then
+
+
+def test_after_the_set_back_a_release_and_relock_start_it_too(w) -> None:
+    r = w.task.workouts = TokenWorkouts(w.core, user_id=U, local=CFG.local, sessions=lambda a, b: [], last_release=lambda: ("n", local(day(1), 9)),
+                                        relocked_since=lambda at: local(day(1), 20), rearm_at=local(MON, 9))
+    r.arm(local(MON, 10))
+    assert r.start_if_relocked(local(day(1), 21)) and r.start_day() == day(1)

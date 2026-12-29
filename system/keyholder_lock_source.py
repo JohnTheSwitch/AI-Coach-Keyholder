@@ -115,6 +115,17 @@ def get_relocked_since(core: CoreDatabase, release_at: datetime) -> datetime | N
     return None if row is None else _parse_iso(row["fetched_at"])
 
 
+def get_new_lock_since(core: CoreDatabase, at: datetime) -> datetime | None:
+    """D318: the first reading, locked, of another lock than the one read last at `at`. None: none yet, or no lock was known at `at`. Read-only."""
+    with core.transaction() as tx:
+        before = tx.fetch_one("SELECT lock_id FROM managed_lock_observations WHERE outcome = 'observed' AND fetched_at <= ? "
+                              "ORDER BY fetched_at DESC, rowid DESC LIMIT 1", (_iso(at),))
+        row = None if before is None else tx.fetch_one(
+            "SELECT fetched_at FROM managed_lock_observations WHERE outcome = 'observed' AND status = 'locked' AND fetched_at > ? AND lock_id != ? "
+            "ORDER BY fetched_at, rowid LIMIT 1", (_iso(at), before["lock_id"]))
+    return None if row is None else _parse_iso(row["fetched_at"])
+
+
 def get_unlocked_throughout(core: CoreDatabase, start: datetime, end: datetime) -> bool:
     """Owner, 2026-11-18: a day without a lock counts like a vacation day. True only when the lock was known to have ended by `start` and no
     reading in (start, end] saw a lock locked. Known ended: the last reading at or before `start` said the lock was no longer locked, or

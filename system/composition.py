@@ -15,7 +15,7 @@ import hashlib
 import logging
 from uuid import uuid4
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from chaster_execution.control import ExecutionControl
 from chaster_execution.executor import ChasterExecutor
@@ -52,8 +52,9 @@ from trust_manager.repository import TrustManager
 from infrastructure.pass_errors import log_fallback
 
 logger = logging.getLogger("ai_coach_keyholder.system.composition")
-# D317 (owner, 2026-12-29: "turn the new token rule off"): tokens build as before D273. Only on his word is it True again.
-TOKEN_WORKOUT_RULE = False
+# D318 (owner, 2026-12-29): off for the lock he wore then (a short trial of a new cage, and he could not work out); back with his next lock, once no
+# health break runs. The moment is after that lock's first reading.
+TOKEN_WORKOUT_REARM = datetime(2026, 12, 29, 14, 10, tzinfo=timezone.utc)
 
 __all__ = ["RulesExecutionWiring", "build_rules_and_execution", "window_config_from"]
 
@@ -618,13 +619,16 @@ def build_rules_and_execution(
                 out.daily.release_forecast = is_his_install(wearer_id)      # owner, 2026-12-06: his rule. D274: the wearer, not whose computer it is
                 out.daily.training_miss_cost = out.daily.release_forecast          # owner, 2026-12-06: "1 clean day" per missed workout
                 out.daily.training_milestones = out.daily.release_forecast         # D251 (owner, 2026-12-20, idea 8): his install
-                if out.daily.release_forecast and TOKEN_WORKOUT_RULE:              # D273 (owner, 2026-12-22): his install, from the relock after his next release
+                if out.daily.release_forecast:                                     # D273 (owner, 2026-12-22): his install, from the relock after his next release
                     from obedience.service import get_training_rows
                     from release_engine.token_workouts import TokenWorkouts
-                    from system.keyholder_lock_source import get_relocked_since
+                    from health_break.service import get_health_break, get_last_health_break_end
+                    from system.keyholder_lock_source import get_new_lock_since, get_relocked_since
                     out.daily.workouts = TokenWorkouts(
                         core, user_id=wearer_id, local=window_cfg.local, sessions=lambda a, b, u=wearer_id: get_training_rows(core, u, a, b),
-                        last_release=lambda e=engine, u=wearer_id: e.last_confirmed_release(u), relocked_since=lambda at: get_relocked_since(core, at))
+                        last_release=lambda e=engine, u=wearer_id: e.last_confirmed_release(u), relocked_since=lambda at: get_relocked_since(core, at),
+                        rearm_at=TOKEN_WORKOUT_REARM, new_lock_since=lambda at: get_new_lock_since(core, at),                                # D318
+                        resting=lambda now, u=wearer_id: get_health_break(core, u, now) is not None, rested_at=lambda u=wearer_id: get_last_health_break_end(core, u))
                 out.notes.append(f"Daily evaluation enabled at local midnight (token pool and clean-day streak; Trust domain {daily_domain!r}).")
                 out.notes.append("Release engine enabled ("
                                  + ("live barrier release" if out.executor is not None else "planning only, nothing is spent")
