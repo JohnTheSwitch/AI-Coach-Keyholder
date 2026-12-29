@@ -40,7 +40,7 @@ _TOPICS = tuple((topic, re.compile(_LEAD + "(?:" + pattern + ")" + _TAIL)) for t
     ("release", rf"how (?:do|can|could|would) i (?:earn|get|win|deserve) (?:{_MY} )?(?:release|releases|token|tokens|release token)"
                 rf"|how (?:do|does) (?:{_MY} )?(?:release|releases|token|tokens|release tokens) work|how (?:is|are) (?:{_MY} )?(?:release|releases|tokens) earned"
                 rf"|what (?:is|are|s|'s) (?:{_MY} )?(?:token|tokens|release token|release tokens)(?: for)?|what do i (?:have to|need to|must) do (?:to (?:earn|get) (?:{_MY} )?(?:release|token)|to be released)"
-                r"|when (?:will|do|can|could|may|am) i (?:be |get |going to be |going to get )?(?:released|unlocked|out|let out|free|freed|a release|my release)"
+                r"|when (?:will|do|can|could|may|am) i (?:be |get |going to be |going to get )?(?:released|unlocked|out|let out|free|freed|(?:a|my|my next|the next|another) release)"
                 # D309 (live, 2026-12-26: "how often will I be released if I'm good?" got only "I keep the schedule to myself")
                 r"|(?:do you have |have you )?(?:any )?(?:idea |ideas |thoughts |plans? )?(?:on |about |of )?how often (?:will |can |do |would |could |may |should )?(?:i|i'll|i'd|you|you'll)(?: be| get| have| let| release| unlock)\b.*"
                 rf"|how many tokens (?:do i have|have i got|have i earned|are there|do i need)|do i have (?:a|any) tokens?"

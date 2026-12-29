@@ -1247,12 +1247,14 @@ def main() -> None:
     _rt = getattr(wiring, "release_task", None)
     if _rt is not None and getattr(wiring, "supervision", None) is not None and hasattr(_rt, "holds"):
         from system.release_status import ReleaseStatus
+        from training_only.service import get_training_only_running as _no_lock_runs
         application_service.release_status = ReleaseStatus(
             user_id=_rt.user_id, holds=_rt.holds, supervision_domains=wiring.supervision.get_active_domains,
             supervision_end=wiring.supervision.get_estimated_end, window_config=window_config_from(config),
             # Owner, 2026-12-06: supervision asks one photo a day when photo check-ins are on (read when asked).
             photo_mode=lambda w=wiring: getattr(w, "check_ins", None) is not None and w.check_ins.photos_on(),
             resting=lambda now, a=application_service: (hb := getattr(a, "health_break", None)) is not None and hb.is_on(now),                  # D292
+            unlocked=lambda now: _no_lock_runs(core, _rt.user_id),                                                                      # D316
             token_day=lambda w=wiring: w.daily.get_expected_release_token_day() if getattr(w, "daily", None) is not None else None,       # D181
             token_day_if_missed=lambda training, w=wiring: (w.daily.get_token_day_if_missed(training=training)
                                                              if getattr(w, "daily", None) is not None else (None, None)),

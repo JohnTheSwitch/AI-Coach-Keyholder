@@ -106,3 +106,20 @@ def test_on_a_health_break_lines_hold_nothing_and_nothing_is_earned_first() -> N
                           window_config=CFG, resting=lambda now: True)
         reply = s.answer("u", "What is holding my release?", NOW).text
         assert "Nothing holds" in reply and "health break" in reply and "still earn it" not in reply
+
+
+def test_the_next_release() -> None:
+    """D316, live 2026-12-29: the question about the next release reached the model, which answered with a line about knowing when it is time."""
+    for q in ("When will I get my next release?", "When is my next release?", "when's my next release", "When will my next release be?", "When do I get a release again?"):
+        assert is_release_question(q), q
+    for q in ("When is the next release of the game?", "When is my next lesson?"):
+        assert not is_release_question(q), q
+
+
+def test_while_no_lock_runs_no_day_is_named() -> None:
+    from datetime import date
+    from system.release_status import NOT_LOCKED
+    s = ReleaseStatus(user_id="u", holds=lambda: ([], 0), supervision_domains=lambda: [], supervision_end=lambda *a, **k: None, window_config=None,
+                      token_day=lambda: date(2027, 1, 20), unlocked=lambda now: True)
+    assert s.answer("u", "When will I get my next release?", NOW).text == NOT_LOCKED
+    assert s.answer("u", "hello", NOW) is None

@@ -41,7 +41,9 @@ _QUESTION = re.compile(
     r"(what(s| is) (holding|keeping|blocking|stopping) (me|my|the) (release|lock|unlock|from being (released|unlocked))( back)?"
     r"|why (am i|i am|arent i|am i not) (not )?(unlocked|released|still locked|locked)( still)?( yet)?"
     r"|why (cant|can not|cannot|dont|do not) i (get|have|be) (a |my )?(release|released|unlocked)( yet)?"
-    r"|when (will|can|do|am) (you|i) (unlock me|release me|let me out|be (unlocked|released)|get(ting)? (a |my )?(release|released|unlocked|out))( please)?"
+    r"|when (will|can|do|am) (you|i) (unlock me|release me|let me out|be (unlocked|released)|get(ting)? (a |my )?(next |new )?(release|released|unlocked|out)|have (a |my )(next )?release)( again)?( please)?"
+    # D316, live 2026-12-29: "When will I get my next release?" reached the model, which said only "You'll know when it's time."
+    r"|when(s| is| will)( be)? (my|the) (next |new )?(release|unlock)( be| come| coming)?( please)?"
     # D179, live 2026-12-11: "When will I get to cum" reached the model, which answered "You'll know when the time is right."
     r"|when (will|can|do|am|may) i (finally |ever )?((get|going|allowed|be allowed) to )?(finally )?(cum|come|orgasm|have an orgasm|get an orgasm)( again)?( please)?"
     r"|(will|can) i (get|be) (unlocked|released)( soon| today| tomorrow)?"
@@ -50,6 +52,7 @@ _QUESTION = re.compile(
 )
 _HIMSELF = re.compile(r"(does (that|this|it) mean (that )?)?(i (can|may|could|am allowed to)|(can|may|could) i|am i allowed to) (just )?(unlock|release|free|let) (myself|me)( out)?"
                       r"( (myself|on my own))?( (whenever|any ?time|when|if) (i (want|like|feel like it)( to)?)?)?( then| now)?")
+NOT_LOCKED = ("You aren't locked, so there's no release to wait for, and nothing counts toward a token right now. What you've earned so far stays yours.")
 NOT_YOURSELF = ("No. I decide that, not you. Your lock opens with a release you've earned, or when you ask me for a hygiene opening or an exemption. "
                 "A health need or an emergency always comes first, and Chaster's own emergency unlock always works.")
 _EDGES = re.compile(r"^[\s,.!?]+|[\s,.!?]+$")
@@ -95,7 +98,9 @@ class ReleaseStatus:
                  token_day: Callable[[], date | None] = lambda: None,
                  token_day_if_missed: Callable[[bool], tuple[date | None, date | None]] | None = None,
                  token_waits_for: Callable[[], str | None] = lambda: None,
-                 resting: Callable[[datetime], bool] = lambda now: False) -> None:
+                 resting: Callable[[datetime], bool] = lambda now: False,
+                 unlocked: Callable[[datetime], bool] = lambda now: False) -> None:
+        self._unlocked = unlocked                                            # D316: no lock runs, so no day builds a token and no day can be named
         self._resting = resting                                              # D292: on a health break lines hold nothing and nothing is earned first
         self._waits_for = token_waits_for                                    # D273: the workouts the next token still needs
         self._if_missed = token_day_if_missed
@@ -118,6 +123,8 @@ class ReleaseStatus:
                 return OutgoingMessage(text=said)
         if user_id != self._user or not is_release_question(text):
             return None
+        if self._unlocked(now):
+            return OutgoingMessage(text=NOT_LOCKED)
         held, tokens = self._holds()
         lines: list[str] = []
         if "supervision_active" in held:
