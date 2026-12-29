@@ -111,7 +111,7 @@ class TestPlugInstead:
         verify(chaster)
         s.paper_tick(NOW + timedelta(minutes=20))
         row = only(db)
-        assert row["status"] == "open" and row["done"] == 6 and row["mode"] == "plug" and row["task_id"] is None
+        assert row["status"] == "open" and row["done"] == 6 and row["mode"] is None and row["task_id"] is None   # D320: free again
 
     def test_one_session_a_day(self, tmp_path) -> None:
         db, chaster, toy = core(tmp_path), FakeChaster(), FakeToy()
@@ -122,9 +122,9 @@ class TestPlugInstead:
             apply_transition(db, write=lambda tx, _s, inc=inc: s.consumers()["penalty_warning.recorded"](tx, event("penalty_warning.recorded", incident=inc)))
         first, second = [r["id"] for r in rows(db, "SELECT id FROM line_assignments ORDER BY created_at, rowid")]
         s.press(user_id=U, row_id=first, action="plug", now=NOW)
-        s.press(user_id=U, row_id=second, action="plug", now=NOW)
         s.paper_tick(NOW)
         s.press(user_id=U, row_id=first, action="plugrun", now=NOW)
+        s.press(user_id=U, row_id=second, action="plug", now=NOW)   # that session has begun: this one is its own
         toy.finish(40 * 60)
         verify(chaster)
         s.paper_tick(NOW + timedelta(minutes=41))                  # paid; the second set waits for tomorrow
@@ -259,3 +259,97 @@ class TestLinesNext:
             conn.commit()
         s.paper_tick(NOW + timedelta(minutes=2))
         assert chaster.assigned[-1].startswith("Plug set:") and rows(db, "SELECT task_id FROM line_assignments WHERE id = ?", first)[0]["task_id"] is None
+
+
+class TestOneSessionForTwoSets:
+    """D320 (owner, 2026-12-29): five lines left over and a set of forty in one session of 90 minutes."""
+
+    def _five_and_forty(self, tmp_path):
+        db, chaster, toy = core(tmp_path), FakeChaster(), FakeToy()
+        s = plug(db, chaster, toy)
+        forty, five = TestLinesNext()._two(s, db)
+        with db.raw_connection() as conn:
+            conn.execute("UPDATE line_assignments SET required = 40 WHERE id = ?", (forty,))
+            conn.execute("UPDATE line_assignments SET required = 50, done = 45, mode = 'plug' WHERE id = ?", (five,))
+            conn.commit()
+        return db, chaster, toy, s, forty, five
+
+    def _row(self, db, row_id):
+        return rows(db, "SELECT * FROM line_assignments WHERE id = ?", row_id)[0]
+
+    def test_joined_run_and_paid_together(self, tmp_path) -> None:
+        db, chaster, toy, s, forty, five = self._five_and_forty(tmp_path)
+        labels = [a.label for a in s.owed_message(U).actions]
+        assert "Set 1: add to the plug" in labels and "Set 2: write it instead" in labels
+        s.paper_tick(NOW)                                         # the oldest plain sheet goes in; then he adds it to the plug
+        reply = text(s.press(user_id=U, row_id=forty, action="plug", now=NOW))
+        assert "90 minutes for both sets" in reply and "The task is in Chaster" in reply
+        assert chaster.assigned[-1].startswith("Plug set: the Deep Diver in for 90 minutes")
+        assert self._row(db, forty)["task_id"] is None and self._row(db, forty)["plug_with"] == five
+        s.paper_tick(NOW)
+        n = len(chaster.assigned)
+        s.press(user_id=U, row_id=five, action="plugrun", now=NOW)
+        assert toy.starts == [(90.0, "alone", "wear")]
+        assert "has started" in text(s.press(user_id=U, row_id=forty, action="swats", now=NOW))
+        toy.finish(90 * 60)
+        verify(chaster)
+        s.paper_tick(NOW + timedelta(minutes=95))
+        assert s.get_open_assignments(U) == [] and len(chaster.assigned) == n
+        assert "45 lines paid. Both sets are done." in rows(db, "SELECT text FROM notifications WHERE dedupe_key LIKE 'lines:plug_paid:%'")[0]["text"]
+
+    def test_added_while_the_small_one_is_in_chaster(self, tmp_path) -> None:
+        db, chaster, toy, s, forty, five = self._five_and_forty(tmp_path)
+        assert s.put_next(five, NOW) is None and "10 minutes" in chaster.assigned[-1]
+        s.press(user_id=U, row_id=forty, action="plug", now=NOW)
+        assert "90 minutes" in chaster.assigned[-1] and self._row(db, five)["plug_target_seconds"] == 5400
+
+    def test_added_after_the_photo_keeps_the_task(self, tmp_path) -> None:
+        db, chaster, toy, s, forty, five = self._five_and_forty(tmp_path)
+        s.put_next(five, NOW)
+        verify(chaster)
+        n, task = len(chaster.assigned), self._row(db, five)["task_id"]
+        s.press(user_id=U, row_id=forty, action="plug", now=NOW)
+        assert len(chaster.assigned) == n and self._row(db, five)["task_id"] == task
+        s.press(user_id=U, row_id=five, action="plugrun", now=NOW)
+        assert toy.starts[-1][0] == 90.0
+
+    def test_stopped_early_pays_the_small_set_first(self, tmp_path) -> None:
+        db, chaster, toy, s, forty, five = self._five_and_forty(tmp_path)
+        s.press(user_id=U, row_id=forty, action="plug", now=NOW)
+        s.press(user_id=U, row_id=five, action="plugrun", now=NOW)
+        toy.finish(30 * 60)
+        verify(chaster)
+        s.paper_tick(NOW + timedelta(minutes=40))
+        left = self._row(db, forty)
+        assert self._row(db, five)["status"] == "done"
+        assert (left["done"], left["mode"], left["plug_with"], left["status"]) == (10, None, None, "open")
+        note = rows(db, "SELECT text, actions_json FROM notifications WHERE dedupe_key LIKE 'lines:plug_paid:%'")[0]
+        assert "15 lines paid. 1 set is done; 30 lines are still owed" in note["text"] and "Swats instead" in note["actions_json"]
+
+    def test_a_rejected_photo_brings_both_back(self, tmp_path) -> None:
+        db, chaster, toy, s, forty, five = self._five_and_forty(tmp_path)
+        s.press(user_id=U, row_id=forty, action="plug", now=NOW)
+        s.press(user_id=U, row_id=five, action="plugrun", now=NOW)
+        toy.finish(90 * 60)
+        verify(chaster, "rejected")
+        s.paper_tick(NOW + timedelta(minutes=95))
+        assert sum(r["required"] - r["done"] for r in s.get_open_assignments(U)) == 45
+        assert all(self._row(db, i)["mode"] is None and self._row(db, i)["plug_with"] is None for i in (forty, five))
+
+    def test_leaving_the_session_either_way(self, tmp_path) -> None:
+        db, chaster, toy, s, forty, five = self._five_and_forty(tmp_path)
+        s.press(user_id=U, row_id=forty, action="plug", now=NOW)
+        s.press(user_id=U, row_id=forty, action="lines", now=NOW)
+        assert "10 minutes" in chaster.assigned[-1] and self._row(db, forty)["plug_with"] is None
+        s.press(user_id=U, row_id=forty, action="plug", now=NOW)
+        assert "Lines it is" in text(s.press(user_id=U, row_id=five, action="lines", now=NOW))
+        lead = self._row(db, forty)
+        assert lead["mode"] == "plug" and lead["plug_with"] is None          # the set added leads now
+
+    def test_a_full_session_takes_no_more(self, tmp_path) -> None:
+        db, chaster, toy, s, forty, five = self._five_and_forty(tmp_path)
+        with db.raw_connection() as conn:
+            conn.execute("UPDATE line_assignments SET done = 0 WHERE id = ?", (five,))
+            conn.commit()
+        s.press(user_id=U, row_id=forty, action="plug", now=NOW)
+        assert self._row(db, forty)["mode"] == "plug" and self._row(db, forty)["plug_with"] is None

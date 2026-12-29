@@ -145,7 +145,7 @@ def _where(row: dict) -> str:
     if row.get("mode") == "swats":
         return " (as swats)"
     if row.get("mode") == "plug":
-        return " (with the plug)"
+        return " (with the plug, same session)" if row.get("plug_with") else " (with the plug)"
     if row.get("mode") == "request":
         return " (as a written request)"
     if row.get("task_id"):
@@ -288,6 +288,7 @@ class LineService:
             return
         tx.execute("UPDATE line_assignments SET status = 'done', withdrawn_at = ?, completed_at = ? WHERE id = ? AND status = 'open'",
                    (_iso(event.occurred_at), _iso(event.occurred_at), row["id"]))
+        self._leave_session(tx, row["id"])
         write_event(tx, DomainEvent(event_type="lines.withdrawn", source_module="lines", occurred_at=event.occurred_at,
                                     payload={"line_assignment_id": row["id"], "incident_id": incident_id}))
         enqueue_in_transaction(tx, user_id=self.user_id, kind="lines", dedupe_key=f"lines:withdrawn:{row['id']}", now=event.occurred_at,
@@ -490,7 +491,11 @@ class LineService:
             return "Swats need a Chaster task, and Chaster tasks aren't available right now. The lines stand."
         if action == "plug" and (self.paper is None or self.toy is None):
             return "Plug instead needs a Chaster task and the bot running your Deep Diver, and one of them isn't available right now. The lines stand."
-        if row["mode"] == "plug" and row["plug_seconds"] is not None and not row["plug_finished_at"]:
+        with self._core.transaction() as tx:
+            lead = tx.fetch_one("SELECT * FROM line_assignments WHERE id = ?", (row["plug_with"],)) if row["plug_with"] else None
+            joins = self._session_with_room(tx, row_id) if action == "plug" else None
+        session = lead or row                                 # D320: a set added to another's session starts and ends with it
+        if session["mode"] == "plug" and session["plug_seconds"] is not None and not session["plug_finished_at"]:
             return "Your plug session for these has started. Finish it first."
         if row["task_id"] and self.paper is not None:
             try:
@@ -502,9 +507,10 @@ class LineService:
 
         def write(tx: Transaction, _s: object) -> bool:
             done = tx.execute("UPDATE line_assignments SET mode = ?, mode_chosen_at = ?, task_id = NULL, review_status = NULL, "
-                              "plug_target_seconds = NULL, plug_seconds = NULL, plug_finished_at = NULL "
-                              "WHERE id = ? AND status = 'open'", (mode, _iso(now), row_id)).rowcount
+                              "plug_target_seconds = NULL, plug_seconds = NULL, plug_finished_at = NULL, plug_with = ? "
+                              "WHERE id = ? AND status = 'open'", (mode, _iso(now), joins, row_id)).rowcount
             if done:
+                self._leave_session(tx, row_id)
                 write_event(tx, DomainEvent(event_type="lines.mode_chosen", source_module="lines", occurred_at=now,
                                             payload={"line_assignment_id": row_id, "mode": action}))
             return bool(done)
@@ -513,6 +519,10 @@ class LineService:
             return "That choice isn't open for these."
         decision("lines", "He chose how to pay his lines.", line_assignment_id=row_id, mode=action)
         left = row["required"] - row["done"]
+        if lead is not None:
+            self._refresh_session(lead["id"], now)
+        if joins is not None:
+            return self._joined_text(joins, now)
         if action == "swats":
             return (f"Swats instead: {swats_for(left)} light swats with your hand, each counted aloud with \"Thank you\". Red skin, never bruises; "
                     "stop if anything feels wrong. A Chaster task will ask for a photo of the skin only; you have 2 hours once it's there.")
@@ -539,6 +549,61 @@ class LineService:
                     "come, that's a caged orgasm like any other.")
         return f"Lines it is: \"{row['sentence']}\" {left} times."
 
+    # D320 (owner, 2026-12-29: "Yes, build it"): sets paid in ONE plug session. The lead set holds the Chaster task and the session's clock; the
+    # sets added to it point at it (`plug_with`) and hold neither. Joined only before the session began, while the lead's lines leave room.
+
+    def _session_rows(self, tx: Transaction, lead_id: str) -> list[dict]:
+        """The open sets one session pays, the smallest first (so stopping early still finishes a set)."""
+        return [dict(r) for r in tx.fetch_all("SELECT * FROM line_assignments WHERE user_id = ? AND status = 'open' AND mode = 'plug' AND "
+                                              "(id = ? OR plug_with = ?) ORDER BY required - done, created_at, rowid", (self.user_id, lead_id, lead_id))]
+
+    def _session_lines(self, tx: Transaction, lead_id: str) -> int:
+        return sum(int(r["required"]) - int(r["done"]) for r in self._session_rows(tx, lead_id))
+
+    def _session_with_room(self, tx: Transaction, row_id: str) -> str | None:
+        """The waiting plug set whose session has not begun and is not full yet, or None."""
+        for r in tx.fetch_all("SELECT id FROM line_assignments WHERE user_id = ? AND status = 'open' AND mode = 'plug' AND plug_with IS NULL "
+                              "AND plug_seconds IS NULL AND id != ? ORDER BY task_id IS NULL, created_at, rowid", (self.user_id, row_id)):
+            lines = self._session_lines(tx, r["id"])
+            if lines * PLUG_SECONDS_PER_LINE // 60 < plug_minutes_for(10_000):
+                return r["id"]
+        return None
+
+    def _leave_session(self, tx: Transaction, lead_id: str) -> None:
+        """The lead set is paid another way or gone: the first set added to it leads now."""
+        added = [r["id"] for r in tx.fetch_all("SELECT id FROM line_assignments WHERE plug_with = ? AND status = 'open' ORDER BY created_at, rowid", (lead_id,))]
+        for i, row_id in enumerate(added):
+            tx.execute("UPDATE line_assignments SET plug_with = ? WHERE id = ?", (added[0] if i else None, row_id))
+
+    def _refresh_session(self, lead_id: str, now: datetime) -> bool:
+        """A waiting session gained or lost a set: its Chaster task names the new minutes. A photo already in keeps its task. True: in Chaster."""
+        with self._core.transaction() as tx:
+            lead = tx.fetch_one("SELECT * FROM line_assignments WHERE id = ? AND status = 'open' AND mode = 'plug'", (lead_id,))
+            minutes = plug_minutes_for(self._session_lines(tx, lead_id)) if lead is not None else 0
+        if lead is None or lead["plug_seconds"] is not None:
+            return False
+        if lead["task_id"] and not self.yield_sheet(lead["lock_id"], lead["task_id"], now):
+            apply_transition(self._core, write=lambda tx, _s: tx.execute(
+                "UPDATE line_assignments SET plug_target_seconds = ? WHERE id = ? AND plug_seconds IS NULL", (minutes * 60, lead_id)))
+            return True
+        try:
+            return self.put_next(lead_id, now) is None
+        except Exception:
+            logger.exception("The plug session could not be put on Chaster now; the next pass tries again.")
+            return False
+
+    def _joined_text(self, lead_id: str, now: datetime) -> str:
+        in_chaster = self._refresh_session(lead_id, now)
+        with self._core.transaction() as tx:
+            lines, sets = self._session_lines(tx, lead_id), len(self._session_rows(tx, lead_id))
+        minutes = plug_minutes_for(lines)
+        paid = minutes * 60 // PLUG_SECONDS_PER_LINE
+        more = f" That pays {paid} of the {lines}; the rest stay owed." if paid < lines else ""
+        where = ("The task is in Chaster: lube, put it in, send the photo of the plug base there, then press \"It's in: run it\"." if in_chaster
+                 else "The Chaster task comes as soon as it can: one plug session a day.")
+        return (f"Added to your plug session: {minutes} minutes for {'both' if sets == 2 else f'all {sets}'} sets, one photo.{more} {where} Stop whenever "
+                "you need: you're paid for the time it ran, the smallest set first. Pain or a health need: Stop, nothing counts against you.")
+
     def _plug_ahead_of_sheet(self, now: datetime) -> None:
         if self.toy is None:
             return
@@ -546,7 +611,7 @@ class LineService:
             if self._plug_day_taken(tx, now):
                 return
             plug = tx.fetch_one("SELECT id FROM line_assignments WHERE user_id = ? AND status = 'open' AND mode = 'plug' AND task_id IS NULL "
-                                "ORDER BY created_at, rowid LIMIT 1", (self.user_id,))
+                                "AND plug_with IS NULL ORDER BY created_at, rowid LIMIT 1", (self.user_id,))
             held = tx.fetch_all("SELECT mode, review_status FROM line_assignments WHERE user_id = ? AND status = 'open' AND task_id IS NOT NULL",
                                 (self.user_id,))
         if plug is None or any(h["mode"] is not None for h in held if h["review_status"] is None):
@@ -576,14 +641,17 @@ class LineService:
         with self._core.transaction() as tx:
             rows = [dict(r) for r in tx.fetch_all("SELECT * FROM line_assignments WHERE user_id = ? AND status = 'open' AND COALESCE(rule_group_id, '') != ? "
                                                   "ORDER BY created_at, rowid", (user_id, RELEASE_GROUP))]
+            room = {r["id"]: self._session_with_room(tx, r["id"]) for r in rows}
         actions = []
         for i, r in enumerate(rows[:6], start=1):
-            if self.paper is not None and not r["task_id"] and r["mode"] != "request":
+            if self.paper is not None and not r["task_id"] and r["mode"] != "request" and not r["plug_with"]:
                 actions.append(ActionSpec(action_id=f"lines:next:{r['id']}", label=f"Set {i}: into Chaster now"))
             if self.toy is not None and self.paper is not None and r["mode"] != "plug":
-                actions.append(ActionSpec(action_id=f"lines:plug:{r['id']}", label=f"Set {i}: plug instead"))
+                actions.append(ActionSpec(action_id=f"lines:plug:{r['id']}", label=f"Set {i}: " + ("add to the plug" if room[r["id"]] else "plug instead")))
             if self.paper is not None and r["mode"] != "swats":
                 actions.append(ActionSpec(action_id=f"lines:swats:{r['id']}", label=f"Set {i}: swats instead"))
+            if self.paper is not None and r["mode"] in ("plug", "swats"):      # D320: a choice is never a trap
+                actions.append(ActionSpec(action_id=f"lines:lines:{r['id']}", label=f"Set {i}: write it instead"))
         if rows and actions:
             text = "\n".join(f"{i}. {line[2:]}" if line.startswith("- ") else line
                              for i, line in zip([0] + list(range(1, len(rows) + 1)), text.split("\n")))
@@ -644,6 +712,7 @@ class LineService:
         with self._core.transaction() as tx:
             row = tx.fetch_one("SELECT * FROM line_assignments WHERE id = ? AND user_id = ?", (row_id, self.user_id))
             day_taken = row is not None and self._plug_day_taken(tx, now, other_than=row_id)
+            lines = self._session_lines(tx, row_id)
         if row is None or row["status"] != "open" or row["mode"] != "plug":
             return "There's no plug set waiting for this."
         if action == "plugstop":
@@ -665,7 +734,8 @@ class LineService:
             return "This plug session is over. Its photo decides the rest."
         if row["plug_day"] != self._local_day(now) and day_taken:     # a Try again of today's own session is fine
             return "One plug session a day, and you've had today's. Tomorrow."
-        left_s = max(0.0, float(row["plug_target_seconds"]) - float(row["plug_seconds"] or 0.0))
+        target = float(row["plug_target_seconds"]) if row["plug_seconds"] is not None else plug_minutes_for(lines) * 60.0   # D320: as the sets stand
+        left_s = max(0.0, target - float(row["plug_seconds"] or 0.0))
         minutes = max(1.0, left_s / 60)
         toy, played_before = self.toy, float(row["plug_seconds"] or 0.0)
 
@@ -683,7 +753,8 @@ class LineService:
             reached.append(True)
 
             def write(tx: Transaction, _s: object) -> None:
-                tx.execute("UPDATE line_assignments SET plug_day = ?, plug_seconds = COALESCE(plug_seconds, 0) WHERE id = ?", (self._local_day(now), row_id))
+                tx.execute("UPDATE line_assignments SET plug_day = ?, plug_seconds = COALESCE(plug_seconds, 0), plug_target_seconds = ? WHERE id = ?",
+                           (self._local_day(now), round(target), row_id))
                 enqueue_in_transaction(tx, user_id=self.user_id, kind="lines", dedupe_key=f"lines:plug_started:{row_id}:{_iso(now)}", now=now,
                                        immediate=True, actions=self._plug_buttons(row_id),
                                        text=("Connected to your Deep Diver: you should have felt a short buzz. If you didn't, press Stop and "
@@ -735,22 +806,35 @@ class LineService:
         decision("lines", "A plug session ended." if finished else "A plug session could not reach the toy.")
 
     def _pay_plug(self, tx: Transaction, row: dict, now: datetime) -> None:
-        """Verified photo and a finished session: the lines the toy's time paid come off (2 minutes a line)."""
-        paid = min(int(row["required"]) - int(row["done"]), int(float(row["plug_seconds"] or 0) + PLUG_TOLERANCE_SECONDS) // PLUG_SECONDS_PER_LINE)
-        complete = int(row["done"]) + paid >= int(row["required"])
-        tx.execute("UPDATE line_assignments SET done = done + ?, status = ?, completed_at = ?, progress_at = ?, task_id = NULL, "
-                   "plug_target_seconds = NULL, plug_seconds = NULL, plug_finished_at = NULL, review_status = ? WHERE id = ? AND status = 'open'",
-                   (paid, "done" if complete else "open", _iso(now) if complete else None, _iso(now), "verified" if complete else None, row["id"]))
-        left = int(row["required"]) - int(row["done"]) - paid
-        if complete:
-            write_event(tx, DomainEvent(event_type="lines.completed", source_module="lines", occurred_at=now,
-                                        payload={"line_assignment_id": row["id"], "mode": "plug", "verified": True}))
-            text = f"Plug set verified: {paid} lines paid. That set is done."
+        """Verified photo and a finished session: the lines the toy's time paid come off (2 minutes a line), the smallest set first. D320: what is
+        left is plain lines again, his to pay as he likes (owner, 2026-12-29: five left over sat locked to the plug)."""
+        pool = int(float(row["plug_seconds"] or 0) + PLUG_TOLERANCE_SECONDS) // PLUG_SECONDS_PER_LINE
+        total, finished, open_left, buttons = 0, 0, 0, ()
+        for r in self._session_rows(tx, row["id"]):
+            owed = int(r["required"]) - int(r["done"])
+            paid = min(owed, pool)
+            pool, total, complete = pool - paid, total + paid, paid >= owed
+            tx.execute("UPDATE line_assignments SET done = done + ?, status = ?, completed_at = ?, progress_at = CASE WHEN ? > 0 THEN ? ELSE progress_at END, "
+                       "mode = CASE WHEN ? THEN mode ELSE NULL END, task_id = NULL, plug_with = NULL, "
+                       "plug_target_seconds = NULL, plug_seconds = NULL, plug_finished_at = NULL, review_status = ? WHERE id = ? AND status = 'open'",
+                       (paid, "done" if complete else "open", _iso(now) if complete else None, paid, _iso(now), 1 if complete else 0,
+                        "verified" if complete else None, r["id"]))
+            if complete:
+                finished += 1
+                write_event(tx, DomainEvent(event_type="lines.completed", source_module="lines", occurred_at=now,
+                                            payload={"line_assignment_id": r["id"], "mode": "plug", "verified": True}))
+            else:
+                open_left += owed - paid
+                buttons = buttons or self._choice_buttons(r["id"])
+            decision("lines", "A plug set was paid.", line_assignment_id=r["id"], lines=paid, complete=complete)
+        text = f"Plug set verified: {total} lines paid."
+        if open_left:
+            done_too = f" {finished} set{'s are' if finished > 1 else ' is'} done;" if finished else ""
+            text += f"{done_too} {open_left} lines are still owed. Write them, or choose something else for them."
         else:
-            text = f"Plug set verified: {paid} lines paid, {left} still owed. Another plug session can come tomorrow."
+            text += " That set is done." if finished == 1 else f" {'Both' if finished == 2 else f'All {finished}'} sets are done."
         enqueue_in_transaction(tx, user_id=self.user_id, kind="lines", dedupe_key=f"lines:plug_paid:{row['id']}:{_iso(now)}", now=now,
-                               immediate=True, text=text)
-        decision("lines", "A plug set was paid.", line_assignment_id=row["id"], lines=paid, complete=complete)
+                               immediate=True, text=text, actions=buttons)
 
     def _plug_back_to_lines(self, row: dict, now: datetime, why: str) -> None:
         """D238: a plug set not done or not accepted: the lines come back unchanged (minus nothing), no new incident."""
@@ -767,14 +851,18 @@ class LineService:
             logger.exception("The plug task could not be taken back in Chaster.")
 
         def write(tx: Transaction, _s: object) -> None:
-            if tx.execute("UPDATE line_assignments SET mode = NULL, task_id = NULL, review_status = NULL, plug_target_seconds = NULL, "
-                          "plug_seconds = NULL, plug_finished_at = NULL WHERE id = ? AND status = 'open'", (row["id"],)).rowcount:
+            sets = self._session_rows(tx, row["id"])
+            for r in sets:
+                tx.execute("UPDATE line_assignments SET mode = NULL, task_id = NULL, review_status = NULL, plug_target_seconds = NULL, "
+                           "plug_seconds = NULL, plug_finished_at = NULL, plug_with = NULL WHERE id = ? AND status = 'open'", (r["id"],))
                 write_event(tx, DomainEvent(event_type="lines.mode_chosen", source_module="lines", occurred_at=now,
-                                            payload={"line_assignment_id": row["id"], "mode": "lines", "why": why}))
+                                            payload={"line_assignment_id": r["id"], "mode": "lines", "why": why}))
+            if sets:
+                back = (f"\"{row['sentence']}\" {row['required'] - row['done']} times." if len(sets) == 1 else
+                        f"{sum(r['required'] - r['done'] for r in sets)} in {len(sets)} sets.")
                 enqueue_in_transaction(tx, user_id=self.user_id, kind="lines", dedupe_key=f"lines:plug_back:{row['id']}:{row['task_id']}", now=now,
                                        immediate=True, actions=self._choice_buttons(row["id"]),
-                                       text=f"Your plug set was {why}, so the lines are back: \"{row['sentence']}\" "
-                                            f"{row['required'] - row['done']} times.")
+                                       text=f"Your plug set was {why}, so the lines are back: {back}")
 
         apply_transition(self._core, write=write)
         decision("lines", "Plug set not accepted: back to lines.", line_assignment_id=row["id"], why=why)
@@ -897,7 +985,8 @@ class LineService:
                                                   (self.user_id,))]
         if not rows:
             return
-        rows = [r for r in rows if r.get("mode") != "request"]      # B2: a written request never goes on Chaster
+        # B2: a written request never goes on Chaster. D320: nor does a set added to another's plug session.
+        rows = [r for r in rows if r.get("mode") != "request" and not r.get("plug_with")]
         if not rows:
             return
         # Owner, 2026-11-30 ("give me those two lines tasks into chaster so I can complete them"): a sheet whose photo is in (under the
@@ -915,7 +1004,7 @@ class LineService:
                 return
             with self._core.transaction() as tx:
                 rows = [dict(r) for r in tx.fetch_all("SELECT * FROM line_assignments WHERE user_id = ? AND status = 'open' AND task_id IS NULL "
-                                                      "AND COALESCE(mode, '') != 'request' ORDER BY created_at, rowid", (self.user_id,))]
+                                                      "AND COALESCE(mode, '') != 'request' AND plug_with IS NULL ORDER BY created_at, rowid", (self.user_id,))]
             if not rows:
                 return
         # D238: a plug set waits for tomorrow once today's plug session ran, or while the bot can't run the toy; the rest go in order.
@@ -949,6 +1038,8 @@ class LineService:
             return "that set is already in Chaster"
         if row["mode"] == "request":
             return "that set is paid by a written request"
+        if row["plug_with"]:
+            return self.put_next(row["plug_with"], now)          # D320: its session's task
         if row["mode"] == "plug":                     # D245 (live, 2026-12-19): a plug set can go first too, once a day, with the toy wired
             with self._core.transaction() as tx:
                 taken = self._plug_day_taken(tx, now)
@@ -971,7 +1062,8 @@ class LineService:
     def _put_on_chaster(self, row: dict, lock_id: str, now: datetime) -> None:
         port = self.paper
         left = row["required"] - row["done"]
-        plug_minutes = plug_minutes_for(left)
+        with self._core.transaction() as tx:
+            plug_minutes = plug_minutes_for(self._session_lines(tx, row["id"]) or left)
         if row.get("mode") == "swats":
             text = f"{swats_for(left)} light hand swats, counted aloud. Photo of the skin only."
         elif row.get("mode") == "plug":
@@ -982,7 +1074,7 @@ class LineService:
 
         def write(tx: Transaction, _s: object) -> None:
             tx.execute("UPDATE line_assignments SET lock_id = ?, task_id = ?, task_assigned_at = ?, review_status = NULL, "
-                       "plug_target_seconds = CASE WHEN mode = 'plug' THEN COALESCE(plug_target_seconds, ?) ELSE plug_target_seconds END "
+                       "plug_target_seconds = CASE WHEN mode = 'plug' THEN CASE WHEN plug_seconds IS NULL THEN ? ELSE plug_target_seconds END ELSE plug_target_seconds END "
                        "WHERE id = ? AND status = 'open'", (lock_id, task_id, _iso(now), plug_minutes * 60, row["id"]))
             if row.get("mode") == "plug":
                 enqueue_in_transaction(tx, user_id=self.user_id, kind="lines", dedupe_key=f"lines:sheet:{row['id']}:{task_id}", now=now,
