@@ -71,10 +71,14 @@ _FOR_THE_DAY = r"(?: for(?: the day| today| tonight| this evening| this morning)
 _DONE_TAIL_DAY = r"(?: for (?:the day|tonight|this evening|this morning))?"                 # D201: "I have finished my exercise task for the day"
 
 
+# D314 (live, 2026-12-28): "All done and cleaned up" was answered with "is it done?".
+_AND_TIDY = r"(?: and (?:all |everything(?:'s| is)? |i'm )?(?:cleaned up|clean|tidied up|dressed|put away|washed up))*"
+
+
 def _done_pattern(task: str) -> re.Pattern:
-    return re.compile(rf"(?:all |it's |it is |i'm |i am |that's |that is )?(?:all )?{_DONE_WORD}(?: with (?:it|{task}){_FOR_THE_DAY})?(?: (?:it|{task}))?"
+    return re.compile(rf"(?:(?:all |it's |it is |i'm |i am |that's |that is )?(?:all )?{_DONE_WORD}(?: with (?:it|{task}){_FOR_THE_DAY})?(?: (?:it|{task}))?"
                       rf"|{task}{_FOR_THE_DAY}(?: is|'s| has been| was| are| have been| were)? (?:now |all )?{_DONE_WORD}"
-                      rf"|i(?:'ve| have)? (?:just |now |already )*(?:did|done|finished|completed) (?:it|everything|{task}|(?:just |exactly )?(?:what|as) you (?:asked|told me|ordered|said|wanted)(?: me)?(?: to(?: do)?)?)" + _DONE_TAIL + _DONE_TAIL_DAY)
+                      rf"|i(?:'ve| have)? (?:just |now |already )*(?:did|done|finished|completed) (?:it|everything|{task}|(?:just |exactly )?(?:what|as) you (?:asked|told me|ordered|said|wanted)(?: me)?(?: to(?: do)?)?)" + _DONE_TAIL + _DONE_TAIL_DAY + ")" + _AND_TIDY)
 
 
 _DONE = _done_pattern(_TASK_WORD)          # (D201: the day may close it too, see _done_pattern)

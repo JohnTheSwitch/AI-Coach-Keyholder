@@ -150,3 +150,27 @@ def test_a_release_can_be_refunded_once(o) -> None:
     assert refund_release(o.core, release_id=release, reason="they were out", now=o.now) and o.engine.get_balance(U) == 1
     assert refund_release(o.core, release_id=release, reason="again", now=o.now) is None
     assert refund_release(o.core, release_id="unknown", reason="x", now=o.now) is None
+
+
+def test_time_the_bot_was_off_does_not_run_an_offer_out(o) -> None:
+    """D314 (live, 2026-12-29)."""
+    from infractions.signals import InfractionSignals
+    target, _ = o.go_to_due()
+    o.sent()
+    signals = InfractionSignals.__new__(InfractionSignals)
+    signals._core = o.core
+    down, back = target + timedelta(hours=3), target + timedelta(hours=12, minutes=30)
+    assert signals.extend_for_downtime(down_since=down, back_at=back) == 1
+    assert "release_offer_waits" in o.cycle(back).notes and "release_offer_waits" in o.cycle(back + timedelta(minutes=1)).notes
+    end = target + START_WITHIN + (back - down)
+    told = [n for n in o.notes() if ":offer_longer:" in n["dedupe_key"]]
+    assert len(told) == 1 and CFG.local(end).strftime("%H:%M on %A") in told[0]["text"] and "release:start:" in told[0]["actions_json"]
+    assert o.start(back + timedelta(hours=2)) == OPENING
+
+
+def test_an_offer_that_ended_before_the_bot_went_off_is_not_moved(o) -> None:
+    from infractions.signals import InfractionSignals
+    target, _ = o.go_to_due()
+    signals = InfractionSignals.__new__(InfractionSignals)
+    signals._core = o.core
+    assert signals.extend_for_downtime(down_since=target + timedelta(hours=13), back_at=target + timedelta(hours=20)) == 0

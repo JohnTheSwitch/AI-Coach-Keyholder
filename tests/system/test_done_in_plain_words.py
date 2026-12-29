@@ -41,3 +41,11 @@ def test_a_yes_or_no_question_has_no_numbers_and_takes_any_yes_or_no(tmp_path) -
     alone = (ActionSpec(action_id="obedience:alone:r1", label="I'm alone"), ActionSpec(action_id="obedience:company:r1", label="Not alone"))
     typed.offer("u", "Are you alone right now?", alone, NOW)
     assert typed.match("u", "yes", NOW) == "obedience:alone:r1"
+
+
+def test_done_and_tidied_up_is_done() -> None:
+    """D314 (live, 2026-12-28)."""
+    for text in ("All done and cleaned up now sir", "Done and dressed", "I finished my task and everything's put away"):
+        assert says_done(text) and says_done(text, workout=True)
+    for text in ("All cleaned up", "Done and tired", "I'm cleaned up and ready"):
+        assert not says_done(text)

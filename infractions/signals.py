@@ -767,6 +767,9 @@ class InfractionSignals:
                                "WHERE status = 'waiting' AND review_after > ?", (f"+{seconds} seconds", _iso(down_since))).rowcount
             moved += tx.execute("UPDATE infraction_signals SET confirm_after = strftime('%Y-%m-%dT%H:%M:%fZ', confirm_after, ?) "
                                 "WHERE status = 'decided' AND confirm_after > ?", (f"+{seconds} seconds", _iso(down_since))).rowcount
+            # D314 (live, 2026-12-29): a release offered for 12 hours ran out while the bot was off for nine of them.
+            moved += tx.execute("UPDATE release_offers SET ends_at = strftime('%Y-%m-%dT%H:%M:%fZ', ends_at, ?) "
+                                "WHERE closed_at IS NULL AND started_at IS NULL AND ends_at > ?", (f"+{seconds} seconds", _iso(down_since))).rowcount
             return moved
 
         return apply_transition(self._core, write=write)

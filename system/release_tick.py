@@ -295,6 +295,7 @@ class ReleaseEnginePeriodicTask:
         """D279: an open offer waits, runs out (nothing spent, drawn again), or was started and opens now."""
         if offer["started_at"] is None:
             if now < parse_iso(offer["ends_at"]):
+                self.offers.say_longer(now)
                 report.add("release_offer_waits")
             elif self._engine.draw_again(user_id=self._user, now=now):
                 self.offers.close("ran_out", now, tell=RAN_OUT)

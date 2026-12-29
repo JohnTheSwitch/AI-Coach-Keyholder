@@ -31,6 +31,7 @@ MAX_PROGRESS_QUERY_CHARACTERS = 80
 _TOKEN_SPLIT = re.compile(r"[^a-z0-9]+")
 _PROGRESS_WORDS = frozenset({"progress", "pokrok", "pokroky", "pokroku", "statistics", "stats", "statistiky", "statistika", "souhrn",
                              "summary", "prehled"})
+_ASKED = frozenset({"how", "hows", "what", "whats", "show", "give", "tell", "see", "send", "check", "want", "can", "could", "ukaz", "zobraz", "jak", "jaky", "jaka", "jake"})
 _SELF_WORDS = frozenset({"my", "me", "i", "im", "muj", "moje", "moji", "mi", "mne", "jsem", "show", "ukaz", "zobraz"})
 
 
@@ -51,7 +52,10 @@ def is_progress_query(message: str) -> bool:
     token_set = set(tokens)
     pairs = list(zip(tokens, tokens[1:]))
     if token_set & _PROGRESS_WORDS and token_set & _SELF_WORDS:
-        return True
+        # D314 (live, 2026-12-29): "Yeah, making some progress on my list, I feel ok about it" is news, not a request for the numbers.
+        if token_set & {"making", "made"} and tokens[0] not in ("am", "have", "how"):
+            return False
+        return len(tokens) <= 5 or message.rstrip().endswith("?") or bool(token_set & _ASKED)
     if ("how", "am") in pairs and ("i", "doing") in pairs:
         return True                                                     # how am I doing
     if ("jak", "mi") in pairs and ({"jde", "dari"} & token_set):

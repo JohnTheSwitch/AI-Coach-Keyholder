@@ -39,13 +39,15 @@ class TestProgressMatcher:
     @pytest.mark.parametrize("message", [
         "Show my progress", "show my progress please", "my progress?", "How am I doing?", "how am i doing",
         "Jak mi to jde?", "Jak se mi daří?", "Můj pokrok", "ukaž můj přehled", "show me my stats",
+        "Can you please show me what my progress is like", "Am I making progress?",
     ])
     def test_matched(self, message) -> None:
         assert is_progress_query(message) is True
 
     @pytest.mark.parametrize("message", [
         "How are you doing?", "progress is slow at work today, any tips on focus?", "Jak se máš?", "help", "", "   ",
-        "the progress bar is stuck", "x" * 200, None, 5,
+        "Yes, making some progress on my reading list, I feel good about it", "I made progress with my garden",
+        "my summary of the book is nearly finished today", "the progress bar is stuck", "x" * 200, None, 5,
     ])
     def test_not_matched(self, message) -> None:
         assert is_progress_query(message) is False

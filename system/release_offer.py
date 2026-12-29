@@ -32,8 +32,11 @@ _LATE = timedelta(minutes=5)                  # as messaging/late.py: words sent
 _START = re.compile(r"(?:(?:ok|okay|yes|please|hi|hey|sir|mistress|now)[\s,.!]+)*(?:(?:can|could|may) (?:i|you)(?: please)? |i(?:'d| would)? (?:want|like) to |i'm ready to |let's )?"
                     r"(?:please )?(?:start|begin|open|use|take|cash in) (?:my|the) release(?: right)?(?: now)?(?:[\s,]+(?:please|sir|mistress))*", re.IGNORECASE)
 
+_LONGER = timedelta(hours=2)                 # a shorter move of the end isn't worth a message
+
 OPENING = "Starting your release now. Your lock opens in a minute or two."
 RAN_OUT = "You didn't start your release, and that's fine: your token is still yours. I'll offer it again."
+LONGER = "Your release still waits for you, and there is more time: start it when it suits you, until **{until}**."
 HELD = "Your release is on hold for now, so it can't start yet. Your token is still yours. Ask me what holds your release to see why."
 NOT_NOW = "Your lock is open already, or it opened only a short while ago, so your release can't start yet. It's still waiting for you; try again a little later."
 STUCK = "I couldn't open your lock for your release. Your token is still yours. Start it again when you're ready."
@@ -106,11 +109,27 @@ class ReleaseOffers:
                 return False
             tx.execute("UPDATE release_offers SET closed_at = ?, outcome = ? WHERE id = ?", (_iso(now), outcome, row["id"]))
             unseen = withdraw_in_transaction(tx, f"release:offer:{row['id']}")
+            withdraw_in_transaction(tx, f"release:offer_longer:{row['id']}")
             if tell is not None and not unseen:
                 enqueue_in_transaction(tx, user_id=self.user_id, kind="release", dedupe_key=f"release:offer_{outcome}:{row['id']}", now=now, text=tell)
             return True
 
         return bool(apply_transition(self._core, write=write))
+
+    def say_longer(self, now: datetime) -> None:
+        """D314: the end moved because the bot was off (infractions/signals.extend_for_downtime); the wearer is told the new one, once."""
+        def write(tx: Transaction, _s: object) -> None:
+            row = self._current(tx)
+            if row is None or parse_iso(row["ends_at"]) - parse_iso(row["offered_at"]) < START_WITHIN + _LONGER:
+                return
+            key = f"release:offer_longer:{row['id']}"
+            if tx.fetch_one("SELECT 1 FROM notifications WHERE dedupe_key = ?", (key,)) is not None:
+                return
+            end = self._local(parse_iso(row["ends_at"]))
+            enqueue_in_transaction(tx, user_id=self.user_id, kind="release", dedupe_key=key, now=now, text=LONGER.format(until=end.strftime("%H:%M on %A")),
+                                   actions=(ActionSpec(action_id=f"release:start:{row['id']}", label="Start my release", style="success"),))
+
+        apply_transition(self._core, write=write)
 
     def take_back_start(self, now: datetime) -> None:
         """A start that could not be carried out: the offer waits again, with at least an hour left, and they are told."""
