@@ -23,7 +23,7 @@ from infrastructure.database import Transaction, apply_transition
 from infrastructure.decision_log import release_decision
 from infrastructure.time_format import iso as _iso
 
-__all__ = ["ConditioningPreferences", "ProgressiveConditioning", "IncrementOutcome", "FACTOR_START", "FACTOR_STEP", "FACTOR_CAP", "BASE_THRESHOLD"]
+__all__ = ["ConditioningPreferences", "ProgressiveConditioning", "IncrementOutcome", "FACTOR_START", "FACTOR_STEP", "FACTOR_CAP", "BASE_THRESHOLD", "reset_and_stop"]
 
 
 class ConditioningPreferences:
@@ -77,6 +77,22 @@ _LOGGED = {
     IncrementOutcome.OWNER_OFF: "Progressive Conditioning: the owner switch was off, so this release did not count.",
     IncrementOutcome.WEARER_OFF: "Progressive Conditioning: the wearer has `conditioning off`, so this release did not count.",
 }
+
+
+def reset_and_stop(core: CoreDatabase, *, user_id: str, reason: str, now: datetime) -> None:
+    """D319 (owner, 2026-12-29: "reset the training and stop it"): the factor goes back to FACTOR_START and no release raises it until the wearer
+    switches conditioning on again."""
+    if not (reason or "").strip():
+        raise ValueError("a reason is required")
+
+    def write(tx: Transaction, _s: object) -> None:
+        tx.execute("INSERT INTO training_state (user_id, factor, updated_at) VALUES (?, ?, ?) "
+                   "ON CONFLICT(user_id) DO UPDATE SET factor = excluded.factor, updated_at = excluded.updated_at", (user_id, str(FACTOR_START), _iso(now)))
+        tx.execute("INSERT INTO conditioning_preferences (user_id, enabled, updated_at) VALUES (?, 0, ?) "
+                   "ON CONFLICT(user_id) DO UPDATE SET enabled = 0, updated_at = excluded.updated_at", (user_id, _iso(now)))
+
+    apply_transition(core, write=write)
+    release_decision("Progressive Conditioning was set back to its start and switched off.", reason=reason)
 
 
 class ProgressiveConditioning:

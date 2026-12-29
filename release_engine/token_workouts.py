@@ -32,7 +32,7 @@ from infrastructure.time_format import iso, parse_iso
 from notifications.queue import enqueue_in_transaction
 
 __all__ = ["TokenWorkouts", "DayWorkouts", "CLEAN_FACTOR", "WORKOUT_POINTS", "WEEK_POINTS", "MAX_PAID", "HEALTH_DAYS", "LONGEST_WAIT",
-           "drop_day_in_transaction", "paid_on_in_transaction"]
+           "drop_day_in_transaction", "paid_on_in_transaction", "credit_by_claude"]
 
 CLEAN_FACTOR = Decimal("0.5")
 WORKOUT_POINTS = {"upper": Decimal("0.50"), "legs": Decimal("0.60"), "short": Decimal("0.25")}
@@ -76,6 +76,30 @@ def paid_on_in_transaction(tx: Transaction, user_id: str, day: str) -> Decimal:
 def drop_day_in_transaction(tx: Transaction, user_id: str, day: str) -> None:
     """`day` is evaluated again: what was counted with it is counted anew."""
     tx.execute("DELETE FROM token_workouts WHERE user_id = ? AND paid_on = ? AND token_day IS NULL", (user_id, day))
+
+
+def credit_by_claude(core: CoreDatabase, *, user_id: str, kind: str, day: date, reason: str, now: datetime) -> bool:
+    """D319 (owner, 2026-12-29): a full workout shown to Claude that the bot set no session for is one half of the next pair. No points. False: that
+    half is already there."""
+    if kind not in NAMES or not (reason or "").strip():
+        raise ValueError("kind must be upper or legs, and a reason is required")
+
+    def write(tx: Transaction, _s: object) -> bool:
+        if tx.fetch_one("SELECT 1 FROM token_workouts WHERE user_id = ? AND kind = ? AND token_day IS NULL", (user_id, kind)):
+            return False
+        ref = f"credit:{kind}:{day.isoformat()}"
+        if tx.fetch_one("SELECT 1 FROM token_workouts WHERE user_id = ? AND ref = ?", (user_id, ref)):
+            return False                                   # that workout already paid a token
+        tx.execute("INSERT INTO token_workouts (ref, user_id, kind, local_date, paid_on, amount) VALUES (?, ?, ?, ?, 'credit', '0')",
+                   (ref, user_id, kind, day.isoformat()))
+        write_event(tx, DomainEvent(event_type="token_workouts.credited", source_module="release_engine", occurred_at=now,
+                                    payload={"kind": kind, "local_date": day.isoformat(), "by": "claude"}))
+        return True
+
+    done = bool(apply_transition(core, write=write))
+    if done:
+        decision("token_workouts", "Claude counted a workout toward the next token's pair.", kind=kind, day=day.isoformat(), reason=reason)
+    return done
 
 
 class TokenWorkouts:

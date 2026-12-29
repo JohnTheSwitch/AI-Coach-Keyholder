@@ -86,3 +86,40 @@ def test_claude_moves_release_progress_one_token_at_a_time(core) -> None:  # noq
         assert balance(tx, "owner") == -1
         assert tx.fetch_one("SELECT COUNT(*) AS n FROM domain_events WHERE event_type = 'release_engine.tokens_adjusted'")["n"] == 3
     assert "token-adjust" not in build_claude_ops(core, owner_user_id="owner")._handlers      # only where the bot wires it
+
+
+def test_a_shown_workout_is_half_of_the_next_pair_once(core) -> None:  # noqa: F811
+    """D319 (owner, 2026-12-29): an upper-body workout and a day of skiing done before the lock count for its first token, without points."""
+    ops = build_claude_ops(core, owner_user_id="owner", tokens=True)
+    handler, day = ops._handlers["workout-credit"], MORNING.date()
+    assert "full upper body" in handler({"kind": "upper", "date": day.isoformat()}, "shown", MORNING)
+    assert "full leg" in handler({"kind": "legs", "date": (day - timedelta(days=1)).isoformat()}, "skiing, 4 hours", MORNING)
+    for args in ({"kind": "legs", "date": day.isoformat()}, {"kind": "short", "date": day.isoformat()},
+                 {"kind": "upper", "date": (day + timedelta(days=1)).isoformat()}, {"kind": "upper", "date": (day - timedelta(days=15)).isoformat()}):
+        with pytest.raises(CommandRefused):
+            handler(args, "r", MORNING)
+    with core.transaction() as tx:
+        rows = tx.fetch_all("SELECT kind, amount, token_day FROM token_workouts WHERE user_id = 'owner' ORDER BY kind")
+    assert [tuple(r) for r in rows] == [("legs", "0", None), ("upper", "0", None)]
+    from release_engine.token_workouts import TokenWorkouts
+    rule = TokenWorkouts(core, user_id="owner", local=lambda at: at, sessions=lambda a, b: [], last_release=lambda: ("r", MORNING + timedelta(days=1)),
+                         relocked_since=lambda at: MORNING + timedelta(days=2))
+    rule.arm(MORNING)
+    assert rule.start_if_relocked(MORNING + timedelta(days=2))
+    counted = rule.for_day(day + timedelta(days=3))
+    assert counted.missing == () and counted.waits_for is None and counted.points == 0
+    with core.transaction() as tx:
+        rule.record_in_transaction(tx, day + timedelta(days=3), counted, token=True)
+    assert rule.for_day(day + timedelta(days=4)).missing == ("upper", "legs")                  # one pair, one token
+
+
+def test_the_token_price_goes_back_to_its_start_and_stays_there(core) -> None:  # noqa: F811
+    from decimal import Decimal
+    from release_engine.conditioning import FACTOR_START, ConditioningPreferences, ProgressiveConditioning
+    with core.transaction() as tx:
+        tx.execute("INSERT INTO training_state (user_id, factor, updated_at) VALUES ('owner', '1.150', 'x'), ('other', '1.100', 'x')")
+    build_claude_ops(core, owner_user_id="owner", tokens=True)._handlers["token-price-reset"]({}, "his word", MORNING)
+    conditioning = ProgressiveConditioning(core.db_path, core=core)
+    assert conditioning.factor("owner") == FACTOR_START and conditioning.factor("other") == Decimal("1.100")
+    prefs = ConditioningPreferences(core.db_path, core=core)
+    assert not prefs.is_enabled("owner") and prefs.is_enabled("other")

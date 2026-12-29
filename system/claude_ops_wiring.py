@@ -72,6 +72,26 @@ def build_claude_ops(core, *, owner_user_id: str, obedience=None, signals=None, 
             return f"token balance {'+1' if delta > 0 else '-1'}"
         handlers["token-adjust"] = token_adjust
 
+        def workout_credit(args, reason, now):
+            from release_engine.token_workouts import NAMES, credit_by_claude
+            kind = str(args["kind"]).strip().lower()
+            if kind not in NAMES:
+                raise CommandRefused("kind must be upper or legs")
+            on = _day(args["date"])
+            today = now.astimezone().date()                    # the clock of his own PC
+            if not 0 <= (today - on).days <= 14:
+                raise CommandRefused("the workout must be from the last 14 days")
+            if not credit_by_claude(core, user_id=owner_user_id, kind=kind, day=on, reason=reason, now=now):
+                raise CommandRefused("that half of the pair is already done for the next token")
+            return f"{NAMES[kind]} on {on} counts toward the next token's pair"
+        handlers["workout-credit"] = workout_credit
+
+        def token_price_reset(args, reason, now):
+            from release_engine.conditioning import reset_and_stop
+            reset_and_stop(core, user_id=owner_user_id, reason=reason, now=now)
+            return "Progressive Conditioning is back at its start and off"
+        handlers["token-price-reset"] = token_price_reset
+
     if health is not None:
         def sleep_score_record(args, reason, now):
             from datetime import timezone

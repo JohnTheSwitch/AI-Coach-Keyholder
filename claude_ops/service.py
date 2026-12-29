@@ -84,6 +84,12 @@ COMMANDS: dict[str, Command] = {c.name: c for c in (
             "the judge decides, and Claude may overrule with finding-count / finding-clear. detail: what he is asked about; facts: the evidence."),
     Command("token-adjust", ("delta",), False,
             "Hold back (-1) or bring forward (+1) the token that pays for his release, on his records. Lock time is never touched."),
+    # D319 (owner, 2026-12-29): the workouts he did before a lock, and the end of Progressive Conditioning at its start.
+    Command("workout-credit", ("kind", "date"), False,
+            "A full workout he showed (screenshot) that the bot set no session for counts as one half of the next token's pair (kind: upper | legs; "
+            "date: the local day it was done, at most 14 days ago). It adds no points; each half once per token."),
+    Command("token-price-reset", (), False,
+            "Progressive Conditioning goes back to its start and stays off until he switches it on (`conditioning on`). Only at his word."),
     # D225 (owner, 2026-12-17: "take the exemption right too").
     Command("exemption-shorten", ("exemption_id", "until"), False,
             "Shorten a running NON-health wear exemption on his records (until: ISO with offset, at least 30 minutes from now, before its end). "
