@@ -191,6 +191,7 @@ class LineService:
         self.user_id = user_id
         self.paper: PaperPort | None = None          # set by the wiring when Chaster tasks work (lines on paper)
         self.grow_on = False                         # D221: set by the wiring for the owner only (never another wearer)
+        self._plug_ran_here: set[str] = set()                 # D323: sessions this process started (or has asked about)
         self.resting: Callable[[datetime], bool] = lambda now: False   # D290: on a health break no new sheet goes on Chaster
         self.toy = None                              # D238: toy_control.session.ToySessions, the owner's only ("Plug instead")
         self.toy_level: Callable[[], float] = lambda: 0.5
@@ -473,7 +474,7 @@ class LineService:
     def press(self, *, user_id: str, row_id: str, action: str, now: datetime):
         if user_id != self.user_id:
             return "That button isn't for you."
-        if action in ("plugrun", "plugstop", "plugpause", "pluggo"):
+        if action in ("plugrun", "plugstop", "plugpause", "pluggo", "plugend"):
             return self._plug_button(row_id, action, now)
         if action == "plugall":                               # D321: "Pay with the plug" from the owed-lines answer
             return self._pay_with_plug(now)
@@ -661,6 +662,26 @@ class LineService:
         return (f"Added to your plug session: {minutes} minutes for {'both' if sets == 2 else f'all {sets}'} sets, one photo.{more} {where} Stop whenever "
                 "you need: you're paid for the time it ran, the smallest set first. Pain or a health need: Stop, nothing counts against you.")
 
+    def _offer_cut_off_session(self, now: datetime) -> None:
+        """D323: a plug session the bot's restart (a crash, the PC off) cut off: what played is kept, and he gets the button for the rest, once."""
+        if self.toy is None:
+            return
+        with self._core.transaction() as tx:
+            rows = [dict(r) for r in tx.fetch_all("SELECT * FROM line_assignments WHERE user_id = ? AND status = 'open' AND mode = 'plug' AND "
+                                                  "task_id IS NOT NULL AND plug_seconds IS NOT NULL AND plug_finished_at IS NULL", (self.user_id,))]
+        for row in rows:
+            if row["id"] in self._plug_ran_here:
+                continue
+            self._plug_ran_here.add(row["id"])
+            played = float(row["plug_seconds"] or 0)
+            left = max(1, round((float(row["plug_target_seconds"] or 0) - played) / 60))
+            apply_transition(self._core, write=lambda tx, _s, row=row, played=played, left=left: enqueue_in_transaction(
+                tx, user_id=self.user_id, kind="lines", dedupe_key=f"lines:plug_cut:{row['id']}:{row['task_id']}:{round(played)}", now=now,
+                actions=(ActionSpec(action_id=f"lines:plugrun:{row['id']}", label=f"Go on ({left} min)"),
+                         ActionSpec(action_id=f"lines:plugend:{row['id']}", label="That's enough")),
+                text=(f"Your plug session was cut off because I went down. The {int(played // 60)} minutes that ran are saved. "
+                      "Go on with the rest, or leave it at that.")))
+
     def _plug_ahead_of_sheet(self, now: datetime) -> None:
         if self.toy is None:
             return
@@ -771,6 +792,19 @@ class LineService:
             return "There's no plug set waiting for this."
         if action == "plugstop":
             return "Stopped. You're paid for the time it ran." if self.toy is not None and self.toy.stop() else "Nothing is running."
+        if action == "plugend":                                        # D323: the cut-off session ends with what it played
+            if getattr(self.toy, "running", lambda: False)():
+                return "It's running. Press Stop to end it."
+            if row["plug_seconds"] is None or row["plug_finished_at"]:
+                return "There's no session to end."
+
+            def end(tx: Transaction, finished: bool, at: datetime) -> dict | None:
+                tx.execute("UPDATE line_assignments SET plug_finished_at = ? WHERE id = ? AND status = 'open' AND mode = 'plug'", (_iso(at), row_id))
+                fresh = tx.fetch_one("SELECT * FROM line_assignments WHERE id = ?", (row_id,))
+                return dict(fresh) if fresh is not None else None
+
+            self._plug_session_ended(end, finished=True, at=now)
+            return "Fine. You're paid for the time it ran."
         if action == "plugpause":
             if self.toy is None or not self.toy.pause():
                 return "Nothing is running."
@@ -816,6 +850,12 @@ class LineService:
                                              "check the toy and Intiface."))
             apply_transition(self._core, write=write)
 
+        def progress(played: float) -> None:
+            """D323: saved as it plays, so a crash or a restart keeps it."""
+            apply_transition(self._core, write=lambda tx, _s: tx.execute(
+                "UPDATE line_assignments SET plug_seconds = ? WHERE id = ? AND status = 'open' AND mode = 'plug' AND plug_finished_at IS NULL",
+                (played_before + played, row_id)))
+
         def when() -> datetime:
             return self.clock() if self.clock is not None else now
 
@@ -825,8 +865,9 @@ class LineService:
         def problem(_text: str) -> None:
             self._plug_session_ended(add_played, finished=False, at=when())
 
-        if not toy.start(minutes, "alone", profile="wear", base=self.toy_level(), on_problem=problem, on_done=done, on_started=started):
+        if not toy.start(minutes, "alone", profile="wear", base=self.toy_level(), on_problem=problem, on_done=done, on_started=started, on_progress=progress):
             return "The toy is already running."
+        self._plug_ran_here.add(row_id)
         decision("lines", "The bot is running the Deep Diver for a plug set.", line_assignment_id=row_id, minutes=round(minutes, 1))
         return OutgoingMessage(text=f"Running it for {round(minutes)} minutes. I decide how strong and when. Do your homework or watch something; "
                                     "Pause stops the clock, Stop ends it.", actions=self._plug_buttons(row_id))
@@ -1035,6 +1076,7 @@ class LineService:
         if port is None:
             return
         self._take_back_withdrawn(now)
+        self._offer_cut_off_session(now)
         with self._core.transaction() as tx:
             rows = [dict(r) for r in tx.fetch_all("SELECT * FROM line_assignments WHERE user_id = ? AND status = 'open' ORDER BY created_at, rowid",
                                                   (self.user_id,))]

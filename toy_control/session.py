@@ -46,6 +46,7 @@ KEEPALIVE_SECONDS = 30.0
 RECONNECTS = 2
 RECONNECT_WAIT = 3.0
 RECONNECT_FRESH = 300.0
+PROGRESS_SECONDS = 60.0                   # D323: the played time is handed out this often, so a crash loses at most a minute of it
 # Owner, 2026-11-23: "at the start of each session I would like some confirmation that it works right. Something like a short beep."
 CHECK_BUZZ = (0.4, 0.6)                   # level, seconds; then off for a moment before the session itself
 
@@ -229,6 +230,8 @@ class ToySessions:
         self._reached = False
         self._begun = False                     # this session's pattern reached the toy (kept across a lost link)
         self._left: list[tuple[float, float]] = []
+        self._on_progress: Callable[[float], None] = lambda played: None
+        self._told = 0.0
         self._connect = connect or _aiohttp_connect
         self._rng = rng or random.Random()
         self._lock = threading.Lock()
@@ -243,13 +246,14 @@ class ToySessions:
 
     def start(self, minutes: float, mode: str, *, profile: str | None = None, base: float = 0.5,
               on_problem: Callable[[str], None] = lambda text: None, on_done: Callable[[], None] = lambda: None,
-              on_started: Callable[[], None] = lambda: None) -> bool:
+              on_started: Callable[[], None] = lambda: None, on_progress: Callable[[float], None] = lambda played: None) -> bool:
         """False when a session is already running. Returns at once; the session runs on its own thread. `on_done()` after a session that
         reached the toy (also when stopped), `on_problem(text)` when it could not."""
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
                 return False
             stop, pause = threading.Event(), threading.Event()
+            self._on_progress = on_progress
             pattern = plan_pattern(self._rng, minutes, mode, profile=profile, base=base)
             toy_log("Session planned.", minutes=minutes, mode=mode, profile=profile, base=base, steps=len(pattern),
                     top=max((lv for lv, _ in pattern), default=0.0))
@@ -321,7 +325,7 @@ class ToySessions:
 
     def _run_to_the_end(self, pattern, stop: threading.Event, pause: threading.Event, on_started: Callable[[], None]) -> None:
         """One session, across lost links (D322). Raises what `_session` raised when the toy was never reached, or stayed away."""
-        self._begun, self._played, self._left = False, 0.0, [(float(lv), float(s)) for lv, s in pattern]
+        self._begun, self._played, self._told, self._left = False, 0.0, 0.0, [(float(lv), float(s)) for lv, s in pattern]
         tries, since = 0, 0.0
         while True:
             try:
@@ -418,6 +422,13 @@ class ToySessions:
                         left -= ran
                         self._played += ran
                         pattern[0] = (level, left)
+                        if self._played - self._told >= PROGRESS_SECONDS:
+                            self._told = self._played
+                            toy_log("Played so far.", seconds=round(self._played))
+                            try:
+                                await asyncio.to_thread(self._on_progress, self._played)
+                            except Exception:
+                                logger.exception("The played time could not be saved; the session goes on.")
                     if stop.is_set():
                         break
                     pattern.pop(0)
@@ -425,7 +436,7 @@ class ToySessions:
                 await client.stop(device)
                 logger.info("Toy session ended.")
                 toy_log("Session ended, toy stopped.", stopped_early=stop.is_set(), paused_seconds=round(paused_for),
-                        wall_seconds=round(time.monotonic() - began))
+                        played_seconds=round(self._played), wall_seconds=round(time.monotonic() - began))
 
 
 class _aiohttp_connect:

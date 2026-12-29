@@ -14,11 +14,11 @@ class FakeToy:
         self.starts, self.played, self.stopped = [], 0.0, 0
         self._done = self._problem = None
 
-    def start(self, minutes, mode, *, profile=None, base=0.5, on_problem=None, on_done=None, on_started=None):
+    def start(self, minutes, mode, *, profile=None, base=0.5, on_problem=None, on_done=None, on_started=None, on_progress=None):
         if self._done is not None:
             return False
         self.starts.append((minutes, mode, profile))
-        self._done, self._problem = on_done, on_problem
+        self._done, self._problem, self.progress = on_done, on_problem, on_progress
         self.played = 0.0
         on_started()
         return True
@@ -418,3 +418,37 @@ class TestPayWithThePlug:
         for i, said in enumerate(("Pay with the plug", "pay with plug", "plug instead")):
             db, chaster, toy, s, ids = self._four(tmp_path / str(i))
             assert "up to 90 minutes" in s.take(U, said, NOW).text
+
+
+class TestACrashKeepsWhatPlayed:
+    """D323 (owner, 2026-12-29: "log the entire session")."""
+
+    def _cut_off(self, tmp_path):
+        db, chaster, toy = core(tmp_path), FakeChaster(), FakeToy()
+        s = plug(db, chaster, toy)
+        assign(s, db, "penalty_warning.recorded")
+        rid = only(db)["id"]
+        s.press(user_id=U, row_id=rid, action="plug", now=NOW)
+        s.press(user_id=U, row_id=rid, action="plugrun", now=NOW)
+        toy.progress(12 * 60)
+        s.paper_tick(NOW)
+        assert rows(db, "SELECT 1 FROM notifications WHERE dedupe_key LIKE 'lines:plug_cut:%'") == []       # still running here
+        toy2 = FakeToy()
+        return db, chaster, toy2, plug(db, chaster, toy2), rid                                                # the bot came back
+
+    def test_he_can_go_on_with_the_rest(self, tmp_path) -> None:
+        db, chaster, toy, s, rid = self._cut_off(tmp_path)
+        s.paper_tick(NOW + timedelta(minutes=15))
+        s.paper_tick(NOW + timedelta(minutes=17))
+        note, = rows(db, "SELECT text, actions_json FROM notifications WHERE dedupe_key LIKE 'lines:plug_cut:%'")
+        assert "The 12 minutes that ran are saved" in note["text"] and "Go on (28 min)" in note["actions_json"]
+        s.press(user_id=U, row_id=rid, action="plugrun", now=NOW + timedelta(minutes=18))
+        assert toy.starts[-1][0] == 28.0
+
+    def test_or_leave_it_and_be_paid_for_it(self, tmp_path) -> None:
+        db, chaster, toy, s, rid = self._cut_off(tmp_path)
+        verify(chaster)
+        s.press(user_id=U, row_id=rid, action="plugend", now=NOW + timedelta(minutes=20))
+        s.paper_tick(NOW + timedelta(minutes=22))
+        row = only(db)
+        assert row["done"] == 6 and row["mode"] is None

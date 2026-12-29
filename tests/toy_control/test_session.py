@@ -214,6 +214,15 @@ class TestASession:
         assert len(servers) == 2 and told == [] and done == [1] and started == [1]
         assert 1.8 <= s.played_seconds() <= 2.6                               # each second played once
 
+    def test_the_played_time_is_handed_out_as_it_plays(self, monkeypatch) -> None:
+        """D323."""
+        monkeypatch.setattr("toy_control.session.PROGRESS_SECONDS", 0.5)
+        s, _servers = self._dropping(monkeypatch, 0)
+        got = []
+        s.start(1, "alone", on_progress=got.append)
+        _wait(s, 15)
+        assert len(got) >= 2 and got == sorted(got) and got[-1] <= s.played_seconds()
+
     def test_a_toy_that_stays_away_tells_him(self, monkeypatch) -> None:
         s, servers = self._dropping(monkeypatch, 9)
         told, done = [], []
