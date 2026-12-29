@@ -103,10 +103,16 @@ _ANOTHER_DAY = re.compile(r"\b(?:yesterday|yesterday's|last night|the other day|
                           r"last (?:week|weekend))\b")
 
 
+# D315 (owner, 2026-12-29): a new wearer's tasks are off until they ask for them, and nobody told them so. Asked once, with what a yes means.
+FIRST_TASKS = ("Do you want erotic tasks from me? At most one a day, only while you're alone, made from what you told me you like and never from your limits. "
+               "Once they're on, one you leave undone counts as missed. You can switch them off whenever you like, and a no never counts against you.")
+NO_FIRST_TASKS = "Then no erotic tasks, and that's fine. If you change your mind, just tell me."
+
 # D164: what the model thinks they meant, put as a question; only a yes does it. (label: (question, the feature command or None))
 MEANT = {
     "TASKS_ON": ("Do you want your erotic tasks to start?", "erotic tasks on"), "TASKS_OFF": ("Do you want your erotic tasks to stop?", "erotic tasks off"),
     "WORKOUTS_ON": ("Do you want workouts from me?", "workouts on"), "WORKOUTS_OFF": ("Do you want the workouts to stop?", "workouts off"),
+    "FIRST_TASKS": (FIRST_TASKS, "erotic tasks on"),
     "WANT_TASK": ("Do you want a task now?", None), "TASK_DONE": ("Have you done your task?", None),
     "CANT_NOW": ("Is somebody with you, so you can't do the task now?", None), "TASK_DISLIKED": ("Should I never give you your last task again?", None),
 }
@@ -244,6 +250,9 @@ class Everyday:
                 return "That question is closed. Just tell me again."
             if action == "meant_yes" and meant[1] == "TASK_DONE" and (said := self._said_in_time(row_id)) is not None:
                 return self.obedience.done_in_time(said[0], said[1], now) or "That question is closed. Just tell me again."
+            if action == "meant_no" and meant[1] == "FIRST_TASKS":
+                decision("settings", "The wearer does not want erotic tasks; they stay off.")
+                return NO_FIRST_TASKS
             return self._do(meant[1], now) if action == "meant_yes" else "Then I misread you. Tell me in other words."
         if user_id != self._user or action not in ("votes_yes", "votes_no") or self.set_tasks is None:
             return "That isn't one of the options."
@@ -339,6 +348,15 @@ class Everyday:
         return OutgoingMessage(text=question, actions=(ActionSpec(action_id=f"wearer:meant_yes:{card}", label="Yes", style="primary"),
                                                              ActionSpec(action_id=f"wearer:meant_no:{card}", label="No")))
 
+    def first_tasks(self) -> OutgoingMessage | None:
+        """D315: the one question whether erotic tasks should start; None when they are on or can't be given. The card stands on its own: a yes to
+        something else before it is delivered never answers it."""
+        if self.set_tasks is None or self._on("erotic_tasks") or self._why_no_tasks() is not None:
+            return None
+        card = f"{uuid4()}-first-tasks"
+        return OutgoingMessage(text=FIRST_TASKS, actions=(ActionSpec(action_id=f"wearer:meant_yes:{card}", label="Yes", style="primary"),
+                                                          ActionSpec(action_id=f"wearer:meant_no:{card}", label="No")))
+
     def ask_again(self, label: str, question: str, now: datetime) -> OutgoingMessage | None:
         """A yes/no card asked again by code (a yes that was lost); None when it no longer applies."""
         if label not in MEANT or not self._possible(label, now):
@@ -388,7 +406,7 @@ class Everyday:
         return tail[2], datetime.fromtimestamp(int(tail[3]), tz=timezone.utc)
 
     def _possible(self, label: str, now: datetime) -> bool:
-        if label in ("TASKS_ON", "TASKS_OFF"):
+        if label in ("TASKS_ON", "TASKS_OFF", "FIRST_TASKS"):
             return self._on("erotic_tasks") == (label == "TASKS_OFF")
         if label in ("WORKOUTS_ON", "WORKOUTS_OFF"):
             return self._on("workouts") == (label == "WORKOUTS_OFF")

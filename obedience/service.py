@@ -1042,6 +1042,7 @@ class ObedienceTasks:
         self.photos: Callable[[], bool] = lambda: True    # D162: False for a wearer whose tasks need no photo (task_photos_on)
         # D285 (owner, 2026-12-23): `(row, outcome, now)` -> why a miss is the bot's own doing, or None (system/own_fault.py).
         self.own_fault: Callable[[dict, str, datetime], str | None] = lambda row, outcome, now: None
+        self.day_out: Callable[[str, str], bool] = lambda local_date, asked_at: False      # D315: they had said they would be out that day
         self.optional_weekdays: frozenset = frozenset()   # D137: weekdays with an optional erotic task (owner: Monday, Thursday)
         # D254 (owner's ratchet, step 6 "one more obedience task every day"): the ratchet's step; from 6 the optional task comes every day
         # and is mandatory. Set by the wiring.
@@ -1763,6 +1764,10 @@ class ObedienceTasks:
             return False
         if asked and row.get("mode") is None and self._ports.today(now).isoformat() != row["local_date"] and not self._ports.paused(now):
             if self._own_fault(row, "unanswered", now):
+                return False
+            if self.day_out(row["local_date"], row["planned_at"]):
+                if self._close(row, "skipped", "no_free_slot", now):
+                    decision("obedience", "The alone question came on a day the wearer had said they would be out; no consequence.", day=row["local_date"])
                 return False
             if self._close(row, "failed", "unanswered", now):
                 self._ports.raise_failure(row, "unanswered", now)

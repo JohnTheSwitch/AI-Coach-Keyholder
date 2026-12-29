@@ -542,6 +542,8 @@ class TenantFactory:
             self._tell_recovered(core, wearer.id, recovered, service.next_steps() or "", now)
         self._everyday(runtime, service, core, window, exemptions)
         self._silence(runtime, service, core, window)
+        self._first_tasks(runtime, core)
+        self._days_out(runtime, core)
         service.lock_read_by_keyholder = by_keyholder
         service.held_lock_days = lambda now, src=source: (found[1] if (found := src.lock_days(now)) is not None else None)
         self._recover_own_words(runtime, core, db, tenant, now)
@@ -572,6 +574,46 @@ class TenantFactory:
             wiring.daily.first_day = window.local(tenant.accepted_at).date()         # D157: never a day before they joined
         logger.info("Tenant %s is ready (%d note(s)).", tenant.id, len(runtime.notes))
         return runtime
+
+    @staticmethod
+    def _days_out(runtime, core: CoreDatabase) -> None:
+        """D315 (owner, 2026-12-29): on a day they said beforehand they would be out, check-ins wait until they're back."""
+        checks = runtime.wiring.check_ins
+        if checks is None:
+            return
+        from supervision.day_out import DaysOut
+        checks.days_out = DaysOut(core, runtime.wearer_user_id)
+        if runtime.obedience is not None:
+            runtime.obedience.day_out = checks.days_out.covers
+
+    @staticmethod
+    def _first_tasks(runtime, core: CoreDatabase) -> None:
+        """D315 (owner, 2026-12-29): erotic tasks start switched off, and a wearer who never asked was never asked. Once locked they are, once."""
+        day, wiring, wearer = getattr(runtime, "everyday", None), runtime.wiring, runtime.wearer_user_id
+        if day is None or wiring.check_ins is None:
+            return
+        from infrastructure.database import apply_transition
+        from messaging.typed_actions import has_open_options
+        from notifications.queue import enqueue_in_transaction
+        key, settled = "settings:first_tasks", []
+
+        def tick(now) -> None:
+            if settled:
+                return
+            with core.transaction() as tx:
+                asked = tx.fetch_one("SELECT 1 FROM notifications WHERE dedupe_key = ?", (key,)) is not None
+                switch = tx.fetch_one("SELECT enabled, changed_at, (SELECT MIN(changed_at) FROM feature_switches WHERE user_id = ?) AS first FROM feature_switches "
+                                      "WHERE user_id = ? AND feature = 'erotic_tasks'", (wearer, wearer))
+            if asked or switch is None or switch["enabled"] or switch["changed_at"] > switch["first"]:       # asked, on, or switched by them
+                settled.append(True)
+                return
+            if (wiring.check_ins.not_yet(now) or wiring.known_unlocked(now) or has_open_options(core, wearer, now)
+                    or (wiring.vacation is not None and wiring.vacation.is_paused(wearer, now)) or (card := day.first_tasks()) is None):
+                return
+            apply_transition(core, write=lambda tx, _s: enqueue_in_transaction(tx, user_id=wearer, kind="settings", dedupe_key=key, text=card.text,
+                                                                              actions=card.actions, now=now))
+
+        runtime.extra_ticks.append(("first tasks", tick))
 
     def _silence(self, runtime, service, core: CoreDatabase, window) -> None:
         """D312 (owner, 2026-12-28): two days without a word: nothing more is asked of them and nothing counts until they write."""

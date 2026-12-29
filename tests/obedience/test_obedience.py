@@ -1452,3 +1452,18 @@ class TestAloneButBusy:
         after = w.row()
         assert after["mode"] == "busy" and after["catalog_key"] in BACKGROUND_KEYS and after["status"] == "assigned"
         assert w.tasks.swap_to_busy_by_claude(row["id"], reason="r", now=w.due()) is None         # once: it is no longer the full version
+
+
+def test_the_alone_question_on_a_day_out_costs_nothing(tmp_path) -> None:
+    """D315 (owner, 2026-12-29)."""
+    from infrastructure.database import apply_transition
+    for out, status in ((True, "skipped"), (False, "failed")):
+        (tmp_path / str(out)).mkdir()
+        w = World(tmp_path / str(out))
+        w.tasks.day_out = lambda local_date, asked_at, out=out: out
+        now = datetime(2026, 12, 6, 9, tzinfo=timezone.utc)
+        apply_transition(w.core, write=lambda tx, _s: tx.execute(
+            "INSERT INTO obedience_tasks (id, user_id, local_date, catalog_key, text, planned_at, status, created_at) VALUES "
+            "('a', ?, '2026-12-05', 'ask', '', '2026-12-05T14:00:00Z', 'asking', '2026-12-05T08:00:00Z')", (U,)))
+        w.tasks._start(w.tasks._row("a"), now)
+        assert w.tasks._row("a")["status"] == status

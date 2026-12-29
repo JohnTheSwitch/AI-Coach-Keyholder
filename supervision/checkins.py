@@ -49,6 +49,7 @@ from notifications.queue import enqueue_in_transaction
 from schedule_windows.windows import WindowConfig, WindowKind, classify, is_non_working_day
 from supervision.checkin_evaluator import RUBRIC_VERSION, Verdict
 from supervision.checkin_schedule import slots_for_day
+from supervision.day_out import out_on, says_home
 from supervision.early_plan import plan_for
 from supervision.escalation import CheckInEscalation
 from supervision.models import TrustLevel, check_ins_per_day, trust_level
@@ -262,6 +263,8 @@ class CheckInService:
         self.not_yet: Callable[[datetime], bool] = lambda now: False
         # D187 (owner, 2026-12-12): `own_hours()` -> the wearer's own check-in hours (local from, to) or None (supervision/check_in_window.py).
         self.own_hours: Callable[[], tuple | None] = lambda: None
+        # D315 (owner, 2026-12-29): the days they said beforehand they would be out (supervision/day_out.DaysOut); None: not for this wearer.
+        self.days_out = None
         # D285 (owner, 2026-12-23): `own_fault(asked at, deadline, any_answer=)` -> why a miss is the bot's own doing, or None (system/own_fault.py).
         self.own_fault: Callable[..., str | None] = lambda start, end, any_answer=False: None
 
@@ -347,10 +350,14 @@ class CheckInService:
         if user_id != self._user or not isinstance(text, str) or not text.strip():
             return False
         text = text.strip()[:_MAX_RESPONSE_CHARS]
+        out = self._note_day_out(text, now)
         try:
-            self._take_early_plan(text, now)
+            taken = self._take_early_plan(text, now, out)
         except Exception:
             log_fallback(logger, "Whether the message tells the next day's plan could not be read; the morning report is asked as usual.")
+            taken = False
+        if out is not None and not taken:
+            self._tell_day_out(out, now)
         if self.morning_on and self._ask_morning(now):
             return False                # his first message of the day is not the report: the report is what he sends after the question
 
@@ -522,6 +529,8 @@ class CheckInService:
             today = self._cfg.local(now).date().isoformat()
             later_today = tx.fetch_one("SELECT 1 FROM check_ins WHERE user_id = ? AND status = 'scheduled' AND local_date = ? AND due_at > ?",
                                        (self._user, today, _iso(now))) is not None
+        if self._is_out(self._cfg.local(now).date()):            # D315: today's wait until they're back; the latest of them then comes late, once
+            due = [r for r in due if r["local_date"] != today]
         quiet = SUPERVISION_QUIET_AFTER_ANSWER if self._strict() else QUIET_AFTER_ANSWER
         recently_answered = answered is not None and now - _parse_iso(answered) < quiet
         # D215 (live, 2026-12-10..15: a wearer with their own hours in work time had every check-in scheduled there and skipped at its due
@@ -706,7 +715,43 @@ class CheckInService:
 
         apply_transition(self._core, write=write)
 
-    def _take_early_plan(self, text: str, now: datetime) -> bool:
+    # ------------------------------------------------------------------ a day out (D315)
+
+    def _note_day_out(self, text: str, now: datetime):
+        """The day they say they'll be out, when it is news; "I'm home" ends today's. Never raises."""
+        if self.days_out is None:
+            return None
+        try:
+            here = self._cfg.local(now)
+            if says_home(text) and self.days_out.back(here.date(), now):
+                decision("check_ins", "The wearer is back: check-ins go on.")
+            day = out_on(text, here)
+            if day is None or not self.days_out.tell(day, now):
+                return None
+            decision("check_ins", "The wearer said they will be out: check-ins wait until they're back.", local_date=day.isoformat())
+            return day
+        except Exception:
+            log_fallback(logger, "Whether the wearer will be out could not be read; check-ins come as usual.")
+            return None
+
+    def _tell_day_out(self, day, now: datetime) -> None:
+        today = self._cfg.local(now).date()
+        when = "today" if day == today else "tomorrow" if day == today + timedelta(days=1) else f"on {day:%A}"
+        apply_transition(self._core, write=lambda tx, _s: enqueue_in_transaction(
+            tx, user_id=self._user, kind="check_in", dedupe_key=f"check_in:day_out:{self._user}:{day.isoformat()}", now=now, immediate=True,
+            text=f"You'll be out {when}, so check-ins wait until you're back and none counts as missed. Write to me when you're home."))
+
+    def _is_out(self, day) -> bool:
+        try:
+            return self.days_out is not None and self.days_out.is_out(day)
+        except Exception:
+            log_fallback(logger, "Whether the wearer is out could not be read; check-ins come as usual.")
+            return False
+
+    def _asked_while_out(self, row) -> bool:
+        return self.days_out is not None and bool(row["sent_at"]) and self.days_out.covers(row["local_date"], row["sent_at"])
+
+    def _take_early_plan(self, text: str, now: datetime, out=None) -> bool:
         """D312 (owner, 2026-12-28): a plan told the evening before, overnight or before the question is that day's morning report."""
         if not self.morning_on or self._photo_only():
             return False
@@ -733,7 +778,8 @@ class CheckInService:
             write_event(tx, DomainEvent(event_type="check_in.answered", source_module="supervision", occurred_at=now,
                                         payload={"check_in_id": row_id, "trust_domain": self._domain}))
             enqueue_in_transaction(tx, user_id=self._user, kind="check_in", dedupe_key=f"check_in:early_plan:{row_id}", now=now, immediate=True,
-                                   text=f"That's your plan for {name}, so your morning report is in already. I won't ask for it again.")
+                                   text=f"That's your plan for {name}, so your morning report is in already. I won't ask for it again."
+                                        + (" Check-ins wait until you're back; write to me when you're home." if out == day else ""))
             return True
 
         taken = apply_transition(self._core, write=write)
@@ -948,7 +994,7 @@ class CheckInService:
         """An open photo check-in is answered by a picture submitted between the prompt and the deadline. Past the deadline with none it is
         missed; when the pictures cannot be read it is never a miss (skipped after PHOTO_UNKNOWN_LIMIT)."""
         with self._core.transaction() as tx:
-            rows = tx.fetch_all("SELECT id, due_at, sent_at, deadline_at FROM check_ins WHERE user_id = ? AND kind = 'photo' AND status = 'sent'",
+            rows = tx.fetch_all("SELECT id, local_date, due_at, sent_at, deadline_at FROM check_ins WHERE user_id = ? AND kind = 'photo' AND status = 'sent'",
                                 (self._user,))
         for row in rows:
             sent, deadline = _parse_iso(row["sent_at"]), _parse_iso(row["deadline_at"])
@@ -983,7 +1029,7 @@ class CheckInService:
                     decision("check_ins", "Photo check-in skipped: a wear exemption was in force, so it is never a miss.", check_in_id=row["id"])
                     self._photo_checked.pop(row["id"], None)
                 continue
-            if self.own_fault(sent, deadline):
+            if self._asked_while_out(row) or self.own_fault(sent, deadline):
                 if self._cas(row["id"], ("sent",), "skipped", now):
                     self._photo_checked.pop(row["id"], None)
                 continue
@@ -1063,7 +1109,7 @@ class CheckInService:
 
     def _apply_deadlines(self, now: datetime) -> None:
         with self._core.transaction() as tx:
-            missed = tx.fetch_all("SELECT id, due_at, slot_index, sent_at, deadline_at FROM check_ins WHERE user_id = ? AND status = 'sent' AND kind IS NULL "
+            missed = tx.fetch_all("SELECT id, local_date, due_at, slot_index, sent_at, deadline_at FROM check_ins WHERE user_id = ? AND status = 'sent' AND kind IS NULL "
                                   "AND deadline_at < ?",
                                   (self._user, _iso(now)))
             insufficient = tx.fetch_all("SELECT id FROM check_ins WHERE user_id = ? AND status = 'insufficient_pending' "
@@ -1073,6 +1119,9 @@ class CheckInService:
                 self._cas(r["id"], ("sent",), "skipped", now)
                 continue
             if r["slot_index"] in (MORNING_SLOT, *DUTY_SLOTS) and self._morning_held(now):
+                self._cas(r["id"], ("sent",), "skipped", now)
+                continue
+            if self._asked_while_out(r):
                 self._cas(r["id"], ("sent",), "skipped", now)
                 continue
             if r["sent_at"] and self.own_fault(_parse_iso(r["sent_at"]), _parse_iso(r["deadline_at"]), any_answer=r["slot_index"] in (MORNING_SLOT, *DUTY_SLOTS)):
