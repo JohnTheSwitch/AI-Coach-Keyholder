@@ -176,7 +176,7 @@ class TestPlugInstead:
         s.paper_tick(NOW + timedelta(minutes=50))
         assert only(db)["status"] == "done"
 
-    def test_plug_instead_in_the_dm_leaves_a_sheet_in_chaster_alone(self, tmp_path) -> None:
+    def test_plug_instead_in_the_dm_takes_the_unwritten_sheet_too(self, tmp_path) -> None:
         db, chaster, toy = core(tmp_path), FakeChaster(), FakeToy()
         s = plug(db, chaster, toy)
         from tests.lines.test_lines import event
@@ -185,9 +185,9 @@ class TestPlugInstead:
             apply_transition(db, write=lambda tx, _s, inc=inc: s.consumers()["penalty_warning.recorded"](tx, event("penalty_warning.recorded", incident=inc)))
         s.paper_tick(NOW)                                         # the oldest sheet is in Chaster, not written yet
         reply = s.take(U, "Plug instead", NOW)
-        assert reply is not None and "The task is in Chaster now" in reply.text      # D246: no need for Claude
+        assert reply is not None and "The task is in Chaster" in reply.text and "up to 80 minutes" in reply.text      # D246, D321
         got = rows(db, "SELECT mode, task_id FROM line_assignments ORDER BY created_at, rowid")
-        assert [g["mode"] for g in got] == [None, "plug"] and got[0]["task_id"] is None and got[1]["task_id"] == "t2"   # the sheet stays owed
+        assert [g["mode"] for g in got] == ["plug", "plug"] and got[0]["task_id"] == "t2" and got[1]["task_id"] is None
 
     def test_not_for_a_release_and_not_without_the_toy(self, tmp_path) -> None:
         db, chaster = core(tmp_path), FakeChaster()
@@ -244,7 +244,7 @@ class TestLinesNext:
         s.paper_tick(NOW)
         reply = s.take(U, "how many lines do I owe", NOW)
         labels = [a.label for a in reply.actions]
-        assert "Set 2: into Chaster now" in labels and "Set 1: plug instead" in labels and "Set 2: swats instead" in labels
+        assert "Set 2: into Chaster now" in labels and "Pay with the plug" in labels and not any("plug instead" in x for x in labels) and "Set 2: swats instead" in labels
         assert reply.text.splitlines()[1].startswith("1. 20 x")
         assert s.press(user_id=U, row_id=second, action="next", now=NOW) == "It's in Chaster now. Send the photo there."
 
@@ -280,7 +280,7 @@ class TestOneSessionForTwoSets:
     def test_joined_run_and_paid_together(self, tmp_path) -> None:
         db, chaster, toy, s, forty, five = self._five_and_forty(tmp_path)
         labels = [a.label for a in s.owed_message(U).actions]
-        assert "Set 1: add to the plug" in labels and "Set 2: write it instead" in labels
+        assert "Pay with the plug" in labels and "Set 2: write it instead" in labels
         s.paper_tick(NOW)                                         # the oldest plain sheet goes in; then he adds it to the plug
         reply = text(s.press(user_id=U, row_id=forty, action="plug", now=NOW))
         assert "90 minutes for both sets" in reply and "The task is in Chaster" in reply
@@ -353,3 +353,67 @@ class TestOneSessionForTwoSets:
             conn.commit()
         s.press(user_id=U, row_id=forty, action="plug", now=NOW)
         assert self._row(db, forty)["mode"] == "plug" and self._row(db, forty)["plug_with"] is None
+
+
+class TestPayWithThePlug:
+    """D321 (owner, 2026-12-29): one button, as long as he wants, the set with the fewest lines first."""
+
+    def _four(self, tmp_path):
+        from infrastructure.database import apply_transition
+        from tests.lines.test_lines import event
+        db, chaster, toy = core(tmp_path), FakeChaster(), FakeToy()
+        s = plug(db, chaster, toy)
+        for inc in "abcd":
+            apply_transition(db, write=lambda tx, _s, inc=inc: s.consumers()["penalty_warning.recorded"](tx, event("penalty_warning.recorded", incident=inc)))
+        ids = [r["id"] for r in rows(db, "SELECT id FROM line_assignments ORDER BY created_at, rowid")]
+        with db.raw_connection() as conn:
+            for row_id, required, done, mode in zip(ids, (20, 40, 40, 50), (0, 0, 0, 45), (None, None, None, "plug")):
+                conn.execute("UPDATE line_assignments SET required = ?, done = ?, mode = ? WHERE id = ?", (required, done, mode, row_id))
+            conn.commit()
+        return db, chaster, toy, s, ids
+
+    def _left(self, db, ids):
+        got = {r["id"]: r for r in rows(db, "SELECT * FROM line_assignments")}
+        return [(got[i]["required"] - got[i]["done"], got[i]["mode"], got[i]["plug_with"]) for i in ids]
+
+    def _pay(self, s, ids):
+        return s.press(user_id=U, row_id=ids[0], action="plugall", now=NOW)
+
+    def test_smallest_first_for_as_long_as_he_wants(self, tmp_path) -> None:
+        db, chaster, toy, s, ids = self._four(tmp_path)
+        s.paper_tick(NOW)
+        reply = self._pay(s, ids)
+        assert "up to 90 minutes" in reply.text and chaster.assigned[-1].startswith("Plug set: the Deep Diver in for 90 minutes")
+        assert self._left(db, ids) == [(20, "plug", ids[3]), (40, "plug", ids[3]), (40, None, None), (5, "plug", None)]   # the last 40 don't fit
+        s.press(user_id=U, row_id=ids[3], action="plugrun", now=NOW)
+        assert toy.starts[-1][0] == 90.0
+        toy.finish(30 * 60)                                       # he stops after half an hour: 15 lines
+        verify(chaster)
+        s.paper_tick(NOW + timedelta(minutes=35))
+        assert self._left(db, ids) == [(10, None, None), (40, None, None), (40, None, None), (0, "plug", None)]
+        assert self._pay(s, ids) == "One plug session a day, and you've had today's. Tomorrow."
+
+    def test_pressed_twice_is_one_session(self, tmp_path) -> None:
+        db, chaster, toy, s, ids = self._four(tmp_path)
+        self._pay(s, ids)
+        before = self._left(db, ids)
+        self._pay(s, ids)
+        assert self._left(db, ids) == before and sum(1 for r in rows(db, "SELECT task_id FROM line_assignments") if r["task_id"]) == 1
+        s.press(user_id=U, row_id=ids[3], action="plugrun", now=NOW)
+        assert "has started" in self._pay(s, ids)
+
+    def test_a_sheet_with_its_photo_in_and_swats_are_left_alone(self, tmp_path) -> None:
+        db, chaster, toy, s, ids = self._four(tmp_path)
+        assert s.put_next(ids[0], NOW) is None
+        verify(chaster, "pending")
+        with db.raw_connection() as conn:
+            conn.execute("UPDATE line_assignments SET mode = 'swats' WHERE id = ?", (ids[1],))
+            conn.commit()
+        self._pay(s, ids)
+        left = self._left(db, ids)
+        assert left[0][1] is None and left[1][1] == "swats" and left[2][1] == "plug" and left[3][1] == "plug"
+
+    def test_said_in_the_dm(self, tmp_path) -> None:
+        for i, said in enumerate(("Pay with the plug", "pay with plug", "plug instead")):
+            db, chaster, toy, s, ids = self._four(tmp_path / str(i))
+            assert "up to 90 minutes" in s.take(U, said, NOW).text

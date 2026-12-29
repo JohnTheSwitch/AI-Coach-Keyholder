@@ -87,6 +87,10 @@ set to it: `plug_with` points at the lead set, which alone holds the Chaster tas
 its photo is already in. Paid smallest set first; a rejected photo brings all of them back; when the lead leaves, the first added set leads.
 Plug and swats sets have "write it instead" in the owed-lines answer.
 
+D321 (owner, 2026-12-29): the owed-lines answer has one button, "Pay with the plug" (`lines:plugall`, `_pay_with_plug`; also "plug instead" or
+"pay with the plug" in the DM), instead of one per set. It takes the smallest sets first, as many as 90 minutes can pay, into one session; he stops
+when he likes and the time it ran pays. Sets beyond those stay plain lines.
+
 D240 (live, 2026-12-19): Claude's `lines-next` puts a chosen owed set on Chaster now (`put_next`); a sheet there with no photo yet steps
 aside through `yield_sheet` and comes back in its turn. Used when he has already written a later set by hand.
 

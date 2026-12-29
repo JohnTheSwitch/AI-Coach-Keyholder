@@ -109,7 +109,7 @@ _OWED_ASK = re.compile(r"(?:(?:sir|miss|mistress|ok|okay|so|and|hey)[\s,]+)*"
                        r"|what lines (?:do i (?:still )?owe|are (?:left|owed|open)|do i have(?: left)?)"
                        r"|(?:my|owed|open) lines|lines (?:owed|left)|do i (?:still )?owe (?:you )?(?:any )?lines"
                        r"|kolik (?:mam |dluzim )?(?:jeste )?radku(?: dluzim| mam)?)")
-_PLUG_ASK = re.compile(r"(the )?plug( instead)?[.!]?")      # D238: "plug instead" in the DM
+_PLUG_ASK = re.compile(r"((i want to |let me |can i )?pay )?(with )?(the |my )?plug( instead)?[.!?]?")      # D238: "plug instead" in the DM
 # D293 (live, 2026-12-24): "I wanna start" while his plug set waited for its button got "What's on your mind?". Only with such a set in Chaster.
 _START_ASK = re.compile(r"(?:(?:ok|okay|miss|mistress|so|hey|please|yes) )*(?:i(?:m| am)? )?(?:(?:wanna|want to|would like to|ready to|can i|let me|lets|let us|can we) )?"
                         r"(?:start|begin|ready|(?:its|it is) in)(?: (?:it|now|the plug(?: set| session)?|please|miss|mistress))*")
@@ -475,6 +475,8 @@ class LineService:
             return "That button isn't for you."
         if action in ("plugrun", "plugstop", "plugpause", "pluggo"):
             return self._plug_button(row_id, action, now)
+        if action == "plugall":                               # D321: "Pay with the plug" from the owed-lines answer
+            return self._pay_with_plug(now)
         if action == "next":                                  # D246: "Into Chaster now" from the owed-lines answer
             return self._next_by_wearer(row_id, now)
         if action not in ("swats", "request", "lines", "plug"):
@@ -592,6 +594,61 @@ class LineService:
             logger.exception("The plug session could not be put on Chaster now; the next pass tries again.")
             return False
 
+    def _pay_with_plug(self, now: datetime):
+        """D321 (owner, 2026-12-29: "I just use the plug for how long I want and it will reduce the number of lines from the ones that have the least
+        amount of them"): one session over his owed sets, smallest first, as many as MAX_MINUTES can pay. He stops when he likes; the time it ran
+        pays. Not taken: release lines, swats and written requests he chose, and a sheet whose photo is in."""
+        if self.paper is None or self.toy is None:
+            return "Paying with the plug needs a Chaster task and the bot running your Deep Diver, and one of them isn't available right now."
+        with self._core.transaction() as tx:
+            rows = [dict(r) for r in tx.fetch_all("SELECT * FROM line_assignments WHERE user_id = ? AND status = 'open' AND COALESCE(rule_group_id, '') != ? "
+                                                  "AND (mode IS NULL OR mode = 'plug') ORDER BY required - done, created_at, rowid", (self.user_id, RELEASE_GROUP))]
+            taken = self._plug_day_taken(tx, now)
+        if any(r["plug_seconds"] is not None and not r["plug_finished_at"] for r in rows):
+            return "Your plug session has started. Finish it first."
+        if taken:
+            return "One plug session a day, and you've had today's. Tomorrow."
+        over = {r["id"] for r in rows if r["plug_seconds"] is not None}                    # ran, waits for its photo's review
+        rows = [r for r in rows if r["id"] not in over and r["plug_with"] not in over]
+        free = []
+        for r in rows:                                                                     # an unwritten sheet steps aside; a photo in keeps its place
+            if r["mode"] is None and r["task_id"] and not self.yield_sheet(r["lock_id"], r["task_id"], now):
+                continue
+            free.append(r)
+        if not free:
+            return "There are no lines the plug can pay right now."
+        lead = next((r for r in free if r["task_id"] and r["mode"] == "plug"), free[0])     # a plug task already in Chaster stays the session's
+        full = plug_minutes_for(10_000) * 60 // PLUG_SECONDS_PER_LINE
+        chosen, lines = [], 0
+        for r in [lead] + [r for r in free if r["id"] != lead["id"]]:
+            if lines >= full:
+                break
+            chosen.append(r)
+            lines += int(r["required"]) - int(r["done"])
+        picked = {r["id"] for r in chosen}
+
+        def write(tx: Transaction, _s: object) -> None:
+            for r in free:
+                mode, joined = ("plug", None if r["id"] == lead["id"] else lead["id"]) if r["id"] in picked else (None, None)
+                if (r["mode"], r["plug_with"]) == (mode, joined):
+                    continue
+                tx.execute("UPDATE line_assignments SET mode = ?, mode_chosen_at = ?, plug_with = ? WHERE id = ? AND status = 'open'",
+                           (mode, _iso(now), joined, r["id"]))
+                if r["mode"] != mode:
+                    write_event(tx, DomainEvent(event_type="lines.mode_chosen", source_module="lines", occurred_at=now,
+                                                payload={"line_assignment_id": r["id"], "mode": mode or "lines"}))
+
+        apply_transition(self._core, write=write)
+        decision("lines", "He pays his lines with the plug, the smallest set first.", sets=len(chosen), lines=lines)
+        in_chaster = self._refresh_session(lead["id"], now)
+        text = (f"Pay with the plug: 2 minutes for every line, for as long as you want, up to {plug_minutes_for(lines)} minutes. The smallest set goes "
+                "first, and what you don't pay stays owed. ")
+        if not in_chaster:
+            return text + "The Chaster task comes as soon as the slot there is free."
+        return OutgoingMessage(text=text + "The task is in Chaster: lube, put it in, send the photo of the plug base there, then press the button. Press Stop "
+                                           "when you've had enough. Pain or a health need: Stop, nothing counts against you.",
+                               actions=(ActionSpec(action_id=f"lines:plugrun:{lead['id']}", label="It's in: run it"),))
+
     def _joined_text(self, lead_id: str, now: datetime) -> str:
         in_chaster = self._refresh_session(lead_id, now)
         with self._core.transaction() as tx:
@@ -641,13 +698,12 @@ class LineService:
         with self._core.transaction() as tx:
             rows = [dict(r) for r in tx.fetch_all("SELECT * FROM line_assignments WHERE user_id = ? AND status = 'open' AND COALESCE(rule_group_id, '') != ? "
                                                   "ORDER BY created_at, rowid", (user_id, RELEASE_GROUP))]
-            room = {r["id"]: self._session_with_room(tx, r["id"]) for r in rows}
         actions = []
+        if self.toy is not None and self.paper is not None and any(r["mode"] in (None, "plug") for r in rows):
+            actions.append(ActionSpec(action_id=f"lines:plugall:{rows[0]['id']}", label="Pay with the plug"))       # D321: one button for all sets
         for i, r in enumerate(rows[:6], start=1):
             if self.paper is not None and not r["task_id"] and r["mode"] != "request" and not r["plug_with"]:
                 actions.append(ActionSpec(action_id=f"lines:next:{r['id']}", label=f"Set {i}: into Chaster now"))
-            if self.toy is not None and self.paper is not None and r["mode"] != "plug":
-                actions.append(ActionSpec(action_id=f"lines:plug:{r['id']}", label=f"Set {i}: " + ("add to the plug" if room[r["id"]] else "plug instead")))
             if self.paper is not None and r["mode"] != "swats":
                 actions.append(ActionSpec(action_id=f"lines:swats:{r['id']}", label=f"Set {i}: swats instead"))
             if self.paper is not None and r["mode"] in ("plug", "swats"):      # D320: a choice is never a trap
@@ -677,14 +733,12 @@ class LineService:
     # ------------------------------------------------------------------ D238: plug instead
 
     def _plug_by_message(self, user_id: str, now: datetime) -> OutgoingMessage | None:
-        """"plug instead" in the DM: the oldest owed set that isn't in Chaster right now (a sheet he may already have written stays) is paid
-        with the plug, for sets whose notice came before the button existed. None when nothing is owed (an ordinary message)."""
+        """"plug instead" or "pay with the plug" in the DM: the same as the button (D321). None when nothing is owed (an ordinary message)."""
         with self._core.transaction() as tx:
-            row = tx.fetch_one("SELECT id FROM line_assignments WHERE user_id = ? AND status = 'open' AND COALESCE(rule_group_id, '') != ? "
-                               "AND COALESCE(mode, '') != 'plug' ORDER BY task_id IS NOT NULL, created_at, rowid LIMIT 1", (user_id, RELEASE_GROUP))
-        if row is None:
-            return None
-        reply = self.press(user_id=user_id, row_id=row["id"], action="plug", now=now)
+            if tx.fetch_one("SELECT 1 FROM line_assignments WHERE user_id = ? AND status = 'open' AND COALESCE(rule_group_id, '') != ?",
+                            (user_id, RELEASE_GROUP)) is None:
+                return None
+        reply = self._pay_with_plug(now)
         return reply if isinstance(reply, OutgoingMessage) else OutgoingMessage(text=reply)
 
     def _plug_waiting_message(self, user_id: str, now: datetime) -> OutgoingMessage | None:
