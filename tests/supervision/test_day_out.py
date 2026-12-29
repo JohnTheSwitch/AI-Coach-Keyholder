@@ -19,14 +19,19 @@ TOMORROW = "Tomorrow I won't be home until late, my aunt is moving house."
     (TOMORROW, EVENING, date(2026, 11, 17)), (TOMORROW, NIGHT, date(2026, 11, 16)), ("I'll be out all day today, Miss", MORNING, date(2026, 11, 16)),
     ("Tomorrow is a long shift and then the cinema before coming back home!", MORNING, date(2026, 11, 17)),
     ("I'm out with friends tonight", MORNING, date(2026, 11, 16)), ("I'll be away on Saturday", MORNING, date(2026, 11, 21)),
-    ("I won't have my phone tomorrow", EVENING, date(2026, 11, 17)), ("We're out of town tomorrow", EVENING, date(2026, 11, 17))])
+    ("I won't have my phone tomorrow", EVENING, date(2026, 11, 17)), ("We're out of town tomorrow", EVENING, date(2026, 11, 17)),
+    ("I'll wash the car and then head to a dinner with my cousins!", MORNING, date(2026, 11, 16)), ("I'm going to lunch with a friend", MORNING, date(2026, 11, 16)),
+    ("I'm off to my sister's birthday", MORNING, date(2026, 11, 16)), ("We're going to the cinema on Friday", MORNING, date(2026, 11, 20)),
+    ("Tomorrow I'm going out for dinner with my parents", MORNING, date(2026, 11, 17))])
 def test_a_day_out_is_read(text, sent, day) -> None:
     assert out_on(text, sent) == day
 
 
 @pytest.mark.parametrize("text", [
     "I'm out of lube today", "I'll work out today", "I was out all day today", "Will you be away tomorrow?", "I'm not going out today", "Maybe I'll be out tomorrow",
-    "I'm working from home today", "I'm staying home tomorrow", "I'm home alone all day today", "Can I be let out today?", "I got back home late today", "Good morning"])
+    "I'm working from home today", "I'm staying home tomorrow", "I'm home alone all day today", "Can I be let out today?", "I got back home late today", "Good morning",
+    "I'll go to lunch now", "I'm going to make dinner with my brother", "I'll get to work after lunch", "I'm looking forward to a party", "I'm going to lunch at home",
+    "Maybe I'll go to a party", "I was going to a party", "I'm going to the gym", "I'll be ready for dinner"])
 def test_other_talk_is_no_day_out(text) -> None:
     assert out_on(text, MORNING) is None
 

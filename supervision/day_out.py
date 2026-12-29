@@ -33,6 +33,12 @@ _OUT = re.compile(
     r"|\bout of (?:the house|town|the city|the country)\b|\b(?:day|road) trip\b"
     r"|\b(?:won't|will not|don't) have (?:any |much )?(?:access to )?(?:my |a |the )?(?:phone|computer|laptop|internet|signal|service|reception|wifi)\b"
     r"|\b(?:no|without) (?:access to )?(?:my |a |the |any )?(?:phone|computer|laptop|internet|signal|reception|wifi)\b")
+# D324: being on the way to company says it without "out" ("then I'm off to a dinner with friends"). A bare meal needs somebody or somewhere: "I'll go to lunch" is a break.
+_MEAL = r"(?:supper|dinner|lunch|brunch|breakfast)"
+_EVENT = r"(?:party|wedding|concert|cinema|movies|theatre|theater|restaurant|barbecue|bbq|funeral|birthday|festival)"
+_VISIT = re.compile(
+    rf"\b{_WE}\b.*\b(?:go|going|get|getting|head|heading|off|drive|driving|invited)(?: over| out| off)? (?:to|for) "
+    rf"(?:(?:a|an|the|my|our|some)(?: \w+(?:'s)?)? (?:{_MEAL}|{_EVENT})|{_MEAL} (?:with|at) (?!home\b)|{_EVENT})\b")
 _NOT = re.compile(r"\b(?:was|were|wasn't|yesterday|last (?:night|week)|if|wish|maybe|might|could|should|can i|may i|not going|not (?:out|away)|never|work(?:ing)? out|"
                   r"day after tomorrow|i'm back|i am back|got back|came back|just back)\b")
 _HOME = re.compile(r"\b(?:i'm|i am|we're|we are|i(?:'ve)? (?:just |finally )?got|just got|finally|just) (?:finally |just |now )?(?:back|home)\b|^(?:back|home)(?: now| again)?\b"
@@ -48,7 +54,10 @@ def out_on(text: str, sent: datetime) -> date | None:
     """The day this message (sent at local time `sent`) says they will be out; None for any other message."""
     first = sent.date() - timedelta(days=1) if sent.time() < NIGHT_ENDS else sent.date()       # at one at night "tomorrow" is the day about to begin
     for said in _sentences(text):
-        if len(said) > 600 or said.endswith("?") or _OUT.search(said) is None or _NOT.search(said) is not None:
+        if len(said) > 600 or said.endswith("?") or _NOT.search(said) is not None:
+            continue
+        visit = _VISIT.search(said) is not None
+        if not visit and _OUT.search(said) is None:
             continue
         if _TOMORROW.search(said):
             return first + timedelta(days=1)
@@ -56,6 +65,8 @@ def out_on(text: str, sent: datetime) -> date | None:
             return sent.date()
         if (named := _WEEKDAY.search(said)) is not None:
             return first + timedelta(days=(_DAYS.index(named.group(1)) - first.weekday()) % 7)
+        if visit:
+            return sent.date()
     return None
 
 
