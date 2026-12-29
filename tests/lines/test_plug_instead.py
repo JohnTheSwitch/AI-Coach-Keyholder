@@ -90,6 +90,7 @@ class TestPlugInstead:
         assert "It's in: run it" in rows(db, "SELECT actions_json FROM notifications WHERE dedupe_key LIKE 'lines:sheet:%'")[0]["actions_json"]
         assert "Running it for 40 minutes" in text(s.press(user_id=U, row_id=rid, action="plugrun", now=NOW))
         assert toy.starts == [(40.0, "alone", "wear")]
+        assert rows(db, "SELECT 1 FROM notifications WHERE dedupe_key LIKE 'lines:sheet:%' AND status = 'pending'") == []      # D322: past
         verify(chaster)
         s.paper_tick(NOW + timedelta(minutes=10))                 # verified while it still runs: waits for the session
         assert only(db)["status"] == "open" and only(db)["review_status"] == "verified"

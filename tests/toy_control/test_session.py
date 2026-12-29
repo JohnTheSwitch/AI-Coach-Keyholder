@@ -184,6 +184,54 @@ class TestASession:
         _wait(s, 15)
         assert told and not done and "ScalarCmd" not in [k for k, _ in servers[0].sent]
 
+    def _dropping(self, monkeypatch, drops, seconds=1.5):
+        """The first `drops` connections lose the toy on its first real level."""
+        import toy_control.session as session
+        monkeypatch.setattr(session, "RECONNECT_WAIT", 0.05)
+        monkeypatch.setattr(session, "plan_pattern", lambda rng, minutes, mode, profile=None, base=0.5: [(0.0, 0.5), (0.7, seconds)])
+        servers = []
+
+        @asynccontextmanager
+        async def connect(_url):
+            server = FakeServer([DIVER])
+            servers.append(server)
+            lose = len(servers) <= drops
+
+            async def send(text):
+                if lose and '"Scalar": 0.7' in text:
+                    raise OSError("the toy went away")
+                await server.send(text)
+            yield send, server.recv
+
+        return ToySessions(connect=connect, rng=random.Random(1)), servers
+
+    def test_a_lost_link_is_picked_up_where_it_stopped(self, monkeypatch) -> None:
+        """D322 (live, 2026-12-29)."""
+        s, servers = self._dropping(monkeypatch, 1)
+        told, done, started = [], [], []
+        s.start(1, "alone", on_problem=told.append, on_done=lambda: done.append(1), on_started=lambda: started.append(1))
+        _wait(s, 15)
+        assert len(servers) == 2 and told == [] and done == [1] and started == [1]
+        assert 1.8 <= s.played_seconds() <= 2.6                               # each second played once
+
+    def test_a_toy_that_stays_away_tells_him(self, monkeypatch) -> None:
+        s, servers = self._dropping(monkeypatch, 9)
+        told, done = [], []
+        s.start(1, "alone", on_problem=told.append, on_done=lambda: done.append(1))
+        _wait(s, 20)
+        assert len(servers) == 3 and told == ["the toy went away"] and done == []
+
+    def test_stop_while_it_reconnects_ends_the_session(self, monkeypatch) -> None:
+        s, servers = self._dropping(monkeypatch, 9)
+        monkeypatch.setattr("toy_control.session.RECONNECT_WAIT", 8.0)
+        told, done = [], []
+        s.start(1, "alone", on_problem=told.append, on_done=lambda: done.append(1))
+        end = time.monotonic() + 8
+        while s.played_seconds() < 0.4 and time.monotonic() < end:
+            time.sleep(0.05)
+        time.sleep(0.5)
+        assert s.stop() is True and not s.running() and told == [] and done == [1]
+
     def test_no_intiface_tells_him(self) -> None:
         told = []
 

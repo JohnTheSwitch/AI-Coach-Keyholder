@@ -41,6 +41,11 @@ MAX_PAUSED_SECONDS = 12 * 3600
 # the bot. The connection is now read all the time (`_aiohttp_connect`), and the current command is sent again this often, so neither the
 # link nor the toy (the owner: it turns itself off after about 5 idle minutes) ever sits idle.
 KEEPALIVE_SECONDS = 30.0
+# D322 (live, 2026-12-29: the toy dropped off half a minute after the check buzz and he had to notice and press Try again): a link lost mid-session is
+# picked up again by itself, where the pattern stopped. This many tries in a row; a stretch of RECONNECT_FRESH played seconds starts the count over.
+RECONNECTS = 2
+RECONNECT_WAIT = 3.0
+RECONNECT_FRESH = 300.0
 # Owner, 2026-11-23: "at the start of each session I would like some confirmation that it works right. Something like a short beep."
 CHECK_BUZZ = (0.4, 0.6)                   # level, seconds; then off for a moment before the session itself
 
@@ -222,6 +227,8 @@ class ToySessions:
         self._url = url
         self._start_intiface = start_intiface
         self._reached = False
+        self._begun = False                     # this session's pattern reached the toy (kept across a lost link)
+        self._left: list[tuple[float, float]] = []
         self._connect = connect or _aiohttp_connect
         self._rng = rng or random.Random()
         self._lock = threading.Lock()
@@ -295,13 +302,13 @@ class ToySessions:
         try:
             self._reached = False
             try:
-                asyncio.run(self._session(pattern, stop, pause or threading.Event(), on_started))
+                self._run_to_the_end(pattern, stop, pause or threading.Event(), on_started)
             except OSError:
                 # Owner, 2026-11-25: Intiface not running -> the bot starts it and tries once more. Only before the toy was reached, so a link
                 # lost mid-session never starts the pattern over.
                 if self._reached or self._start_intiface is None or stop.is_set() or not self._start_intiface():
                     raise
-                asyncio.run(self._session(pattern, stop, pause or threading.Event(), on_started))
+                self._run_to_the_end(pattern, stop, pause or threading.Event(), on_started)
             on_done()
         except (ToyError, OSError, LookupError) as exc:
             logger.warning("Toy session could not run: %s", exc)
@@ -312,7 +319,29 @@ class ToySessions:
             toy_log("Session failed.", error=exc.__class__.__name__)
             on_problem(exc.__class__.__name__)
 
+    def _run_to_the_end(self, pattern, stop: threading.Event, pause: threading.Event, on_started: Callable[[], None]) -> None:
+        """One session, across lost links (D322). Raises what `_session` raised when the toy was never reached, or stayed away."""
+        self._begun, self._played, self._left = False, 0.0, [(float(lv), float(s)) for lv, s in pattern]
+        tries, since = 0, 0.0
+        while True:
+            try:
+                return asyncio.run(self._session(self._left, stop, pause, on_started))
+            except Exception as exc:
+                if not self._begun:
+                    raise
+                if stop.is_set() or not self._left:              # he ended it, or it had run its time: over, not a problem
+                    return
+                if self._played - since >= RECONNECT_FRESH:
+                    tries = 0
+                since, tries = self._played, tries + 1
+                if tries > RECONNECTS:
+                    raise
+                toy_log("The toy's link was lost: connecting again.", error=str(exc), attempt=tries, played_seconds=round(self._played))
+                if stop.wait(RECONNECT_WAIT):
+                    return
+
     async def _session(self, pattern, stop: threading.Event, pause: threading.Event, on_started: Callable[[], None] = lambda: None) -> None:
+        """Plays `pattern` (a list, used up as it plays, so a session picked up again goes on where it stopped)."""
         async with self._connect(self._url) as (send, recv):
             client = IntifaceClient(send, recv)
             info = await client.handshake()
@@ -326,7 +355,6 @@ class ToySessions:
                 raise LookupError("the toy was not found")
             logger.info("Toy session started: %d steps.", len(pattern))
             toy_log("Session started.", device=device.name)
-            self._played = 0.0
             paused_for, began = 0.0, time.monotonic()
             last_sent = last_ping = time.monotonic()
 
@@ -343,6 +371,7 @@ class ToySessions:
                         await client.vibrate(device, level)
                     last_sent = now_
 
+            again, self._begun = self._begun, True
             try:
                 level, seconds = CHECK_BUZZ                               # the check buzz: he feels it is connected
                 await client.vibrate(device, level)
@@ -350,13 +379,15 @@ class ToySessions:
                 await client.stop(device)
                 toy_log("Check buzz.", level=level, seconds=seconds)
                 await asyncio.sleep(1.0)
-                on_started()
+                if not again:
+                    on_started()
             except (ToyError, OSError):
                 raise
             except Exception:
                 logger.exception("The start confirmation failed; the session goes on.")
             try:
-                for level, seconds in pattern:
+                while pattern:
+                    level, seconds = pattern[0]
                     left, sent = float(seconds), False
                     while left > 0 and not stop.is_set():
                         if pause.is_set():                                   # owner, 2026-11-23: off, and the step's time waits
@@ -386,8 +417,10 @@ class ToySessions:
                         ran = time.monotonic() - started
                         left -= ran
                         self._played += ran
+                        pattern[0] = (level, left)
                     if stop.is_set():
                         break
+                    pattern.pop(0)
             finally:
                 await client.stop(device)
                 logger.info("Toy session ended.")

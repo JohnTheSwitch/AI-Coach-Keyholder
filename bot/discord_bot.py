@@ -2356,7 +2356,7 @@ def main() -> None:
                 or (_owes is not None and _owes()) or _unlocked_quiet(core, _him)).loop(clock)      # D310
         except Exception:
             logger.exception("Writing first could not be set up for him; NOT active.")
-    bot.notifications = notification_loop(owner_dispatcher, clock)
+    bot.notifications = notification_loop(owner_dispatcher, clock, interval_seconds=5.0)     # D322: he is waiting for the toy's notices
     # Phase J2: the watch can produce confirmed Incidents, so the outbox must be drained continuously, not only at start.
     bot.penalty_barrier = wiring.penalty_barrier
     if any(x is not None for x in (wiring.rules_engine, wiring.supervision, wiring.release_task, wiring.check_ins, wiring.daily, peer.watch,

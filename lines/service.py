@@ -809,6 +809,7 @@ class LineService:
             def write(tx: Transaction, _s: object) -> None:
                 tx.execute("UPDATE line_assignments SET plug_day = ?, plug_seconds = COALESCE(plug_seconds, 0), plug_target_seconds = ? WHERE id = ?",
                            (self._local_day(now), round(target), row_id))
+                withdraw_in_transaction(tx, f"lines:sheet:{row_id}:{row['task_id']}")       # D322: "press the button" held by quiet hours is past
                 enqueue_in_transaction(tx, user_id=self.user_id, kind="lines", dedupe_key=f"lines:plug_started:{row_id}:{_iso(now)}", now=now,
                                        immediate=True, actions=self._plug_buttons(row_id),
                                        text=("Connected to your Deep Diver: you should have felt a short buzz. If you didn't, press Stop and "

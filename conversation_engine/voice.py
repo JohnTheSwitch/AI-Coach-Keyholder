@@ -38,6 +38,8 @@ _QUOTE = re.compile(r"\"[^\"\n]{2,}\"|“[^”\n]{2,}”")
 _LINK = re.compile(r"https?://\S+")
 _NEGATION = re.compile(r"\b(?:no|not|never|nothing|none|nobody|nowhere|without|cannot)\b|n't\b", re.IGNORECASE)
 _LIST_LINE = re.compile(r"^\s*(?:[-*\u2022]|\d+[.)])\s", re.MULTILINE)
+# D322 (live, 2026-12-29: "I got this like a minute after I felt the beep"): what the toy is doing this second never waits for the model.
+_RIGHT_NOW = re.compile(r"felt a short buzz|couldn't reach your Deep Diver")
 _WORD = re.compile(r"[a-z][a-z'-]{3,}")
 _TOWARD_TOKEN = re.compile(r"\bnext token\b", re.IGNORECASE)      # D291 (live, 2026-12-24): "adds to your next token" became "earns you a token"
 KEPT_WORDS = 0.75      # live try, 2026-12-12: "both are mandatory" became "you need to do both" with every fact kept; most of the words must stay too
@@ -45,7 +47,8 @@ KEPT_WORDS = 0.75      # live try, 2026-12-12: "both are mandatory" became "you 
 
 def voiceable(kind: str, text: str) -> bool:
     """Whether a notice of this kind and shape is put into her words."""
-    return kind in VOICED_KINDS and isinstance(text, str) and 0 < len(text) <= MAX_VOICED and _LIST_LINE.search(text) is None
+    return (kind in VOICED_KINDS and isinstance(text, str) and 0 < len(text) <= MAX_VOICED and _LIST_LINE.search(text) is None
+            and _RIGHT_NOW.search(text) is None)
 
 
 def _facts(text: str) -> list[str]:

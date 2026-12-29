@@ -80,3 +80,11 @@ def test_a_part_of_a_token_never_becomes_a_whole_one() -> None:
     text = "Send me last night's score. A score of 70 or more adds to your next token at midnight, if the day stays clean."
     assert keeps_the_facts(text, "Send me last night's score, darling. A score of 70 or more adds to your next token at midnight, if the day stays clean.")
     assert not keeps_the_facts(text, "Send me last night's score, darling. A score of 70 or more earns you a token at midnight, if the day stays clean. More, adds.")
+
+
+def test_what_the_toy_does_right_now_is_never_reworded() -> None:
+    """D322 (live, 2026-12-29): "you should have felt a short buzz" waited for a slow model and came a minute after the buzz."""
+    from conversation_engine.voice import voiceable
+    from obedience.service import TOY_PROBLEM, TOY_STARTED
+    assert not voiceable("lines", TOY_STARTED) and not voiceable("obedience_task", TOY_PROBLEM)
+    assert voiceable("lines", "Plug set verified: 45 lines paid. Both sets are done.")
