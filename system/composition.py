@@ -52,6 +52,8 @@ from trust_manager.repository import TrustManager
 from infrastructure.pass_errors import log_fallback
 
 logger = logging.getLogger("ai_coach_keyholder.system.composition")
+# D317 (owner, 2026-12-29: "turn the new token rule off"): tokens build as before D273. Only on his word is it True again.
+TOKEN_WORKOUT_RULE = False
 
 __all__ = ["RulesExecutionWiring", "build_rules_and_execution", "window_config_from"]
 
@@ -616,7 +618,7 @@ def build_rules_and_execution(
                 out.daily.release_forecast = is_his_install(wearer_id)      # owner, 2026-12-06: his rule. D274: the wearer, not whose computer it is
                 out.daily.training_miss_cost = out.daily.release_forecast          # owner, 2026-12-06: "1 clean day" per missed workout
                 out.daily.training_milestones = out.daily.release_forecast         # D251 (owner, 2026-12-20, idea 8): his install
-                if out.daily.release_forecast:                                     # D273 (owner, 2026-12-22): his install, from the relock after his next release
+                if out.daily.release_forecast and TOKEN_WORKOUT_RULE:              # D273 (owner, 2026-12-22): his install, from the relock after his next release
                     from obedience.service import get_training_rows
                     from release_engine.token_workouts import TokenWorkouts
                     from system.keyholder_lock_source import get_relocked_since

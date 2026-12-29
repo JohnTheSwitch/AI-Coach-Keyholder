@@ -174,7 +174,7 @@ def test_the_relock_is_a_new_lock_or_the_same_one_a_day_later(w) -> None:
 
 def test_his_install_only() -> None:
     text = (Path(__file__).parent.parent.parent / "system" / "composition.py").read_text(encoding="utf-8")
-    assert "if out.daily.release_forecast:                                     # D273" in text and "clock.now()" not in text[text.index("# D273"):]
+    assert "if out.daily.release_forecast and TOKEN_WORKOUT_RULE:              # D273" in text and "clock.now()" not in text[text.index("# D273"):]
 
 
 def test_the_first_evaluation_pass_arms_it(tmp_path) -> None:
