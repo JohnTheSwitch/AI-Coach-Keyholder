@@ -1445,6 +1445,7 @@ class TenantFactory:
         from system.wearer_locale import WearerLocaleStore
         own_due = WearerLocaleStore(core).get().morning_due_workday          # D271
         checks.morning_due_workday = datetime_time.fromisoformat(own_due) if own_due else None
+        checks.morning_only = lambda: WearerLocaleStore(core).get().morning_only          # D327; read live
         checks.online_since = self._shared.clock.now()
         # Not the execution halt: a new wearer starts halted (no lock actions) while the bot already talks to them.
         checks.morning_suspended = lambda now, rt=runtime: rt.exemptions is not None and rt.exemptions.wear_exemption_in_force(wearer)

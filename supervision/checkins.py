@@ -240,6 +240,9 @@ class CheckInService:
         # a wear exemption or the runtime halt (a vacation pauses everything anyway). `online_since`: when this process started.
         self.morning_on = False
         self.morning_due_workday: time | None = None         # D271: a wearer's own workday deadline (local); None: MORNING_DUE
+        # D327 (owner, 2026-12-30): a wearer who is rarely at their computer has the morning report and no check-ins at random times, also under
+        # supervision. With the morning report switched off, the usual ones come back.
+        self.morning_only: Callable[[], bool] = lambda: False
         self.morning_suspended: Callable[[datetime], bool] = lambda now: False
         self.morning_enabled: Callable[[], bool] = lambda: True      # owner, 2026-11-16 (features/): off = no report, never a miss
         # Bug fix 2026-11-15: a photo check-in was sent while the cage was off for a wear exemption and then counted as missed. While
@@ -422,9 +425,10 @@ class CheckInService:
                             + (f", by {clock(r['deadline_at'])}." if r["deadline_at"] and r["status"] == "sent" else "."))
             elif r["status"] == "missed":
                 said.append(f"The {name} I asked for at {clock(r['sent_at'])} was missed.")
+        rule = ["You have one check-in a day: the morning report. None come at random times."] if self._morning_only() else []
         if not said:
-            return "I haven't asked you for a check-in today."
-        return " ".join(said + ([] if waiting else ["Nothing is waiting for an answer right now."]))
+            return " ".join(["I haven't asked you for a check-in today."] + rule)
+        return " ".join(said + rule + ([] if waiting else ["Nothing is waiting for an answer right now."]))
 
     def open_release_check_in(self, text: str, now: datetime) -> SendOutcome:
         """Asks for today's check-in with `text`, at most once a day, claimed before the send. The reply lands here because it is the newest
@@ -477,7 +481,7 @@ class CheckInService:
             # chose "1 photo a day"): with his photo consent on, supervision asks one photo check-in a day and no text check-ins
             # (_schedule_photo); without it, the three text check-ins as before (no photo demands without consent).
             n = 0 if self._photos_on() else max(n, SUPERVISION_CHECK_INS)
-        n = 0 if self._is_resting(now) or self._photo_only() else n
+        n = 0 if self._is_resting(now) or self._photo_only() or self._morning_only() else n
         local_date = self._cfg.local(now).date()
         own = self._own_hours()             # D187; read before the transaction (live, 2026-12-12: inside it, it failed as a nested one)
 
@@ -599,6 +603,13 @@ class CheckInService:
         return apply_transition(self._core, write=write)
 
     # ------------------------------------------------------------------ the morning report (owner, 2026-11-15)
+
+    def _morning_only(self) -> bool:
+        try:
+            return self.morning_on and bool(self.morning_only()) and bool(self.morning_enabled())
+        except Exception:
+            log_fallback(logger, "Whether only the morning report is asked could not be read; none is planned at a random time in this cycle.")
+            return True
 
     def _long_lock_extra(self, now: datetime) -> int:
         try:

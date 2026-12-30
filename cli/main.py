@@ -1042,6 +1042,21 @@ def run_morning_due(args, *, out, now, sources=None) -> int:
     return 0
 
 
+def run_morning_only(args, *, out, now, sources=None) -> int:
+    """D327 (owner, 2026-12-30): another wearer has the morning report and no check-ins at random times. Applies in the next cycle."""
+    if not args.yes or getattr(args, "tenant", None) in (None, "tenant_0"):
+        print("Refused: give another wearer's --tenant and --yes.", file=out)
+        return 3
+    found = _wearer_db(args, out, sources)
+    if found is None:
+        return 3
+    db, _user, label = found
+    from system.wearer_locale import WearerLocaleStore
+    WearerLocaleStore(db).set_morning_only(not args.off, now=now())
+    print(f"{label}: " + ("check-ins at random times are back." if args.off else "only the morning report is asked, nothing at random times."), file=out)
+    return 0
+
+
 def run_check_in_time(args, *, out, now, sources=None) -> int:
     """D218 (owner, 2026-12-17: "give him 3 hours"): another wearer's own time to answer a check-in. Applies from the bot's next start."""
     if not args.yes or getattr(args, "tenant", None) in (None, "tenant_0"):
@@ -1883,6 +1898,11 @@ def main(argv: list[str], *, out: TextIO | None = None,
     ct.add_argument("--tenant", required=True, help="the wearer's tenant id")
     ct.add_argument("--minutes", type=int, required=True)
     ct.add_argument("--yes", action="store_true", help="confirm")
+    mo = sub.add_parser("morning-only", help="LIVE, owner only (D327): another wearer has only the morning report, no check-ins at random times.")
+    mo.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
+    mo.add_argument("--tenant", required=True, help="the wearer's tenant id")
+    mo.add_argument("--off", action="store_true", help="the check-ins at random times come back")
+    mo.add_argument("--yes", action="store_true", help="confirm")
     md = sub.add_parser("morning-due", help="LIVE, owner only (D271): another wearer's own workday deadline of the morning report (from the next start).")
     md.add_argument("--owner-id", required=True, help="your internal user id (must equal OWNER_USER_ID)")
     md.add_argument("--tenant", required=True, help="the wearer's tenant id")
@@ -2230,6 +2250,8 @@ def main(argv: list[str], *, out: TextIO | None = None,
         return run_incident_withdraw(args, out=out, now=now)
     if args.command == "check-in-time":
         return run_check_in_time(args, out=out, now=now)
+    if args.command == "morning-only":
+        return run_morning_only(args, out=out, now=now)
     if args.command == "morning-due":
         return run_morning_due(args, out=out, now=now)
     if args.command == "finding-withdraw":

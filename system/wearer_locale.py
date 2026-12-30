@@ -29,6 +29,7 @@ class WearerLocale:
     holiday_country: str | None = None   # None: not set; "": no public holidays
     check_in_answer_minutes: int | None = None   # D218: None: the configured time to answer a check-in applies
     morning_due_workday: str | None = None       # D271: "HH:MM" local; None: 12:00 applies
+    morning_only: bool = False                   # D327: the morning report is the only written check-in
 
 
 def valid_timezone(name: str) -> str | None:
@@ -75,8 +76,9 @@ class WearerLocaleStore:
 
     def get(self) -> WearerLocale:
         with self._core.transaction() as tx:
-            row = tx.fetch_one("SELECT timezone, holiday_country, check_in_answer_minutes, morning_due_workday FROM wearer_locale WHERE id = 1")
-        return WearerLocale() if row is None else WearerLocale(row["timezone"], row["holiday_country"], row["check_in_answer_minutes"], row["morning_due_workday"])
+            row = tx.fetch_one("SELECT timezone, holiday_country, check_in_answer_minutes, morning_due_workday, morning_only FROM wearer_locale WHERE id = 1")
+        return WearerLocale() if row is None else WearerLocale(row["timezone"], row["holiday_country"], row["check_in_answer_minutes"], row["morning_due_workday"],
+                                                                     bool(row["morning_only"]))
 
     def set_timezone(self, name: str, *, now: datetime) -> None:
         self._write("timezone", name, now)
@@ -97,8 +99,12 @@ class WearerLocaleStore:
             raise ValueError(f"between {MORNING_DUE_FIRST:%H:%M} and {MORNING_DUE_LAST:%H:%M}")
         self._write("morning_due_workday", due.strftime("%H:%M"), now)
 
+    def set_morning_only(self, on: bool, *, now: datetime) -> None:
+        """D327 (owner, 2026-12-30): no check-ins at random times for this wearer; the morning report stays."""
+        self._write("morning_only", 1 if on else 0, now)
+
     def _write(self, column: str, value, now: datetime) -> None:
-        assert column in ("timezone", "holiday_country", "check_in_answer_minutes", "morning_due_workday")
+        assert column in ("timezone", "holiday_country", "check_in_answer_minutes", "morning_due_workday", "morning_only")
 
         def write(tx: Transaction, _s: object) -> None:
             tx.execute(f"INSERT INTO wearer_locale (id, {column}, updated_at) VALUES (1, ?, ?) "
