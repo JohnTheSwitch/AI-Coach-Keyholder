@@ -135,7 +135,8 @@ def _joined(parts) -> str | None:
 OPENER_CUE = "(No new message from the user. You are writing to them first.)"
 OPENER_NOTE = ("You are writing to the user first, unprompted, because you like hearing from them. One or two short sentences: pick up the most recent concrete thing they "
                "told you about their life (plans, family, work, something they made or did; in the notes or the conversation above) and ask one question about it, "
-               "the way a friend would; a workout or a task only if they told you nothing else. No task, "
+               "the way a friend would. Mind when they told you: what they were about to do hours ago is over by now, so ask how it went, never how it is going, "
+               "and don't offer to help with it, you aren't there; a workout or a task only if they told you nothing else. No task, "
                "no deadline, no photo, nothing about the release or the timer, no reminder of a duty, and no stock greeting like \"Hey there\".")
 OPENER_ELSE = "Write about something else entirely: nothing about their body, health, pain or how they are feeling."
 _HELD_LOCK = threading.Lock()
