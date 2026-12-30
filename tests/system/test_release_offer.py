@@ -187,3 +187,14 @@ def test_an_offer_that_ended_before_the_bot_went_off_is_not_moved(o) -> None:
     signals = InfractionSignals.__new__(InfractionSignals)
     signals._core = o.core
     assert signals.extend_for_downtime(down_since=target + timedelta(hours=13), back_at=target + timedelta(hours=20)) == 0
+
+
+@pytest.mark.parametrize("text", ["Could I use a release token tonight?", "can I spend my token, mistress?", "May I start my release?"])
+def test_asking_for_it_is_told_it_is_theirs_and_opens_nothing(o, text) -> None:
+    target, _ = o.go_to_due()
+    said = o.offers.in_words(None)(U, text, target)
+    assert "yours to start" in said.text and o.offers.current()["started_at"] is None
+
+
+def test_asking_without_an_offer_goes_on_to_the_rest(o) -> None:
+    assert o.offers.in_words(None)(U, "May I use my release token?", o.now) is None

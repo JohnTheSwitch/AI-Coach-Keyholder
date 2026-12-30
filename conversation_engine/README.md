@@ -771,3 +771,7 @@ Which notices are put into the keyholder's own words (`VOICED_KINDS`, at most 70
 original: every time, number, **bold** part, `command`, quote and link kept, no number added, the same count of "no"/"not"/"never", three quarters of the
 words still there, and a length close to the original's. A check-in question must stay a question without a time of its own. Pure; the model call is
 `ApplicationService.in_her_words`.
+
+## D328: an offered release (2026-12-30)
+
+While the release phase is `release_offered`, a reply that makes the start depend on the keyholder (`refusals.overrules_offer`) is written once more, else replaced by `OFFER_LINE`. Asking for the release in words is answered before the model (`system/release_offer.py`).

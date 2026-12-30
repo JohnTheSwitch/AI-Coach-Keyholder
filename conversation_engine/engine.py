@@ -233,6 +233,9 @@ class ConversationEngine:
                 if not tool_outputs:                                     # D183: the best of a few drafts, without its filler
                     raw_text = self._best_draft(raw_text, request, current_user_message, working_memory_snapshot, extra_system_context,
                                                 fixed=proposal_outcome is not None, fragments={name: f.data for name, f in outcome.snapshot.context_fragments.items()})
+                release = outcome.snapshot.context_fragments.get("release")
+                if release is not None and release.data.get("release_phase") == "release_offered":
+                    raw_text = self._leaves_the_start_to_them(raw_text, request, extra_system_context)
             except LLMGenerationError as exc:
                 logger.warning(
                     "Conversation Engine generation failed",
@@ -337,6 +340,22 @@ class ConversationEngine:
             return raw_text
         logger.warning("The further drafts missed the point too; a line from code is used.", extra={"error_code": "missed_the_point_fallback"})
         return another_line(earlier, user_message)
+
+    def _leaves_the_start_to_them(self, raw_text: str, request: ModelGenerationRequest, context: str | None) -> str:
+        """D328: while a release is offered, a reply that keeps it for the keyholder is written once more; still so, the truth from code."""
+        from conversation_engine.refusals import OFFER_LINE, OFFER_RETRY, claims_fabricated_record, is_model_refusal, overrules_offer
+        if not overrules_offer(raw_text):
+            return raw_text
+        logger.warning("The reply kept an offered release for the keyholder; written once more.", extra={"error_code": "offer_overruled"})
+        messages = request.messages if context is None else self._with_tool_guidance(request.messages, context)
+        try:
+            retry = self._model.generate(request=ModelGenerationRequest(messages=self._with_tool_guidance(messages, OFFER_RETRY),
+                                                                        max_output_characters=request.max_output_characters))
+        except LLMGenerationError:
+            return OFFER_LINE
+        if retry and not overrules_offer(retry) and not is_model_refusal(retry) and not claims_fabricated_record(retry):
+            return strip_release_hints(retry)
+        return OFFER_LINE
 
     def _best_draft(self, raw_text: str, request: ModelGenerationRequest, user_message: str, memory: WorkingMemorySnapshot, context: str | None, *, fixed: bool,
                     fragments: dict) -> str:

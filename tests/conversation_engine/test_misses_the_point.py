@@ -125,3 +125,18 @@ def test_a_reply_that_fits_any_message_is_written_again(reply, message) -> None:
     ("", "I walked the dog and cleaned")])
 def test_a_concrete_or_short_reply_stays(reply, message) -> None:
     assert not only_slogans(reply, message)
+
+
+@pytest.mark.parametrize("reply", ["Not yet. You'll wait for my say.", "No release until I say so.", "Your release will come when I say it does.",
+                                   "I'll decide what happens with your release.", "Not yet. I'll decide when you're ready.", "I denied you on purpose."])
+def test_an_offered_release_is_not_kept_from_them(reply) -> None:
+    from conversation_engine.refusals import OFFER_LINE, overrules_offer
+
+    assert overrules_offer(reply) and not overrules_offer(OFFER_LINE)
+
+
+@pytest.mark.parametrize("reply", ["I'll decide when you're done with that.", "Enjoy your release.", "Your release is ready whenever you are.", "Wait until tonight."])
+def test_ordinary_words_pass_with_an_offer_open(reply) -> None:
+    from conversation_engine.refusals import overrules_offer
+
+    assert not overrules_offer(reply)

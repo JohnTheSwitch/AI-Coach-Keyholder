@@ -53,6 +53,15 @@ def says_dont(text: str) -> bool:
     return isinstance(text, str) and _DONT.search(re.sub(r"\s+", " ", text.replace("\u2019", "'"))) is not None
 
 
+# D328 (live, 2026-12-30): a request to use the token went to the model, which said no. Asking is answered here; only a start starts it.
+_ASKS = re.compile(r"\b(?:may|can|could) i (?:please )?(?:(?:use|spend|cash in) (?:my|the|a) (?:release )?token|(?:have|start|take|use) (?:my|the|a) release)\b", re.IGNORECASE)
+YOURS = "You don't need my permission: your release is ready and yours to start. Press **Start my release**, or write \"start my release\", any time until **{until}**."
+
+
+def asks_for_it(text: str) -> bool:
+    return isinstance(text, str) and _ASKS.search(re.sub(r"\s+", " ", text)) is not None
+
+
 def says_start(text: str) -> bool:
     return isinstance(text, str) and _START.fullmatch(re.sub(r"\s+", " ", text.replace("\u2019", "'")).strip(" .!?")) is not None
 
@@ -195,6 +204,8 @@ class ReleaseOffers:
                     return OutgoingMessage(text=f"Your release is ready and waits for you. Press **Start my release**, or write \"start my release\", any time until "
                                                 f"**{self._until(self.current(), now)}**.")
                 return OutgoingMessage(text=LATE if self._now() - now > _LATE else self._start(None, now))
+            if user_id == self.user_id and asks_for_it(text) and self.waiting(now):
+                return OutgoingMessage(text=YOURS.format(until=self._until(self.current(), now)))
             return before(user_id, text, now) if before is not None else None
 
         return answer

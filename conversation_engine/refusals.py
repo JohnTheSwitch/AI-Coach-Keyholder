@@ -37,6 +37,23 @@ REFUSAL_FALLBACK = "I hear you. Nothing changes for now: you stay locked, and yo
 _RELEASE_NO = re.compile(r"\b(?:can(?:no|')t|won't|will not|am not going to|'m not going to|not going to) (?:just )?(?:(?:unlock|release|free) you|let you (?:out|go|off|loose|free))\b", re.IGNORECASE)     # D183: not "I won't let you forget it"
 _RELEASE_TALK = re.compile(r"\b(?:un-?lock\w*|releas\w*|free|freed|let (?:me|you) out|out|off|early|earlier|key|keys|open\w*|lock\w*|cage\w*|token\w*|beg\w*|please let|odem\w*|pust\w*)\b",
                            re.IGNORECASE)
+# D328 (live, 2026-12-30): a release was offered, so it was the wearer's to start. Asked for it, the model kept answering that it comes when the
+# keyholder says so, and then that it had denied them on purpose. They believed it and the offer ran out. With an offer open, none of that is sent.
+_OVERRULES_OFFER = re.compile(r"\bno release (?:until|till|unless)\b"
+                              r"|\brelease (?:will |'ll )?comes? (?:when|once|if) i\b"
+                              r"|\bwait(?:ing)? (?:for|until) (?:my (?:say|orders?|word|permission)|i (?:say|decide|allow))"
+                              r"|\bi(?:'ll| will)? decide (?:what happens (?:with|to) your release|(?:when|if|whether)(?: and (?:when|if))? you(?:'re| are|'ll| will)? ?(?:be )?(?:allowed to |get to )?"
+                              r"(?:release|released|ready|unlock|unlocked|get out))"
+                              r"|\bi(?:'ve| have)? denied you\b|\b(?:you(?:'re| are) not getting|i(?:'m| am) not giving you) (?:a |your |that )?release\b", re.IGNORECASE)
+OFFER_RETRY = ("IMPORTANT: your last draft was wrong. A release is ready and the USER chooses when it starts; you neither decide it nor hold it back. Answer their latest message "
+               "in one to three sentences without telling them to wait for you, your say or your orders about it. If they ask for it, tell them to press Start my release.")
+OFFER_LINE = "Your release is ready, and when it starts is your choice: press **Start my release**, or write \"start my release\"."
+
+
+def overrules_offer(reply: str | None) -> bool:
+    return bool(reply) and _OVERRULES_OFFER.search(reply.replace("\u2019", "'")) is not None
+
+
 MISSED_RETRY = ("IMPORTANT: your last draft missed the point: it repeated an earlier reply, refused a release the user did not ask for, or promised to check something. You can't "
                 "check anything after your reply: say now what you know, or plainly that you don't know it. Never say that the user will know when the time is right: you decide, "
                 "not they. Read the user's latest "

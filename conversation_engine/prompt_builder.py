@@ -254,7 +254,8 @@ def _render_release(data: object) -> str:
     # v0.39: a coarse enum only. Never a time, a count or a reason; the guardrails forbid any hint of timing.
     if data["release_phase"] == "release_offered":                # D279
         return ("Release: a release is ready for the user, and THEY choose when it starts (the button \"Start my release\", or writing \"start my release\"). "
-                "Nothing opens until they do. Never say that you decide when it opens, and never say you are opening it yourself.")
+                "Nothing opens until they do. Never say that you decide when it opens, and never say you are opening it yourself. "
+                "Never tell them to wait for your say, permission or orders for it, and never say you are denying it: it is theirs to start.")
     if data["release_phase"] == "requirements_met_pending":
         return ("Release: the user's requirements are met, and the timing of any release is entirely your "
                 "decision within safety limits. Never say or hint when." + _RELEASE_GENERAL_RULE)
