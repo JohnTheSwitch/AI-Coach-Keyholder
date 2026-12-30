@@ -9,7 +9,7 @@ import pytest
 from chaster_execution.models import TransportOutcome, TransportResult
 from messaging.late import too_late_to_open
 from release_engine.service import refund_release
-from system.release_offer import GONE, HELD, LATE, NOT_NOW, OPENING, OPENS_WITHIN, RAN_OUT, START_WITHIN, STUCK, ReleaseOffers, says_start
+from system.release_offer import GONE, HELD, LATE, NOT_NOW, OPENING, OPENS_WITHIN, RAN_OUT, START_WITHIN, STUCK, ReleaseOffers, says_dont, says_start
 from tests.system.test_release_notice import Harness
 from tests.system.test_release_tick import CFG, U
 
@@ -127,6 +127,19 @@ def test_in_their_own_words(o) -> None:
                                        ("don't start my release", False), ("when does my release start", False), ("I will start my release after dinner", False)])
 def test_what_counts_as_starting(text, yes) -> None:
     assert says_start(text) is yes
+
+
+@pytest.mark.parametrize("text, no", [
+    ("Actually, don\u2019t start my release, I'm off to bed", True), ("Do not open the release", True), ("Start my release", False), ("Why don't you release me", False)])
+def test_what_counts_as_not_starting(text, no) -> None:
+    assert says_dont(text) is no
+
+
+def test_not_starting_in_words_keeps_the_offer(o) -> None:
+    target, _ = o.go_to_due()
+    o.now = target
+    said = o.offers.in_words(None)(U, "Actually, don't start my release", target)
+    assert "nothing opens" in said.text and o.offers.waiting(target) and o.engine.get_balance(U) == 1
 
 
 def test_a_late_typed_start_opens_nothing() -> None:

@@ -44,6 +44,15 @@ GONE = "That release isn't waiting any more. If you still have a token, I'll off
 LATE = "You wrote that a while ago, so I didn't open anything. If you want to start your release now, tell me again."
 
 
+# D326 (live, 2026-12-30): "don't start my release", written after a start, went to the model, which answered as if it were a plea.
+_DONT = re.compile(r"\b(?:don't|do not|dont|please don't|not) (?:please )?(?:start|begin|open|use) (?:my|the) release\b", re.IGNORECASE)
+KEPT = "All right, nothing opens. Your token is still yours, and your release waits for you until **{until}**. If you don't start it by then, I'll offer it again."
+
+
+def says_dont(text: str) -> bool:
+    return isinstance(text, str) and _DONT.search(re.sub(r"\s+", " ", text.replace("\u2019", "'"))) is not None
+
+
 def says_start(text: str) -> bool:
     return isinstance(text, str) and _START.fullmatch(re.sub(r"\s+", " ", text.replace("\u2019", "'")).strip(" .!?")) is not None
 
@@ -179,6 +188,8 @@ class ReleaseOffers:
         from system.release_status import is_release_question
 
         def answer(user_id: str, text: str, now: datetime):
+            if user_id == self.user_id and says_dont(text) and self.waiting(now):
+                return OutgoingMessage(text=KEPT.format(until=self._until(self.current(), now)))
             if user_id == self.user_id and (says_start(text) or is_release_question(text)) and self.waiting(now):
                 if not says_start(text):
                     return OutgoingMessage(text=f"Your release is ready and waits for you. Press **Start my release**, or write \"start my release\", any time until "

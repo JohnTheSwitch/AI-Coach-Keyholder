@@ -491,6 +491,7 @@ class ApplicationService:
     def write_first(self, user_id: str, now: datetime) -> str | None:
         """D188 (system/conversation_starter.py): the keyholder's first message of a conversation, written by the model with the usual guardrails, or None.
         Nothing of it enters the working memory; their next message is told about it (`_just_said`). Never raises."""
+        from application import first_message
         from application.reply_guard import reveals_internals
         if self._conversation_engine is None:
             return None
@@ -500,13 +501,22 @@ class ApplicationService:
                 return None
             resting = self.health_break if getattr(self, "health_break", None) is not None and self.health_break.user_id == user_id else None
             rest = resting.tone(now) if resting is not None else None             # D307 (live, 2026-12-27): only her answers knew it, not what she starts
-            for note in (OPENER_NOTE, f"{OPENER_NOTE}\n\n{OPENER_ELSE}"):
+            core, clock = getattr(self, "_core", None), getattr(self, "held_lock_clock", None)
+            told = first_message.get_told(core, now) if core is not None else None                          # D326: code knows what is recent
+            base = f"{OPENER_NOTE}\n\n{first_message.note(told, now, clock)}" if told is not None else OPENER_NOTE
+            more: list[str] = []
+            for _try in range(3 if told is not None else 2):
+                note = "\n\n".join((base, *more))
                 response = self._conversation_engine.generate_response(subject_key=user_id, current_user_message=OPENER_CUE, language="en", identity_id=preferences.identity_id,
                                                                        now=now, extra_system_context=f"{note}\n\n{rest}" if rest else note, remember_exchange=False)
-                if not rest or not resting.brings_it_up(response.text or "", now):
+                ails = bool(rest) and resting.brings_it_up(response.text or "", now)
+                if not ails and (told is None or not first_message.wrong_time(response.text or "", told, now, clock)):
                     break
+                extra = OPENER_ELSE if ails else first_message.OPENER_TODAY
+                if extra not in more:
+                    more.append(extra)
             else:
-                decision("conversation_starter", "Her first message spoke of the health break twice; it is not sent.")
+                decision("conversation_starter", "Her first message kept speaking of the health break or of something long over; it is not sent.")
                 return None
         except Exception:
             logger.exception("The keyholder's first message could not be written; maybe on the next try.")
