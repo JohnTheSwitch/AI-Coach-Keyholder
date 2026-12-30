@@ -189,7 +189,7 @@ def test_an_offer_that_ended_before_the_bot_went_off_is_not_moved(o) -> None:
     assert signals.extend_for_downtime(down_since=target + timedelta(hours=13), back_at=target + timedelta(hours=20)) == 0
 
 
-@pytest.mark.parametrize("text", ["Could I use a release token tonight?", "can I spend my token, mistress?", "May I start my release?"])
+@pytest.mark.parametrize("text", ["Could I use a release token tonight?", "can I spend my token, mistress?", "Can I have my release, please?"])
 def test_asking_for_it_is_told_it_is_theirs_and_opens_nothing(o, text) -> None:
     target, _ = o.go_to_due()
     said = o.offers.in_words(None)(U, text, target)
