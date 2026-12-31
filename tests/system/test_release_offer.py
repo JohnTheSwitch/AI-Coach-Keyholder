@@ -9,7 +9,7 @@ import pytest
 from chaster_execution.models import TransportOutcome, TransportResult
 from messaging.late import too_late_to_open
 from release_engine.service import refund_release
-from system.release_offer import GONE, HELD, LATE, NOT_NOW, OPENING, OPENS_WITHIN, RAN_OUT, START_WITHIN, STUCK, ReleaseOffers, says_dont, says_start
+from system.release_offer import GONE, HELD, LATE, NOT_NOW, OPENING, OPENS_WITHIN, RAN_OUT, SAME, START_WITHIN, STUCK, ReleaseOffers, says_dont, says_start
 from tests.system.test_release_notice import Harness
 from tests.system.test_release_tick import CFG, U
 
@@ -72,7 +72,9 @@ def test_one_that_runs_out_keeps_the_token_and_comes_again(o) -> None:
     assert o.engine.get_balance(U) == 1 and o.opened() == [] and o.notes()[-1]["text"] == RAN_OUT
     again = o.target()
     assert again > target + START_WITHIN
+    assert SAME not in o.notes()[0]["text"]
     assert "release_offered" in o.cycle(again).notes
+    assert SAME in o.notes()[-1]["text"] and o.engine.get_balance(U) == 1              # D330: not an extra one
 
 
 def test_a_veto_takes_the_offer_back_and_says_so(o) -> None:

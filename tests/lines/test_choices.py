@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import pytest
+
 from lines.service import LineService, PaperPort, swats_for
 from tests.lines.test_lines import NOW, U, assign, core, rows
 from tests.recovery_tasks.test_recovery_tasks import FakeChaster
@@ -57,7 +59,7 @@ class TestSwats:
 
 
 class TestBeforeARelease:
-    LONG = " ".join(f"word{i}" for i in range(31))
+    LONG = "my release: " + " ".join(f"word{i}" for i in range(31))
 
     def _release(self, s, db, at):
         assert s.assign_release((at - timedelta(minutes=1)).isoformat(), at)
@@ -98,6 +100,29 @@ class TestBeforeARelease:
         first = self._release(s, db, NOW)
         s.press(user_id=U, row_id=first, action="request", now=NOW)
         assert s.take(U, "how are you today?", NOW) is None
+
+    def test_the_first_part_is_about_the_release_not_any_long_message(self, tmp_path) -> None:
+        db = core(tmp_path)                                                # D330: plans for the day were taken as "why you earned it"
+        s = LineService(db, user_id=U)
+        s.press(user_id=U, row_id=self._release(s, db, NOW), action="request", now=NOW)
+        plans = ("Today I will paint the fence, then go to the market for vegetables, cook a big soup for everyone and later watch a film. "
+                 "If you want me to add anything to that list, please say so before noon.")
+        assert len(plans.split()) >= 30 and s.take(U, plans, NOW) is None
+        why = plans + " I also think I earned my release."
+        assert "second part of your request" in s.take(U, why, NOW).text
+        assert "accepted" in s.take(U, plans, NOW).text                    # asked for directly: any long answer is the second part
+
+    @pytest.mark.parametrize("outcome, days, said", [("opened", 1, True), ("opened", 3, False), ("ran_out", 1, False), (None, 0, False)])
+    def test_soon_after_a_release_it_says_it_is_about_the_next_one(self, tmp_path, outcome, days, said) -> None:
+        db = core(tmp_path)
+        s = LineService(db, user_id=U)
+        if outcome:
+            at = (NOW - timedelta(days=days)).isoformat().replace("+00:00", "Z")
+            with db.transaction() as tx:
+                tx.execute("INSERT INTO release_offers (id, user_id, plan_id, offered_at, ends_at, closed_at, outcome) VALUES ('o', ?, 'p', ?, ?, ?, ?)", (U, at, at, at, outcome))
+        self._release(s, db, NOW)
+        text = rows(db, "SELECT text FROM notifications WHERE kind = 'lines'")[0]["text"]
+        assert ("not the one you just had" in text) is said and "A release is within reach" in text
 
 
 class TestReleaseWindow:

@@ -34,6 +34,9 @@ _START = re.compile(r"(?:(?:ok|okay|yes|please|hi|hey|sir|mistress|now)[\s,.!]+)
 
 _LONGER = timedelta(hours=2)                 # a shorter move of the end isn't worth a message
 
+# D330 (live, 2026-12-31): the same unused release, offered every evening, read like a new one each time.
+SAME = "This is the same release I offered before, not an extra one. "
+
 OPENING = "Starting your release now. Your lock opens in a minute or two."
 RAN_OUT = "You didn't start your release, and that's fine: your token is still yours. I'll offer it again."
 LONGER = "Your release still waits for you, and there is more time: start it when it suits you, until **{until}**."
@@ -105,12 +108,13 @@ class ReleaseOffers:
             if plan is None:
                 return False
             tx.execute("UPDATE release_offers SET closed_at = ?, outcome = 'held' WHERE user_id = ? AND closed_at IS NULL", (_iso(now), self.user_id))
+            again = tx.fetch_one("SELECT 1 FROM release_offers WHERE user_id = ? AND plan_id = ? LIMIT 1", (self.user_id, plan["id"])) is not None
             row = {"id": str(uuid4()), "ends_at": _iso(now + START_WITHIN)}
             tx.execute("INSERT INTO release_offers (id, user_id, plan_id, offered_at, ends_at) VALUES (?, ?, ?, ?, ?)",
                        (row["id"], self.user_id, plan["id"], _iso(now), row["ends_at"]))
             enqueue_in_transaction(tx, user_id=self.user_id, kind="release", dedupe_key=f"release:offer:{row['id']}", now=now, immediate=True,
                                    actions=(ActionSpec(action_id=f"release:start:{row['id']}", label="Start my release", style="success"),),
-                                   text=("Your release is ready, and you choose when it starts. Press **Start my release** when it suits you, any time until "
+                                   text=("Your release is ready, and you choose when it starts. " + (SAME if again else "") + "Press **Start my release** when it suits you, any time until "
                                          f"**{self._until(row, now)}**. Your lock stays closed and your token isn't spent until you do. If it doesn't suit you at "
                                          "all, just leave it: you keep the token and I'll offer it again."))
             return True

@@ -124,7 +124,11 @@ _QUOTES = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"'})
 
 
 REQUEST_ASK = ("Write me a request, in two messages of at least 30 words each: first why you earned this release, then what you will do "
-               "better this week. I keep what you promise.")
+               "better this week. Name the release in the first one, so I know it's your request. I keep what you promise.")
+# D330 (live, 2026-12-31): a long message about the day's plans was taken as "why you earned this release". The first part has to be about it.
+_ABOUT_RELEASE = re.compile(r"\b(?:releas\w*|tokens?|earn\w*|deserv\w*|request\w*|reward\w*|cum|come for you|orgasm\w*|obe(?:y|yed|dien\w*)|behav\w*|(?:been|was|am|be) (?:so |very |a )?good"
+                            r"|rules?|check-?ins?|my tasks?|every task|served?|denied|denial)\b", re.IGNORECASE)
+_AFTER_RELEASE = timedelta(hours=48)
 _OPTION_LABEL = {"lines": "Lines", "swats": "Swats instead", "request": "Written request"}
 
 
@@ -437,6 +441,9 @@ class LineService:
                         f"\"{RELEASE_SENTENCE}\"\nOnce they're verified, your release is planned.")
             else:
                 text = f"A release is within reach, but you earn it first. Lines were last time, so: {REQUEST_ASK}"
+            if tx.fetch_one("SELECT 1 FROM release_offers WHERE user_id = ? AND outcome = 'opened' AND closed_at >= ? LIMIT 1",
+                            (self.user_id, _iso(now - _AFTER_RELEASE))) is not None:
+                text = "This is about your next release, not the one you just had: you have another token saved. " + text
             others = [o for o in allowed if o != default]
             enqueue_in_transaction(tx, user_id=self.user_id, kind="lines", dedupe_key=f"lines:{key}", now=now,
                                    text=text + (" Or choose another way below." if others else ""),
@@ -975,6 +982,8 @@ class LineService:
             if row is None:
                 return None
             if not row["request_why"]:
+                if _ABOUT_RELEASE.search(text) is None:
+                    return None                       # an ordinary message: the conversation answers it
                 tx.execute("UPDATE line_assignments SET request_why = ? WHERE id = ?", (text[:2000], row["id"]))
                 return "why"
             tx.execute("UPDATE line_assignments SET request_better = ?, done = required, status = 'done', completed_at = ?, progress_at = ? "
@@ -987,9 +996,10 @@ class LineService:
         if step is None:
             return None
         if step == "why":
-            return OutgoingMessage(text="Noted. Now the second part: what will you do better this week? At least 30 words.")
+            return OutgoingMessage(text="Noted: that's why you earned your release. Now the second part of your request: what will you do better this week? At least 30 words.")
         decision("lines", "A written request before a release was completed.")
-        return OutgoingMessage(text="Your request is accepted, and I'll hold you to what you wrote. Your release can be planned now.")
+        return OutgoingMessage(text=("Your request for your next release is accepted, and I'll hold you to what you wrote. I'll offer it when it's ready; "
+                                     "you don't have to use it then, the token stays yours."))
 
     def release_done_since(self, since: str) -> bool:
         """Read-only: release lines assigned since `since` and completed."""
