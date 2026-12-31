@@ -1074,9 +1074,10 @@ def main() -> None:
     context_providers = context_providers + (IronContractContextProvider(is_locked=wiring.iron_contract.locked_for_context),)
     if getattr(wiring, "held_lock", None) is not None:          # bug fix 2026-11-16: "You're not literally locked"
         from conversation_engine.context_providers.held_lock_provider import HeldLockContextProvider
-        from system.self_report_wiring import opening_reader
+        from system.self_report_wiring import last_release_reader, opening_reader
         read_opening = opening_reader(config, core)
-        context_providers = context_providers + (HeldLockContextProvider(get_latest=wiring.held_lock, opening=read_opening),)
+        context_providers = context_providers + (HeldLockContextProvider(get_latest=wiring.held_lock, opening=read_opening,
+                                                                          last_release=last_release_reader(config, core)),)
     # D243 (live, 2026-12-19: "I don't keep a count of your lines here"): the lines he owes, read-only, so the model never denies them.
     from conversation_engine.context_providers.lines_owed_provider import LinesOwedContextProvider
     from lines.service import get_lines_owed
@@ -1541,7 +1542,7 @@ def main() -> None:
         bot.dm_actions["infraction"] = InfractionDm(detectors.signals, resolve_user=resolve_user, now=clock.now)
         application_service.explanations = detectors.signals
         detectors.signals.local = lambda at, cfg=window_config_from(config): cfg.local(at)
-        from system.self_report_wiring import make_self_reports, offer_tonight_once
+        from system.self_report_wiring import just_released_reader, make_self_reports, offer_tonight_once
         _exemptions = getattr(bot, "exemptions", None)
         _owner_lock = getattr(wiring, "owner_lock", None)
 
@@ -1557,7 +1558,8 @@ def main() -> None:
 
         _routine = config.check_in_trust_domain or "routine"
         offer_self_report, confession_check = make_self_reports(detectors.signals, hygiene_domain=config.hygiene_trust_domain or "hygiene",
-                                                                routine_domain=_routine, released_now=_released_now, exemption_open=_exemption_open)
+                                                                routine_domain=_routine, released_now=_released_now, exemption_open=_exemption_open,
+                                                                just_released=just_released_reader(core, config.owner_user_id))
         application_service.self_reports = offer_self_report
         application_service.todays_tasks = _todays_tasks          # live, 2026-11-30: "what is the task today?" from the records
         from system.self_report_wiring import exemption_until_reader

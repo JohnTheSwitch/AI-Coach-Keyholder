@@ -43,7 +43,7 @@ def test_the_bot_wires_the_same_reading() -> None:
     # Owner, 2026-11-29: the reading now also covers coming while locked (system/self_report_wiring.make_self_reports).
     assert "application_service.confession_check = confession_check" in source
     wiring = Path("system/self_report_wiring.py").read_text(encoding="utf-8")
-    assert "if is_hygiene_confession(text):" in wiring and "is_caged_orgasm_confession(text) and (now is None or caged(text, now))" in wiring
+    assert wiring.count("if hygiene(text, now):") == 2 and "is_caged_orgasm_confession(text) and (now is None or caged(text, now))" in wiring
 
 
 def test_a_confession_turn_is_plain_context_and_skips_the_coach() -> None:

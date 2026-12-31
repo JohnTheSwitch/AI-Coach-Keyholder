@@ -54,6 +54,35 @@ def overrules_offer(reply: str | None) -> bool:
     return bool(reply) and _OVERRULES_OFFER.search(reply.replace("\u2019", "'")) is not None
 
 
+# D329 (live, 2026-12-30): a wearer had their release, relocked early and said how it was. The model answered that they had gone without permission, that no
+# release was on record and that using it was a rule break, for an hour. With a release in the last two days, none of that is sent.
+_DENIES_RELEASE = re.compile(r"\bwithout (?:my |any )?(?:permission|confirm\w*|asking|approval|authori[sz]ation|say)\b|\bunauthori[sz]ed\b"
+                             r"|\b(?:rule break|break(?:ing)? (?:of )?(?:the|a|my) rules?|br(?:oke|oken) (?:the|a|my) rules?)\b"
+                             r"|\b(?:didn't|did not|never|haven't|don't remember) (?:\w+ )?(?:authori[sz]\w*|allow\w*|permit\w*|approv\w*|g[ai]v\w+ you|grant\w*|confirm\w*)\b"
+                             r"|\b(?:don't|do not|can't|cannot) (?:see|find|have) (?:it\b|that\b|any\b|a (?:record|release)\b)|\bno (?:such )?(?:record|release|authori[sz]\w*)\b"
+                             r"|\bif you(?:'re| are) (?:claiming|saying)\b|\bwe (?:need to resolve|have a problem)\b|\byou(?:'re| are) confessing\b|\bhave to look into (?:that|it|this)\b"
+                             r"|\bweren't (?:allowed|supposed)\b|\bnot (?:allowed|permitted|authori[sz]ed)\b", re.IGNORECASE)
+_OF_RELEASE = re.compile(r"\b(?:releas\w*|cum|cumm\w*|came|come|orgasm\w*|tokens?|permi\w*|allow\w*|authori[sz]\w*|grant\w*|window|opening|unlock\w*)\b", re.IGNORECASE)
+_WHILE_LOCKED = re.compile(r"\bin(?:side)? (?:the|my) (?:cage|device|belt)\b|\bwhile (?:i was |being )?(?:still )?(?:locked|caged)\b", re.IGNORECASE)
+GIVEN_RETRY = ("IMPORTANT: your last draft was wrong. {facts} Answer the user's latest message in one to three sentences, warmly and in character, as the one who gave it. "
+               "No accusation, no rule, no doubt about it.")
+
+
+def release_facts(release: dict) -> str:
+    """In the keyholder's words; also the line sent when the model can't get it right."""
+    back = f", and you relocked {release['relocked']}" if release.get("relocked") else ""
+    return f"I gave you that release: it started {release['from']}{back}. You were allowed to come, and nothing about it counts against you."
+
+
+def denies_release(reply: str | None, user_message: str, earlier: tuple[tuple[str, str], ...] = ()) -> bool:
+    """Only for a wearer who had a release in the last two days: the reply denies it or makes it a fault. Something they did while locked is another matter."""
+    said = (user_message or "").replace("\u2019", "'")
+    if not reply or _WHILE_LOCKED.search(said) is not None or _DENIES_RELEASE.search(reply.replace("\u2019", "'")) is None:
+        return False
+    about = [reply, said, *[text for role, text in earlier[-4:] if role == "user"]]
+    return any(_OF_RELEASE.search(text) is not None for text in about)
+
+
 MISSED_RETRY = ("IMPORTANT: your last draft missed the point: it repeated an earlier reply, refused a release the user did not ask for, or promised to check something. You can't "
                 "check anything after your reply: say now what you know, or plainly that you don't know it. Never say that the user will know when the time is right: you decide, "
                 "not they. Read the user's latest "
@@ -102,6 +131,8 @@ def misses_the_point(reply: str | None, user_message: str, earlier: tuple[tuple[
     if not reply:
         return False
     recent = earlier[-_LOOK_BACK:]
+    if re.fullmatch(r"[\d\s.)]+", reply) is not None and re.search(r"\b(?:how|number|many|much|when|count|old|time)\b", user_message or "", re.IGNORECASE) is None:
+        return True                         # D329: "1", copied from the typed buttons in the conversation
     if _LATER.search(reply.strip()) is not None or _THEY_DECIDE.search(reply.replace("’", "'")) is not None:
         return True
     if _LOCK_UNKNOWN.search(reply.replace("’", "'")) is not None and _LOCK_TALK.search(user_message or "") is None:

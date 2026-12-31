@@ -257,7 +257,7 @@ _STOPS = re.compile(
     r"(?: (?:this|it|that|everything|all(?: of)? (?:this|it)|it all|now|the (?:bot|program|programme|arrangement|agreement|membership|whole thing)|my membership|completely|"
     r"altogether|doing this|being locked))*|i quit|i'm out|i am out|i'm done with (?:this|it all|everything)|i don't want (?:this|to do this) any ?more|i no longer want (?:this|to do this)")
 _BACK = re.compile(
-    r"(?:i'm|i am|im) (?:back(?: home| now)?|home(?: again| now)?|(?:all )?(?:locked|caged)(?: back)?(?: up)?(?: in)?(?: again| now)?|relocked|back (?:in|locked)(?: (?:the|my) (?:cage|device|belt))?)"
+    r"(?:i'm|i am|im) (?:back(?: home| now)?|home(?: again| now)?|(?:all )?(?:locked|caged)(?: back)?(?: up)?(?: in)?(?: again| now)?|relocked|back (?:in|locked)(?: (?:the|my) (?:cage|device|lock|belt))?)"
     r"|i(?:'ve| have)?(?: just)? (?:relocked|re-locked|locked|put)(?: (?:it|myself|my (?:cage|device|lock|belt)|the (?:cage|device|lock|belt)))?(?: back)?(?: (?:up|on|in))?(?: again| now)?(?: in chaster)?"
     r"|back|relocked|locked again|(?:all )?locked (?:back )?up(?: again)?|the (?:cage|device|belt) is (?:back )?on(?: again)?|it's (?:back )?on again")
 _SAFEWORD = re.compile(r"(?:(?:red|safe ?word|stop now|stop everything)[\s,.!]*)+|(?:i'm |i am )?(?:using|calling|saying) (?:my |the |a )?safe ?word|i safe ?word(?:ed)?|my safe ?word|i call red")

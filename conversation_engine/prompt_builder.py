@@ -159,6 +159,17 @@ def _render_check_ins(data: object) -> str:
 
 
 def _render_held_lock(data: object) -> str:
+    """The lock now, and D329 the release of the last two days, which the model may never deny."""
+    lock = _render_lock_now(data) if data.get("opening") or data.get("status") else ""
+    release = data.get("last_release")
+    if not release:
+        return lock
+    back = f", and he relocked {release['relocked']}" if release.get("relocked") else ""
+    return (f"{lock} His last release (from the records): YOU gave it to him; it started {release['from']}{back}. He was allowed to come during it, and nothing "
+            "about it counts against him. When he speaks of it he remembers it right: never say there was none, that you didn't allow it, or that he broke a rule.").strip()
+
+
+def _render_lock_now(data: object) -> str:
     """Bug fix 2026-11-16: the keyholder's view of the user's own lock (provider-reported by Chaster). D196: an opening for an exemption or a
     hygiene break comes first, because Chaster still shows that lock as locked."""
     opening = data.get("opening")

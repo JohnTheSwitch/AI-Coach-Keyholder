@@ -388,9 +388,9 @@ class TenantFactory:
         # D161: a wearer who joined over Chaster has no connection of their own: the status tool would only tell the model to send them to
         # `chaster connect`. The keyholder's view of their lock is in the context above instead.
         by_keyholder = tenant.joined_over_chaster
-        from system.self_report_wiring import opening_reader
+        from system.self_report_wiring import last_release_reader, opening_reader
         read_opening = opening_reader(cfg, core)
-        providers = providers + (HeldLockContextProvider(get_latest=source.get_latest, opening=read_opening),
+        providers = providers + (HeldLockContextProvider(get_latest=source.get_latest, opening=read_opening, last_release=last_release_reader(cfg, core)),
                                  ObedienceTodayContextProvider(read=todays_tasks))
         from conversation_engine.context_providers.lines_owed_provider import LinesOwedContextProvider       # D243: owed lines, read-only
         from lines.service import get_lines_owed
@@ -467,7 +467,7 @@ class TenantFactory:
                 runtime.dm_actions["hygiene"] = HygieneDm(detectors.hygiene, resolve_user=_resolver(core), now=s.clock.now)
             # Parity 8 (work queue Q8): a confession takes the same deterministic path as the owner's (a hygiene confession is offered as
             # a self-report, with the same buttons; the model only adds its CONFESSION_NOTE tone).
-            from system.self_report_wiring import make_self_reports
+            from system.self_report_wiring import just_released_reader, make_self_reports
 
             from system.self_report_wiring import opening_allows_coming
 
@@ -482,7 +482,7 @@ class TenantFactory:
             offer_self_report, confession_check = make_self_reports(
                 detectors.signals, hygiene_domain=cfg.hygiene_trust_domain or "hygiene",
                 routine_domain=getattr(cfg, "check_in_trust_domain", None) or "routine", released_now=_released_now,
-                exemption_open=_exemption_open)
+                exemption_open=_exemption_open, just_released=just_released_reader(core, wearer.id))
             service.self_reports = offer_self_report
             service.confession_check = confession_check
         self._photo_check_ins(runtime, service, wiring, wearer.id, tokens, connections)

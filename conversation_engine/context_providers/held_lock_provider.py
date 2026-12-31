@@ -23,9 +23,11 @@ __all__ = ["HeldLockContextProvider"]
 class HeldLockContextProvider:
     namespace = "held_lock"
 
-    def __init__(self, *, get_latest: Callable[[], object | None], opening: Callable[[str, datetime], dict | None] | None = None) -> None:
+    def __init__(self, *, get_latest: Callable[[], object | None], opening: Callable[[str, datetime], dict | None] | None = None,
+                 last_release: Callable[[str, datetime], dict | None] | None = None) -> None:
         self._get = get_latest
         self._opening = opening
+        self._last_release = last_release                  # D329
 
     def provide_context(self, *, subject_key: str, now: datetime) -> ConversationContextFragment | None:
         obs = self._get()
@@ -36,9 +38,17 @@ class HeldLockContextProvider:
                 opening = self._opening(subject_key, now)
             except Exception:
                 logging.getLogger(__name__).exception("Whether the cage is off for an exemption could not be read; the lock facts leave it out.")
-        if status not in ("locked", "unlocked") and opening is None:
+        release = None
+        if self._last_release is not None:
+            try:
+                release = self._last_release(subject_key, now)
+            except Exception:
+                logging.getLogger(__name__).exception("The last release could not be read; the lock facts leave it out.")
+        if status not in ("locked", "unlocked") and opening is None and release is None:
             return None
         data = {"status": status, "frozen": bool(getattr(obs, "is_frozen", False))}
         if opening is not None:
             data["opening"] = opening
+        if release is not None:
+            data["last_release"] = release
         return ConversationContextFragment(namespace=self.namespace, data=data)

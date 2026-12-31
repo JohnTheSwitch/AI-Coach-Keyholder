@@ -236,6 +236,9 @@ class ConversationEngine:
                 release = outcome.snapshot.context_fragments.get("release")
                 if release is not None and release.data.get("release_phase") == "release_offered":
                     raw_text = self._leaves_the_start_to_them(raw_text, request, extra_system_context)
+                lock = outcome.snapshot.context_fragments.get("held_lock")
+                if lock is not None and lock.data.get("last_release") and (lock.data.get("opening") or {}).get("kind") != "exemption":
+                    raw_text = self._stands_by_the_release(raw_text, request, current_user_message, working_memory_snapshot, extra_system_context, lock.data["last_release"])
             except LLMGenerationError as exc:
                 logger.warning(
                     "Conversation Engine generation failed",
@@ -356,6 +359,28 @@ class ConversationEngine:
         if retry and not overrules_offer(retry) and not is_model_refusal(retry) and not claims_fabricated_record(retry):
             return strip_release_hints(retry)
         return OFFER_LINE
+
+    def _stands_by_the_release(self, raw_text: str, request: ModelGenerationRequest, user_message: str, memory: WorkingMemorySnapshot, context: str | None,
+                               release: dict) -> str:
+        """D329: a reply that denies the release they had, or makes it a fault, is written once more, without the earlier denials it would copy; still so,
+        the records in a line from code."""
+        from conversation_engine.refusals import GIVEN_RETRY, claims_fabricated_record, denies_release, is_model_refusal, release_facts
+        earlier = _turns(memory)
+        if not denies_release(raw_text, user_message, earlier):
+            return raw_text
+        logger.warning("The reply denied a release that was given; written once more.", extra={"error_code": "release_denied"})
+        facts = release_facts(release)
+        messages = tuple(m for m in request.messages if m.role is not ModelMessageRole.ASSISTANT or not denies_release(m.content, "release"))
+        if context is not None:
+            messages = self._with_tool_guidance(messages, context)
+        try:
+            retry = self._model.generate(request=ModelGenerationRequest(messages=self._with_tool_guidance(messages, GIVEN_RETRY.format(facts=facts)),
+                                                                        max_output_characters=request.max_output_characters))
+        except LLMGenerationError:
+            return facts
+        if retry and not denies_release(retry, user_message, earlier) and not is_model_refusal(retry) and not claims_fabricated_record(retry):
+            return strip_release_hints(retry)
+        return facts
 
     def _best_draft(self, raw_text: str, request: ModelGenerationRequest, user_message: str, memory: WorkingMemorySnapshot, context: str | None, *, fixed: bool,
                     fragments: dict) -> str:

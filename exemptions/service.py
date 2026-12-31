@@ -56,7 +56,7 @@ from infrastructure.pass_errors import log_fallback
 logger = logging.getLogger("ai_coach_keyholder.exemptions")
 
 __all__ = ["ExemptionService", "ExemptionDecision", "is_exemption_request", "is_hygiene_request", "is_partner_request", "PARTNER_HOURS",
-           "get_partner_releases", "get_partner_weekend", "set_partner_weekend", "in_partner_weekend", "HEALTH_MINUTES", "CATEGORIES", "get_declined_requests", "DURATIONS", "SAFETY_LINE", "get_exemption_openings", "get_uncaged_spans", "determine_health_cover_in_transaction", "RELEASE", "RELEASE_HOURS"]
+           "get_partner_releases", "get_last_release", "get_partner_weekend", "set_partner_weekend", "in_partner_weekend", "HEALTH_MINUTES", "CATEGORIES", "get_declined_requests", "DURATIONS", "SAFETY_LINE", "get_exemption_openings", "get_uncaged_spans", "determine_health_cover_in_transaction", "RELEASE", "RELEASE_HOURS"]
 
 CATEGORIES = {"family": "Family event", "social": "Social occasion", "work_school": "Work or school", "health": "Health", "travel": "Travel", "other": "Something else"}
 # Hours; a longer absence is what a vacation is for. 3 and 12: live, 2026-11-13, "till evening" had to be 24. 8, 10, 48 and 120: owner,
@@ -172,6 +172,18 @@ def get_opening_for_context(core: CoreDatabase, user_id: str, now: datetime, clo
     until = parse_iso(row["expires_at"])
     kind = _opening_kind(row)
     return {"kind": kind if kind in ("exemption", "release") else "hygiene", "until": clock_text(until), "overdue": now >= until}
+
+
+def get_last_release(core: CoreDatabase, user_id: str, since: datetime) -> dict | None:
+    """D329 (live, 2026-12-30: a release ran, and afterwards the model said there had been none and called it a rule break). The newest release or
+    partner opening since `since`: when it opened, when the lock closed again (None: not known yet), and whether anything was opened after it. Read-only."""
+    with core.transaction() as tx:
+        rows = tx.fetch_all("SELECT kind, decided_by, opened_at, relocked_at FROM wear_exemptions WHERE user_id = ? AND opened_at IS NOT NULL "
+                            "AND opened_at >= ? ORDER BY opened_at DESC", (user_id, _iso(since)))
+    for i, row in enumerate(rows):
+        if _opening_kind(row) == "release":
+            return {"opened_at": parse_iso(row["opened_at"]), "relocked_at": parse_iso(row["relocked_at"]) if row["relocked_at"] else None, "newest": i == 0}
+    return None
 
 
 def _opening_kind(row) -> str:
